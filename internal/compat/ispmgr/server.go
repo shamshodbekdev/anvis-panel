@@ -13,7 +13,7 @@ import (
 const (
 	LevelUser     = 16
 	LevelReseller = 24
-	LevelAdmin    = 28
+	LevelAdmin    = 30 // the live panel reports root and staff at level 30
 )
 
 // Principal is an authenticated identity.

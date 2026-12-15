@@ -125,7 +125,7 @@ Core tables (simplified):
 
 | Table | Key columns |
 |---|---|
-| `accounts` | name (`uxs…`), uid, level (user 16 · reseller 24 · admin 28), owner (reseller), preset, status (active/suspended), created_at |
+| `accounts` | name (`uxs…`), uid, level (user 16 · reseller 24 · admin 30), owner (reseller), preset, status (active/suspended), created_at |
 | `presets` | name, level, limits (JSON: disk, inodes, sites, domains, mailboxes, dbs, ftp, cpu, mem, io, nproc, ep) |
 | `sites` | name, account, aliases, docroot, php_version, php_mode, https, cert, redirect_http, gzip, cache, status |
 | `certificates` | name, account, names, issuer (letsencrypt/selfsigned/custom), not_after, state (processing/issued/failed), last_error |
@@ -150,7 +150,7 @@ schemes their daemons verify (dovecot `{SHA512-CRYPT}`, proftpd crypt).
 - **`/ispmgr` callers**: `authinfo=user:password` per request (what the existing clients send),
   `su=<account>` to act as an account (admin/reseller only, and resellers only for their own
   clients), and `func=auth&username=…&key=…` one-time keys created by `session.newkey`.
-- **Roles** follow the levels the platform already uses: user (16), reseller (24), admin (28).
+- **Roles** follow the levels the platform already uses: user (16), reseller (24), admin (30).
   Every service-layer call receives the acting principal; ownership checks live in the service
   layer, not in the HTTP handlers, so the UI, the REST API and `/ispmgr` share one rule set.
 - **Brute-force protection**: per-IP and per-account rate limits on every credential check;

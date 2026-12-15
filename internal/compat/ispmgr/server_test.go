@@ -12,7 +12,7 @@ import (
 	"testing"
 )
 
-// fakeAuth: admin (28), reseller "res1" (24) with client "uxs1", and "uxs2" of the provider.
+// fakeAuth: admin (30), reseller "res1" (24) with client "uxs1", and "uxs2" of the provider.
 type fakeAuth struct{}
 
 var accounts = map[string]struct {
