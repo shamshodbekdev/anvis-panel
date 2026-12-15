@@ -1,0 +1,132 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"database/sql"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"sort"
+	"strings"
+	"time"
+
+	_ "github.com/go-sql-driver/mysql"
+
+	"github.com/shamshodbekdev/anvis-panel/internal/compat/ispmgr"
+	"github.com/shamshodbekdev/anvis-panel/internal/importer"
+	"github.com/shamshodbekdev/anvis-panel/internal/store"
+)
+
+const defaultDB = "/var/lib/anvis/anvis.db"
+
+// runImport: anvisd import [-db PATH] [-ispmgr-dir DIR] [-socket PATH] [-quota-mount /] [-dry-run]
+func runImport(args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("import", flag.ContinueOnError)
+	dbPath := fs.String("db", env("ANVIS_DB", defaultDB), "AnvisPanel database")
+	dir := fs.String("ispmgr-dir", "/usr/local/mgr5/etc", "configuration directory of the old panel")
+	socket := fs.String("socket", "/var/lib/mysql/mysql.sock", "MySQL socket")
+	mount := fs.String("quota-mount", "/", "file system with the user quotas (empty: skip)")
+	dry := fs.Bool("dry-run", false, "read and report, write nothing")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+
+	cfg, err := importer.ReadISPConfig(*dir)
+	if err != nil {
+		return err
+	}
+	src, err := sql.Open("mysql", cfg.DSN(*socket))
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	if err := src.PingContext(ctx); err != nil {
+		return fmt.Errorf("connect to the old panel's database: %w", err)
+	}
+
+	var quotas map[int]importer.Quota
+	if *mount != "" {
+		if quotas, err = importer.ReadXFSQuota(ctx, *mount); err != nil {
+			return err
+		}
+	}
+	sn, err := importer.FromISPmanager(ctx, src, quotas)
+	if err != nil {
+		return err
+	}
+	printCounts(out, sn.Counts())
+	if *dry {
+		fmt.Fprintln(out, "dry run: nothing written")
+		return nil
+	}
+	st, err := store.Open(ctx, *dbPath)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	if err := st.ReplaceSnapshot(ctx, sn); err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "imported into %s\n", *dbPath)
+	return nil
+}
+
+func printCounts(out io.Writer, c map[string]int) {
+	keys := make([]string, 0, len(c))
+	for k := range c {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		fmt.Fprintf(out, "%-14s %d\n", k, c[k])
+	}
+}
+
+// runStaff: anvisd staff set NAME [-level 30] (password on stdin) | anvisd staff delete NAME
+func runStaff(args []string, stdin io.Reader, out io.Writer) error {
+	if len(args) < 2 {
+		return errors.New("usage: anvisd staff set|delete NAME [-db PATH] [-level 30]")
+	}
+	verb, name := args[0], args[1]
+	fs := flag.NewFlagSet("staff", flag.ContinueOnError)
+	dbPath := fs.String("db", env("ANVIS_DB", defaultDB), "AnvisPanel database")
+	level := fs.Int("level", ispmgr.LevelAdmin, "access level (30 admin)")
+	if err := fs.Parse(args[2:]); err != nil {
+		return err
+	}
+	if !ispmgr.ValidAccount(name) {
+		return fmt.Errorf("invalid name %q", name)
+	}
+	ctx := context.Background()
+	st, err := store.Open(ctx, *dbPath)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+
+	switch verb {
+	case "set":
+		// the password is read from stdin, never from the command line (ps, shell history)
+		line, err := bufio.NewReader(stdin).ReadString('\n')
+		if err != nil && !errors.Is(err, io.EOF) {
+			return err
+		}
+		if err := st.SetStaff(ctx, name, *level, strings.TrimRight(line, "\r\n")); err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "staff %s saved (level %d)\n", name, *level)
+	case "delete":
+		if err := st.DeleteStaff(ctx, name); err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "staff %s deleted\n", name)
+	default:
+		return fmt.Errorf("unknown staff command %q", verb)
+	}
+	return nil
+}

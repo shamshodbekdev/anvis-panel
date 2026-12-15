@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"github.com/shamshodbekdev/anvis-panel/internal/compat/ispmgr"
+	"github.com/shamshodbekdev/anvis-panel/internal/ispfuncs"
+	"github.com/shamshodbekdev/anvis-panel/internal/store"
 )
 
 // set at build time: -ldflags "-X main.version=…"
@@ -24,11 +26,12 @@ var version = "dev"
 
 type config struct {
 	listen   string
+	db       string
 	logLevel slog.Level
 }
 
 func loadConfig() (config, error) {
-	c := config{listen: env("ANVIS_LISTEN", "127.0.0.1:1600")}
+	c := config{listen: env("ANVIS_LISTEN", "127.0.0.1:1600"), db: env("ANVIS_DB", defaultDB)}
 	if err := c.logLevel.UnmarshalText([]byte(env("ANVIS_LOG_LEVEL", "info"))); err != nil {
 		return c, fmt.Errorf("ANVIS_LOG_LEVEL: %w", err)
 	}
@@ -50,23 +53,9 @@ func env(key, def string) string {
 	return def
 }
 
-// denyAll is the authenticator until the account store is wired in: nobody gets in.
-type denyAll struct{}
-
-var errNoStore = errors.New("account store not configured")
-
-func (denyAll) Password(context.Context, string, string) (ispmgr.Principal, error) {
-	return ispmgr.Principal{}, errNoStore
-}
-func (denyAll) Session(context.Context, string) (ispmgr.Principal, error) {
-	return ispmgr.Principal{}, errNoStore
-}
-func (denyAll) Account(context.Context, string) (ispmgr.Principal, error) {
-	return ispmgr.Principal{}, errNoStore
-}
-
-func newMux(log *slog.Logger) *http.ServeMux {
-	compat := ispmgr.NewServer(denyAll{}, log.With("component", "ispmgr"))
+func newMux(log *slog.Logger, st *store.Store, php *ispfuncs.PHPInventory) *http.ServeMux {
+	compat := ispmgr.NewServer(&ispfuncs.Auth{Store: st}, log.With("component", "ispmgr"))
+	(&ispfuncs.Funcs{Store: st, PHP: php}).Register(compat)
 
 	mux := http.NewServeMux()
 	mux.Handle("/ispmgr", compat)
@@ -85,6 +74,22 @@ func main() {
 		fmt.Println("anvisd", version)
 		return
 	}
+	if args := flag.Args(); len(args) > 0 {
+		var err error
+		switch args[0] {
+		case "import":
+			err = runImport(args[1:], os.Stdout)
+		case "staff":
+			err = runStaff(args[1:], os.Stdin, os.Stdout)
+		default:
+			err = fmt.Errorf("unknown command %q (commands: import, staff)", args[0])
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "anvisd:", err)
+			os.Exit(1)
+		}
+		return
+	}
 
 	cfg, err := loadConfig()
 	if err != nil {
@@ -93,9 +98,18 @@ func main() {
 	}
 	log := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: cfg.logLevel}))
 
+	st, err := store.Open(context.Background(), cfg.db)
+	if err != nil {
+		log.Error("open store", "path", cfg.db, "err", err)
+		os.Exit(1)
+	}
+	defer st.Close()
+	php := ispfuncs.DiscoverPHP(context.Background())
+	log.Info("php builds", "count", len(php.List()))
+
 	srv := &http.Server{
 		Addr:              cfg.listen,
-		Handler:           newMux(log),
+		Handler:           newMux(log, st, php),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       60 * time.Second,
 		WriteTimeout:      120 * time.Second,

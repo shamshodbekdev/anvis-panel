@@ -82,6 +82,13 @@ func ErrValue(field, value, why string) *Error {
 	return &Error{Type: TypeValue, Object: field, Value: value, Msg: msg}
 }
 
+// ErrBadElid: the element a form was opened for does not exist (or is not the caller's).
+// The panel answers this, not "missed", when a form gets an unknown elid.
+func ErrBadElid(value string) *Error {
+	return &Error{Type: TypeValue, Object: "elid", Value: value,
+		Msg: "The 'Element identifier' field has invalid value. "}
+}
+
 // ErrAccess: the caller may not do this.
 func ErrAccess(what string) *Error {
 	return &Error{Type: TypeAccess, Object: what, Msg: "Access denied"}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"io"
 	"log/slog"
 	"net/http"
@@ -8,6 +9,9 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+
+	"github.com/shamshodbekdev/anvis-panel/internal/ispfuncs"
+	"github.com/shamshodbekdev/anvis-panel/internal/store"
 )
 
 func TestListenMustBeLoopback(t *testing.T) {
@@ -41,7 +45,13 @@ func TestBadLogLevel(t *testing.T) {
 	}
 }
 
-func testMux() http.Handler { return newMux(slog.New(slog.NewTextHandler(io.Discard, nil))) }
+func testMux() http.Handler {
+	st, err := store.Open(context.Background(), ":memory:")
+	if err != nil {
+		panic(err)
+	}
+	return newMux(slog.New(slog.NewTextHandler(io.Discard, nil)), st, ispfuncs.NewPHPInventory())
+}
 
 func TestHealthz(t *testing.T) {
 	w := httptest.NewRecorder()
@@ -51,7 +61,7 @@ func TestHealthz(t *testing.T) {
 	}
 }
 
-func TestIspmgrDeniesEveryoneWithoutStore(t *testing.T) {
+func TestIspmgrDeniesUnknownLogins(t *testing.T) {
 	form := url.Values{"func": {"user"}, "out": {"json"}, "authinfo": {"root:anything"}}
 	r := httptest.NewRequest(http.MethodPost, "/ispmgr", strings.NewReader(form.Encode()))
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
