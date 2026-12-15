@@ -1,0 +1,128 @@
+# ISPmanager 6 compatibility (`/ispmgr`)
+
+AnvisPanel answers the ISPmanager 6 HTTP API on `/ispmgr` so that the existing clients of the
+xosting.net platform switch over by changing one base URL:
+
+| Client | Where | Setting to change |
+|---|---|---|
+| `hosting-service` | xosting-backend, `app/ispmanager.py` | `ISPMANAGER_URL` |
+| mobile panel | mobil-panel, `internal/ispmgr` | `ISPMANAGER_URL` |
+
+This document is the contract: the functions those clients call, the fields they read and the
+wire format they parse. Interoperability is the only purpose — AnvisPanel implements the
+protocol; it contains no code or assets of the panel it replaces.
+
+## 1. Wire format
+
+**Request** — `POST /ispmgr` (`application/x-www-form-urlencoded`; GET with a query string is
+accepted too):
+
+| Parameter | Meaning |
+|---|---|
+| `func` | function name, e.g. `user.edit` |
+| `out=json` | JSON answer (absent: binary download functions) |
+| `authinfo=user:password` | credentials for this request |
+| `auth=<session id>` | alternative: an existing session |
+| `su=<account>` | act as this account (admin, or reseller for its own clients) |
+| `elid` | the element a function works on (`user.edit elid=uxs1`) |
+| `sok=ok` | submit a form; without it `*.edit` returns the form (current values) |
+| any other | function parameters |
+
+**Answer** — HTTP 200 with:
+
+```json
+{ "doc": {
+    "$func": "user", "$lang": "en", "$binary": "/ispmgr",
+    "elem": [ { "name": {"$": "uxs1a2b"}, "owner": {}, "active": {"$": "on"} } ],
+    "slist": [ { "$name": "php_version", "val": [ {"$key": "8.2", "$": "PHP 8.2"} ] } ]
+} }
+```
+
+- Every scalar is wrapped: `{"$": "value"}`; an empty value is `{}`.
+- A localised label carries the stable key in `$orig`: `{"$": "Issued", "$orig": "ssl_existing"}`.
+- Lists are `elem` (AnvisPanel always sends an array; clients also accept a single object).
+- A form answer has the field values as top-level keys of `doc`.
+- A successful `sok=ok` answers `{"doc": {"ok": {"$type": "form"}}}` plus the usual metadata.
+
+**Errors** — HTTP 200 with `doc.error`:
+
+```json
+{ "doc": { "error": { "$type": "exists", "$object": "user", "msg": {"$": "User uxs1 already exists"} } } }
+```
+
+`$type` values the clients act on: `exists` (hosting-service treats as "already done"),
+`missed` (unknown element), `access` (forbidden), `value` (invalid parameter; `$object` names
+the field), `auth` (bad credentials).
+
+## 2. Functions
+
+Legend: **H** = hosting-service, **M** = mobile panel. `su` = called with `su=<account>`.
+
+### Accounts, resellers, presets
+
+| Function | By | Mode | Notes |
+|---|---|---|---|
+| `user` | H | list | fields read: `name`, `owner`, `active`, `quota_used`, `quota_total`, `limit_webdomains`, `limit_emails`, `limit_db`, `limit_*` |
+| `user.edit` | H | form/submit | create (`name`, `passwd`, `confirm`, `preset`), password (`elid`, `passwd`, `confirm`), preset change (`elid`, `preset`, every `limit_*`) |
+| `user.suspend` / `user.resume` / `user.delete` | H | action | `elid` |
+| `reseller.edit` | H | form/submit | create, password, preset change — as `user.edit`, level 24 |
+| `reseller.suspend` / `reseller.resume` / `reseller.delete` | H | action | cascades to the reseller's clients |
+| `preset` | — | list | |
+| `preset.edit` | H | form | the preset's `limit_*` values; error `missed` when absent |
+| `userstat` | M (su) | form | the account's usage counters |
+
+### Sites and certificates
+
+| Function | By | Mode | Notes |
+|---|---|---|---|
+| `webdomain` | H, M (su) | list | `name`, `owner`, `docroot`, `php`, `php_mode`, `php_version`, `active`, `ipaddr`, … |
+| `webdomain.edit` | H, M (su) | form/submit | create: `name`, `aliases`, `owner`, `email`, `secure`, `ssl_cert`, `srv_gzip`, `gzip_level`, `srv_cache`, `expire_times`, `expire_period`, `php`, `php_mode`, `php_lsapi_version`; update: `redirect_http`, `ssl_cert`, PHP; read: `secure`, `ssl_cert`, `slist php_*` |
+| `webdomain.suspend` / `webdomain.resume` / `webdomain.delete` | M (su) | action | `elid` |
+| `letsencrypt.generate` | H, M (su) | form/submit | form returns `crtname`; submit: `domain_name`, `domain`, `crtname`, `domain_type=web`, `enable_cert`, `email`, `keylen` |
+| `sslcert` | H, M (su) | list | `key`, `type` (`$orig`: `ssl_existing`/`selfsigned`/…), `cert_type`, `info` (names), `valid_after` (end date), `letsencrypt_processing`, `letsencrypt_verifying`, `letsencrypt_failed`, `letsencrypt_has_error` |
+| `sslcert.setcrt` / `sslcert.delete` | M (su) | submit/action | upload a certificate; delete |
+
+### Mail, databases, FTP, cron
+
+| Function | By | Mode |
+|---|---|---|
+| `emaildomain`, `emaildomain.edit`, `emaildomain.delete` | H (usage), M (su) | list · form/submit · action |
+| `email`, `email.edit`, `email.delete` | H (usage), M (su) | list · form/submit · action |
+| `db`, `db.edit`, `db.delete` | H (usage), M (su) | list · form/submit · action |
+| `db.users`, `db.users.edit` | M (su) | list · form/submit |
+| `ftp.user`, `ftp.user.edit`, `ftp.user.delete` | H (usage), M (su) | list · form/submit · action |
+| `domain` | H (usage, su) | list |
+| `scheduler`, `scheduler.edit`, `scheduler.delete`, `scheduler.suspend`, `scheduler.resume` | M (su) | list · form/submit · actions |
+
+### Sessions
+
+| Function | By | Notes |
+|---|---|---|
+| `session.newkey` | H | `username`, `key`: registers a one-time login key |
+| `auth` | browser | `username`, `key`: consumes the key, opens a session, redirects into the panel |
+| `su` | M | `elid=<account>`: returns a session id (`auth`) for that account |
+| `logon` | M | `auth=<session id>`: sets the session cookie (phpMyAdmin single sign-on flow) |
+
+### xosting.net plugin functions
+
+| Function | By | Notes |
+|---|---|---|
+| `xosting.apply_limits` | H | `elid`; sets the plan's inode limit; returns `inodes`; `clear=yes` removes it |
+| `xosting.release_mysql` | H | `elid`; kills the account's MySQL connections, lifts DB restrictions; returns `mysql_users`, `restricted`, `killed` |
+
+## 3. Not needed
+
+- `file.*` — the mobile panel has its own UID-dropped file agent; it never calls the panel for files.
+- Reseller white-label brands — handled by the host bridge (`deploy/ispmanager/reseller-brands.py`
+  in xosting-backend); AnvisPanel replaces it natively (custom panel domain per reseller).
+
+## 4. Verification
+
+1. **Golden shapes** — redacted structure (keys and value kinds only, never values) of the live
+   panel's answers, in `docs/compat/` and `internal/compat/ispmgr/testdata/`.
+2. **Client tests** — the parsers of both clients (`_value`, `_error_message`, `Doc.Rows`,
+   `Doc.err`, `flatten`) are re-implemented in tests and run against AnvisPanel's encoder.
+3. **Shadow diff** — before cut-over, every read function is called on both panels with the
+   same arguments and the flattened answers are compared field by field.
+4. **End-to-end** — the platform's suites (mobile panel e2e, reseller e2e, provisioning) run
+   against AnvisPanel with temporary test accounts that are removed afterwards.

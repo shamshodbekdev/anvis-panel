@@ -1,0 +1,40 @@
+# AnvisPanel — Roadmap
+
+Hard date: the current panel and CloudLinux licences end on **2026-12-28**.
+Plan: AnvisPanel takes over by **2026-12-25**, leaving three days in which rolling back to the old
+panel is still possible. CloudLinux removal follows as its own, separately rehearsed step.
+
+Each milestone ends with tests green in CI and a commit pushed. A milestone is "done" only when
+its functions pass the compatibility tests against the shapes of the live panel.
+
+| Day | Date | Milestone | Deliverables |
+|---|---|---|---|
+| 1 | Dec 15–16 | **Foundation** | Architecture, repository, CI. `anvisd` skeleton, config, logging, health. `/ispmgr` wire layer: request parsing (`func`, `authinfo`, `out=json`, `su`, `sok`, `elid`), document encoder, error model, golden-shape tests |
+| 2 | Dec 16–17 | **Store + importer** | SQLite schema + migrations. Importer from the previous panel's MySQL state (accounts, presets, sites, aliases, certificates, mail, databases, FTP). Read functions: `user`, `preset`, `preset.edit`, `webdomain`, `domain`, `emaildomain`, `email`, `db`, `ftp.user`, `sslcert`. Shadow diff tool |
+| 3 | Dec 17–18 | **Accounts** | `anvis-agent` + typed RPC. `user.edit` (create, password, preset with limits), `user.suspend/resume/delete`, XFS quotas incl. inodes (`xosting.apply_limits`), `xosting.release_mysql`, resellers |
+| 4 | Dec 18–19 | **Web + SSL** | Vhost renderer (nginx + Apache, existing layout), `webdomain.edit/suspend/resume/delete`, ACME client, `letsencrypt.generate`, `sslcert`, `sslcert.setcrt`, `sslcert.delete`, job states |
+| 5 | Dec 19–20 | **Mail · DB · FTP** | exim/dovecot maps, `emaildomain.*`, `email.*`; MySQL `db.*`, `db.users*`, phpMyAdmin SSO; proftpd `ftp.user*` |
+| 6 | Dec 20–21 | **Files · cron · sessions** | UID-dropped file agent: `file`, `file.download/upload/save/rename/mkdir/copy/chmod/delete/zip/extract`; `cron*`; `su`, `session.newkey`, `auth` key login |
+| 7 | Dec 21–22 | **Panel UI I** | Shell (navigation tree, lists, forms), sign-in + TOTP, dashboard, accounts, sites, SSL |
+| 8 | Dec 22–23 | **Panel UI II + AnvisGuard** | Mail, DNS, databases, FTP, file manager, cron, reseller views, branding, i18n. AnvisGuard in observe mode |
+| 9 | Dec 23–24 | **Shadow run** | Staging copies of `hosting-service` and the mobile panel pointed at AnvisPanel; the platform's e2e suites (mobile 68 checks, reseller, provisioning) run green with temporary test accounts; parity fixes |
+| 10 | Dec 24–25 | **Cut-over** | Rehearsal, then cut-over: freeze, final import, stop the old panel daemon, switch base URLs, e2e suites, monitoring. Rollback ready until Dec 28 |
+
+## After cut-over
+
+| When | Step |
+|---|---|
+| Dec 25–27 | PHP-FPM per account (Remi PHP 5.6–8.4) replacing alt-php + LSAPI — canary account first, then the rest |
+| Dec 26–27 | AnvisGuard enforcement (cgroups v2 limits, PHP sandboxing, MySQL per-user limits) |
+| maintenance window | CloudLinux → AlmaLinux 9 conversion with a full server snapshot; reboot; verification |
+
+## Risks and how they are handled
+
+| Risk | Mitigation |
+|---|---|
+| A function the clients call behaves differently | Golden-shape tests + shadow diff against the live panel before cut-over; e2e suites of the platform |
+| Existing sites break at cut-over | Same on-disk layout; cut-over does not rewrite any vhost; the old panel's daemon is stopped, system services are not |
+| Privileged bug | Unprivileged API, closed operation list, typed arguments, no shell strings, UID-dropped file access, audit log |
+| CloudLinux conversion fails | Separate step, snapshot first, rehearsed; AnvisPanel works on both OS variants |
+| PHP-FPM migration breaks a site | Per-account, canary first, instant switch back while alt-php is still installed |
+| Time | Scope limited to the functions the platform actually calls (see ISPMGR-COMPAT.md); UI polish continues after cut-over |

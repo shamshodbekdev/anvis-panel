@@ -1,0 +1,23 @@
+# build output
+/.bin/
+/dist/
+*.test
+*.out
+coverage.*
+
+# local state
+*.db
+*.db-wal
+*.db-shm
+.env
+.env.*
+!.env.example
+
+# frontend
+/web/node_modules/
+/web/dist/
+
+# editors / OS
+.idea/
+.vscode/
+.DS_Store
