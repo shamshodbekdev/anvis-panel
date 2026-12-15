@@ -1,0 +1,22 @@
+{
+ "$type": "missed",
+ "$object": "function",
+ "$lang": "en",
+ "detail": {
+  "$": "Failed to find the '__value__' function. The associated module is missing "
+ },
+ "msg": {
+  "$": "Failed to find the 'anvis.nosuchfunc' function. The associated module is missing "
+ },
+ "param": [
+  {
+   "$name": "object",
+   "$type": "msg",
+   "$": "function"
+  },
+  {
+   "$name": "value",
+   "$": "anvis.nosuchfunc"
+  }
+ ]
+}
