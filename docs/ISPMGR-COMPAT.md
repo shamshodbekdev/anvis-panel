@@ -126,3 +126,41 @@ Legend: **H** = hosting-service, **M** = mobile panel. `su` = called with `su=<a
    same arguments and the flattened answers are compared field by field.
 4. **End-to-end** — the platform's suites (mobile panel e2e, reseller e2e, provisioning) run
    against AnvisPanel with temporary test accounts that are removed afterwards.
+
+## 5. Parity status
+
+Measured on the production node against the live panel, after an import, with
+`deploy/tools/shadow-diff.py --forms` and with the two real clients (the hosting service's
+`ISPManagerClient` and the mobile panel's `ispmgr.Client`) pointed at both panels.
+
+| Function | Rows / forms | Result |
+|---|---|---|
+| `user`, `preset`, `preset.edit` | every account and preset | identical |
+| `webdomain` (admin and `su`) | every site | identical |
+| `webdomain.edit` (read) | every site | identical: values, `ssl_cert`/`php_lsapi_version` choices, unknown-site error |
+| `sslcert`, `domain` | every certificate and zone | identical |
+| `userstat` | every account | identical labels, units and limits |
+| Client: `preset_limits`, `web_domain_owner`, `certificate_state`, `site_certificate`, `issued_certificate`, `list_users` | all | identical return values |
+| Client (mobile): site detail | every site | identical |
+
+Rules the shadow diff uncovered (all covered by unit tests in `internal/ispfuncs`):
+
+- a preset's form fills the limits the preset never stored with the panel's defaults;
+- a limit stored empty is "unlimited" and is shown as `0` (list `quota_total`, `userstat` totals);
+- the account list shows a quota only when the account or its preset sets a disk size;
+- `ssl_issued_success` describes the certificate in use unless it is a failed Let's Encrypt order;
+  `ssl_status_le_issued_error` only when the newest order failed;
+- the site form hides an alias equal to the site's own name, shows NULL options as the panel's
+  NULL rendering (`gzip_level` 1, `expire_times_s`), offers every certificate covering the site
+  (failed orders too) and "New self-signed" unless a certificate already has the site's name;
+- an unknown `elid` in a form is `value/elid`, not `missed`.
+
+Known differences, closed by later milestones:
+
+| Field | Why | Milestone |
+|---|---|---|
+| `user.traff_used`, `userstat` CPU/memory/process usage | needs the usage collector | AnvisGuard (8) |
+| `user.quota_used` | the old panel caches quota; AnvisPanel reads it live | — (expected) |
+| `webdomain.handler`/`python*` for Python sites | Python apps are handled with the runtime work | 4 |
+| `db` size, user count, server version | read from MySQL with the DB milestone | 5 |
+| `user.letsencrypt_logs_view` | the ACME client keeps its own logs | 4 |
