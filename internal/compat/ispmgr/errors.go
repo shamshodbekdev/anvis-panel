@@ -97,6 +97,13 @@ func ErrValue(field, value, why string) *Error {
 	return &Error{Type: TypeValue, Object: field, Value: value, Msg: msg}
 }
 
+// ErrValueAs is ErrValue worded as the panel words it, with the field's label and an
+// optional description: "The 'Owner' field has invalid value. " (trailing space included).
+func ErrValueAs(object, label, value, desc string) *Error {
+	return &Error{Type: TypeValue, Object: object, Value: value,
+		Msg: fmt.Sprintf("The '%s' field has invalid value. %s", label, desc)}
+}
+
 // ErrBadElid: the element a form was opened for does not exist (or is not the caller's).
 // The panel answers this, not "missed", when a form gets an unknown elid.
 func ErrBadElid(value string) *Error {
@@ -112,6 +119,11 @@ func ErrAccess(what string) *Error {
 // ErrAuth: bad credentials or session. The message never says which part was wrong.
 func ErrAuth() *Error {
 	return &Error{Type: TypeAuth, Object: "badpassword", Msg: "Invalid username or password"}
+}
+
+// ErrLimitAs is a limit error with the panel's own text.
+func ErrLimitAs(limit, msg string) *Error {
+	return &Error{Type: TypeLimit, Object: limit, Msg: msg}
 }
 
 // ErrLimit: a preset limit would be exceeded.
