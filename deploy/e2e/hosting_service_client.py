@@ -27,6 +27,12 @@ def fetch(host, https=False, body=False):
         return 0, str(e)
     finally:
         conn.close()
+def served_cert(host):
+    ctx = ssl.create_default_context(); ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE
+    import socket
+    with socket.create_connection(("anvis", 443), timeout=5) as raw:
+        with ctx.wrap_socket(raw, server_hostname=host) as tls:
+            return tls.getpeercert(binary_form=True) or b""
 async def site_steps(c, u):
     d = "e2e-site.uz"
     await c.create_web_domain(d, u, "webmaster@" + d)
@@ -39,6 +45,20 @@ async def site_steps(c, u):
     await c.redirect_to_https(u, d)
     st, loc = fetch(d)
     check(f"redirect_to_https ({st} {loc})", st == 301 and loc.startswith("https://" + d))
+    # Let's Encrypt (Pebble here): ordered as certificates.py does, validated over HTTP
+    # through the node's nginx, installed and put on the site by the panel
+    name = await c.issue_certificate(u, d, [d, "www." + d], "webmaster@" + d)
+    check(f"issue_certificate -> {name}", name == d + "_le1")
+    state = "processing"
+    for _ in range(90):
+        state = await c.certificate_state(u, name)
+        if state != "processing":
+            break
+        await asyncio.sleep(1)
+    check(f"certificate_state: issued ({state})", state == "issued")
+    check("issued certificate is on the site", await c.site_certificate(u, d) == name)
+    check("issued_certificate() finds it", await c.issued_certificate(u, [d, "www." + d]) == name)
+    check("served over HTTPS, issued by the CA", b"Pebble" in served_cert(d))
     try:
         await c.create_web_domain(d, u, "webmaster@" + d); check("repeated create refused", False)
     except ISPManagerError as e:
