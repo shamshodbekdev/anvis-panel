@@ -1,0 +1,128 @@
+package agent
+
+import "context"
+
+// The account's mail, FTP and MySQL objects on its node. Only password hashes travel
+// (internal/pwhash makes them); every name is checked again by the agent.
+
+// MailDomain is a mail domain's line in the mail server's files.
+type MailDomain struct {
+	Account   string `json:"account"`
+	Name      string `json:"name"`
+	Catchall  string `json:"catchall"` // "/dev/null" (drop), "" (refuse) or an address
+	IP        string `json:"ip,omitempty"`
+	Suspended bool   `json:"suspended,omitempty"`
+}
+
+// Mailbox is a mailbox's lines: password, quota, forwards and aliases.
+type Mailbox struct {
+	Account   string   `json:"account"`
+	Address   string   `json:"address"`
+	Hash      string   `json:"hash"` // {CRAM-MD5}…
+	QuotaMB   uint64   `json:"quota_mb"`
+	Suspended bool     `json:"suspended,omitempty"`
+	Forwards  []string `json:"forwards,omitempty"`
+	Keep      bool     `json:"keep"`
+	Aliases   []string `json:"aliases,omitempty"` // local parts in the same domain
+}
+
+// FTPUser is an FTP user's line.
+type FTPUser struct {
+	Account   string `json:"account"`
+	Name      string `json:"name"`
+	Hash      string `json:"hash"` // crypt(3) $6$…
+	Home      string `json:"home"` // inside the account's home: "/www/site.uz"
+	Suspended bool   `json:"suspended,omitempty"`
+}
+
+// DKIM is a domain's DKIM record: publish TXT at <Selector>._domainkey.<domain>.
+type DKIM struct {
+	Selector string `json:"selector"`
+	TXT      string `json:"txt"`
+}
+
+func (c *Client) SetMailDomain(ctx context.Context, d MailDomain) error {
+	return c.Call(ctx, "mail.domain.set", d, nil)
+}
+
+func (c *Client) RemoveMailDomain(ctx context.Context, account, name string) error {
+	return c.Call(ctx, "mail.domain.remove", map[string]any{"account": account, "name": name}, nil)
+}
+
+func (c *Client) SetMailbox(ctx context.Context, b Mailbox) error {
+	return c.Call(ctx, "mail.box.set", b, nil)
+}
+
+func (c *Client) RemoveMailbox(ctx context.Context, account, address string) error {
+	return c.Call(ctx, "mail.box.remove", map[string]any{"account": account, "address": address}, nil)
+}
+
+// MailDKIM makes the domain's key unless it has one, and returns its record.
+func (c *Client) MailDKIM(ctx context.Context, domain string, bits int) (DKIM, error) {
+	var out DKIM
+	err := c.Call(ctx, "mail.dkim", map[string]any{"name": domain, "bits": bits}, &out)
+	return out, err
+}
+
+func (c *Client) SetFTPUser(ctx context.Context, u FTPUser) error {
+	return c.Call(ctx, "ftp.user.set", u, nil)
+}
+
+func (c *Client) RemoveFTPUser(ctx context.Context, account, name string) error {
+	return c.Call(ctx, "ftp.user.remove", map[string]any{"account": account, "name": name}, nil)
+}
+
+// CreateDB makes an empty database; charset "" is utf8mb4.
+func (c *Client) CreateDB(ctx context.Context, account, name, charset string) error {
+	a := map[string]any{"account": account, "name": name}
+	if charset != "" {
+		a["charset"] = charset
+	}
+	return c.Call(ctx, "db.create", a, nil)
+}
+
+func (c *Client) DropDB(ctx context.Context, account, name string) error {
+	return c.Call(ctx, "db.drop", map[string]any{"account": account, "name": name}, nil)
+}
+
+// SetDBUser creates the user (hash required) or changes its password (hash may be
+// empty), and grants it every privilege on the databases in grant.
+func (c *Client) SetDBUser(ctx context.Context, account, name, hash string, grant []string) error {
+	a := map[string]any{"account": account, "name": name, "grant": grant}
+	if hash != "" {
+		a["hash"] = hash
+	}
+	if grant == nil {
+		a["grant"] = []string{}
+	}
+	return c.Call(ctx, "db.user.set", a, nil)
+}
+
+func (c *Client) DropDBUser(ctx context.Context, account, name string) error {
+	return c.Call(ctx, "db.user.drop", map[string]any{"account": account, "name": name}, nil)
+}
+
+// SuspendDBs moves the account's database users out of reach (or back).
+func (c *Client) SuspendDBs(ctx context.Context, account string, suspended bool) error {
+	return c.Call(ctx, "db.suspend", map[string]any{"account": account, "suspended": suspended}, nil)
+}
+
+// DBRelease is what releasing an account's MySQL connections did.
+type DBRelease struct {
+	Users    []string `json:"mysql_users"`
+	Killed   int      `json:"killed"`
+	Governor bool     `json:"governor"`
+}
+
+func (c *Client) ReleaseDBs(ctx context.Context, account string) (DBRelease, error) {
+	var out DBRelease
+	err := c.Call(ctx, "db.release", map[string]any{"account": account}, &out)
+	return out, err
+}
+
+// DBSizes is the size in bytes of each of the account's databases.
+func (c *Client) DBSizes(ctx context.Context, account string) (map[string]uint64, error) {
+	out := map[string]uint64{}
+	err := c.Call(ctx, "db.sizes", map[string]any{"account": account}, &out)
+	return out, err
+}

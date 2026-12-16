@@ -7,6 +7,8 @@ import (
 	"errors"
 	"net"
 	"path/filepath"
+	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -208,5 +210,88 @@ func TestWebHelpers(t *testing.T) {
 	// the agent refuses unknown fields: exactly these, the chain as "" when there is none
 	if m := a.(map[string]any); len(m) != 5 || m["cert"] != "C" || m["chain"] != "" || m["key"] != "K" {
 		t.Fatalf("%v", a)
+	}
+}
+
+// The agent refuses unknown fields, so each helper must send exactly what its operation
+// takes (agent/src/mail.rs, ftp.rs, db.rs).
+func TestServiceHelpersSendTheOperationsFields(t *testing.T) {
+	var got sync.Map
+	f := startFake(t, func(op string, args map[string]any) (any, *Error) {
+		got.Store(op, args)
+		switch op {
+		case "mail.dkim":
+			return map[string]any{"selector": "dkim", "txt": "v=DKIM1; p=X"}, nil
+		case "db.release":
+			return map[string]any{"mysql_users": []string{"u1_a"}, "killed": 2, "governor": true}, nil
+		case "db.sizes":
+			return map[string]any{"u1_a": 4096}, nil
+		}
+		return map[string]any{}, nil
+	})
+	c := &Client{Socket: f.path}
+	defer c.Close()
+	ctx := context.Background()
+	keys := func(op string) string {
+		a, ok := got.Load(op)
+		if !ok {
+			return "not called"
+		}
+		var k []string
+		for key := range a.(map[string]any) {
+			k = append(k, key)
+		}
+		sort.Strings(k)
+		return strings.Join(k, ",")
+	}
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(c.SetMailDomain(ctx, MailDomain{Account: "u1", Name: "x.uz", Catchall: "/dev/null"}))
+	must(c.RemoveMailDomain(ctx, "u1", "x.uz"))
+	must(c.SetMailbox(ctx, Mailbox{Account: "u1", Address: "a@x.uz", Hash: "{CRAM-MD5}00", Keep: true}))
+	must(c.RemoveMailbox(ctx, "u1", "a@x.uz"))
+	d, err := c.MailDKIM(ctx, "x.uz", 2048)
+	must(err)
+	must(c.SetFTPUser(ctx, FTPUser{Account: "u1", Name: "ft1", Hash: "$6$x", Home: "/"}))
+	must(c.RemoveFTPUser(ctx, "u1", "ft1"))
+	must(c.CreateDB(ctx, "u1", "u1_a", ""))
+	must(c.DropDB(ctx, "u1", "u1_a"))
+	must(c.SetDBUser(ctx, "u1", "u1_a", "", nil))
+	must(c.DropDBUser(ctx, "u1", "u1_a"))
+	must(c.SuspendDBs(ctx, "u1", true))
+	rel, err := c.ReleaseDBs(ctx, "u1")
+	must(err)
+	sizes, err := c.DBSizes(ctx, "u1")
+	must(err)
+	for op, want := range map[string]string{
+		"mail.domain.set":    "account,catchall,name",
+		"mail.domain.remove": "account,name",
+		"mail.box.set":       "account,address,hash,keep,quota_mb",
+		"mail.box.remove":    "account,address",
+		"mail.dkim":          "bits,name",
+		"ftp.user.set":       "account,hash,home,name",
+		"ftp.user.remove":    "account,name",
+		"db.create":          "account,name", // no charset: the agent's default
+		"db.drop":            "account,name",
+		"db.user.set":        "account,grant,name", // no hash: the password stays
+		"db.user.drop":       "account,name",
+		"db.suspend":         "account,suspended",
+		"db.release":         "account",
+		"db.sizes":           "account",
+	} {
+		if k := keys(op); k != want {
+			t.Errorf("%s sent %s, want %s", op, k, want)
+		}
+	}
+	if d.Selector != "dkim" || rel.Killed != 2 || !rel.Governor || sizes["u1_a"] != 4096 {
+		t.Errorf("%+v %+v %v", d, rel, sizes)
+	}
+	a, _ := got.Load("db.user.set")
+	if g := a.(map[string]any)["grant"]; g == nil {
+		t.Error("grant sent as null; the agent wants a list")
 	}
 }
