@@ -232,3 +232,33 @@ Known differences, closed by later milestones:
 | `webdomain.handler`/`python*` for Python sites | Python apps are handled with the runtime work | 4 |
 | `db` size, user count, server version | read from MySQL with the DB milestone | 5 |
 | `user.letsencrypt_logs_view` | the ACME client keeps its own logs | 4 |
+
+### Mail, FTP and databases (milestone 5), recorded from the live panel
+
+Recorded with a temporary account on the live node (created, inspected, deleted). Hashes masked.
+
+**Mail maps** (exim `lsearch`, key before the first `:`):
+
+| File | Line | Notes |
+|---|---|---|
+| `/etc/exim/domains` | `<dom>:<dom>:<catch-all>:<suspended>` | catch-all: `/dev/null` (defaction `ignore`, the default) or empty (`error`); suspended `yes`/`no` |
+| `/etc/exim/domainips` | `<dom>:<ip>` | outgoing interface |
+| `/etc/exim/passwd` | `<addr>:<uid>:<gid>:<quota MB, 0 = none>:<maildir home>:<suspended>` | home `<account home>/email/<dom>/<local>` |
+| `/etc/exim/aliases` | `<addr>:<addr>[,<forward>…]:user` | every mailbox has one; forwards are appended |
+| `/etc/exim/aliases` | `<alias>@<dom>:<addr>:fwd` | one line per alias (alias field takes local parts, space separated) |
+| `/etc/dovecot/dovecot.passwd` | `<addr>:{CRAM-MD5}<hex>:<uid>:<gid>::<home>:::maildir:~/.maildir userdb_quota_rule=*:bytes=<quota>M` | **removed** while the mailbox, its domain or its account is suspended, written back on resume |
+
+Map files are `exim:exim 0600`, `dovecot.passwd` is `root:dovecot 0640`. DKIM: `/etc/exim/ssl/<dom>.private`
+(PKCS#8 PEM) and `<dom>.txt` (zone fragment, selector `dkim`), both `exim 0600`; the exim transport signs
+when the files exist. `email` list rows: `name` (address), `active`, `aliases` (count), `forward`
+(`a, b`), `size_total`, `size_used`, `responder`, `dontsave`. Mailbox limit error:
+`limit/limit_emails` "You have exceeded the limit for user <u> on the maximum number of mailboxes. (limit: N)".
+
+**FTP** (`/etc/proftpd.passwd`, `nobody:nobody 0640`, proftpd `AuthUserFile`): `<name>:<crypt>:<uid>:<gid>::<absolute home>:/bin/false`.
+Names carry no account prefix. The old panel writes MD5-crypt (`$1$`); AnvisPanel writes SHA-512 crypt (`$6$`),
+which proftpd checks through the system's crypt(3). Suspending removes the line.
+
+**MySQL**: `CREATE USER '<u>'@'localhost'` (`mysql_native_password`),
+`GRANT ALL PRIVILEGES ON` `` `<db with _ escaped as \_>`.* `` `TO … WITH GRANT OPTION`, charset `utf8mb4`.
+Suspending the account renames every database user's host to `dsbl_localhost`; resuming renames it back.
+Deleting the account drops its databases and users.
