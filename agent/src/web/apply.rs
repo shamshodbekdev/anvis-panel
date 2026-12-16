@@ -242,7 +242,7 @@ impl<S: Sys> Ops<S> {
 
     /// Reloads both servers. Calls that arrive while a reload is being prepared share it:
     /// a burst of a hundred site changes costs one or two reloads, not a hundred.
-    fn reload(&self) -> Result<(), OpError> {
+    pub(crate) fn reload(&self) -> Result<(), OpError> {
         let st = &self.web_state;
         let mut r = st.reload.lock().unwrap_or_else(|p| p.into_inner());
         r.requested += 1;

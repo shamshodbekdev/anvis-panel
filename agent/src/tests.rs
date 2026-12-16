@@ -1015,9 +1015,11 @@ fn web_changes_share_reloads() {
     for th in threads {
         th.join().unwrap();
     }
+    // how many share one reload depends on how fast the disk syncs each change; the
+    // sharing itself is measured exactly by web_reloads_coalesce
     let reloads = t.count("/usr/sbin/nginx -s reload");
     assert!(
-        (1..=5).contains(&reloads),
+        (1..20).contains(&reloads),
         "{reloads} reloads for 20 changes"
     );
     assert_eq!(
@@ -1025,6 +1027,33 @@ fn web_changes_share_reloads() {
         20,
         "every change was checked"
     );
+}
+
+#[test]
+fn web_reloads_coalesce() {
+    let mut t = web_setup();
+    t.ops.cfg.web.reload_delay_ms = 100;
+    let t = std::sync::Arc::new(t);
+    let start = std::sync::Arc::new(std::sync::Barrier::new(20));
+    let threads: Vec<_> = (0..20)
+        .map(|_| {
+            let (t, start) = (t.clone(), start.clone());
+            std::thread::spawn(move || {
+                start.wait();
+                t.ops.reload().unwrap();
+            })
+        })
+        .collect();
+    for th in threads {
+        th.join().unwrap();
+    }
+    // the first caller's round may start before the others ask: at most one more
+    let reloads = t.count("/usr/sbin/nginx -s reload");
+    assert!(
+        (1..=2).contains(&reloads),
+        "{reloads} reloads for 20 requests"
+    );
+    assert_eq!(t.count("/usr/sbin/httpd -k graceful"), reloads);
 }
 
 #[test]
