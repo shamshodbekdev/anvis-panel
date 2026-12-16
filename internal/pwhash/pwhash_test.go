@@ -37,6 +37,19 @@ func TestSHA512CryptSalts(t *testing.T) {
 	}
 }
 
+// Reference values made with Dovecot's own `doveadm pw -s CRAM-MD5 -p <password>`.
+func TestCRAMMD5MatchesDoveadm(t *testing.T) {
+	for pw, want := range map[string]string{
+		"secret":                "cd3ba7deaad6e5ca23448ba42e379747a9e0f7f1fbc00c8a81bbaac395731b56",
+		"pässwörd:1":            "502f218fedc448e6e3037c3daa19901f160e6976e0f2f82b403ec4b732f0f28f",
+		strings.Repeat("x", 80): "ff6454343902c25cfaf14768b382dae3172680a33b4792a34267ff0628fbfe89", // longer than a block
+	} {
+		if got := CRAMMD5(pw); got != "{CRAM-MD5}"+want {
+			t.Errorf("%q: %s", pw[:min(len(pw), 8)], got)
+		}
+	}
+}
+
 // openssl passwd -6 -salt abcdefgh12345678 'pässwörd:1'
 func TestSHA512CryptMatchesOpenSSL(t *testing.T) {
 	got, _ := SHA512CryptSalt("pässwörd:1", "abcdefgh12345678", DefaultRounds)
