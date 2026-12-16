@@ -177,3 +177,23 @@ func (s *Store) RenewableCertificates(ctx context.Context, until, failedBefore t
 	}
 	return out, rows.Err()
 }
+
+// RetryingCertOrders: the account's pending orders that have failed at least once (the
+// panel shows them as "has error" while it keeps trying).
+func (s *Store) RetryingCertOrders(ctx context.Context, account string) (map[string]bool, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT name FROM cert_orders WHERE account = ? AND state = 'pending'
+		AND error <> ''`, account)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			return nil, err
+		}
+		out[n] = true
+	}
+	return out, rows.Err()
+}

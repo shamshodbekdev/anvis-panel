@@ -355,6 +355,10 @@ func (f *Funcs) sslcertList(ctx context.Context, c *ispmgr.Call) (*ispmgr.Doc, e
 	if err != nil {
 		return nil, err
 	}
+	failing, err := f.Store.RetryingCertOrders(ctx, c.Acting.Name)
+	if err != nil {
+		return nil, err
+	}
 	usedBy := map[string][]string{}
 	for _, st := range sites {
 		if st.Secure && st.SSLCert != "" {
@@ -381,6 +385,9 @@ func (f *Funcs) sslcertList(ctx context.Context, c *ispmgr.Call) (*ispmgr.Doc, e
 				row = append(row, ispmgr.Field{Key: "letsencrypt_failed", Val: s("on")})
 			case "processing":
 				row = append(row, ispmgr.Field{Key: "letsencrypt_processing", Val: s("on")})
+				if failing[cert.Name] {
+					row = append(row, ispmgr.Field{Key: "letsencrypt_has_error", Val: s("on")})
+				}
 			case "verifying":
 				row = append(row, ispmgr.Field{Key: "letsencrypt_verifying", Val: s("on")})
 			}
