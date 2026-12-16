@@ -153,6 +153,24 @@ Measured on the production node against the live panel, after an import, with
 | `user.delete` | removes user, home tree and quota; a missing account answers `ok`. An account that still owns sites, mail, databases or zones is refused until those milestones remove them too |
 | `xosting.apply_limits` (extension) | file-count limit from the plan table, the reseller per-GB rule, or the account's own `limit_inodes`; `clear=yes` removes it |
 
+### Site write functions (milestone 4), recorded from the live panel
+
+Captured with a temporary account on the production panel (removed afterwards, CageFS leftover
+included):
+
+| Call | Live answer |
+|---|---|
+| `webdomain.edit` create (admin + `owner`, or `su`) | `ok`, `docroot`, `id` = the site; creates the nginx and Apache hosts, `www/<site>` with a default `index.html`, and with `ssl_cert=selfsigned` a self-signed certificate named after the site (`<site>.crt` + `.key`, no chain file); `aliases` omitted → `www.<site>` |
+| … name taken | `exists/name` "Name with 'x' already exists" |
+| … an alias taken by another site | `exists/aliases` "Aliases  with 'x' already exists" (two spaces) |
+| … `ssl_cert=selfsigned` while a certificate named after the site exists | `value/ssl_cert` "The 'SSL certificate ' field has invalid value. " — checked **before** the name, so a repeated create of an HTTPS site answers this |
+| … invalid name | `value/name` "The 'Name' field has invalid value. Invalid domain name  'x'. Enter a second-level domain or higher. It must contain no more than 63 characters on each level and be no more than 255 characters long" |
+| … unknown `owner` | `value/owner` "The 'Owner' field has invalid value. " |
+| `webdomain.edit` update (`elid` + changed fields) | `ok`, `elid`, `docroot`; fields not sent keep their values; `redirect_http=on` on a site without TLS is ignored; an unknown `ssl_cert` is `value/ssl_cert`; unknown `elid` is `value/elid` |
+| `webdomain.suspend` | `ok`; again → `ok`; unknown → `missed/elid` " with  'x' does not exist " |
+| `webdomain.resume` | `ok` |
+| `webdomain.delete` | `ok`; unknown → `ok`; removes the hosts and the site's logs, keeps the files and the certificate |
+
 Verified end to end (`make e2e`): the hosting service's own client drives `anvisd` and the Rust
 agent on a real Rocky Linux 9 system through create → sign-in → password → plan change →
 suspend → resume → delete (16 checks).
