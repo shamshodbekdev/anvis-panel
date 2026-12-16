@@ -1,6 +1,7 @@
 package ispfuncs
 
 import (
+	"encoding/json"
 	"net/url"
 	"testing"
 )
@@ -62,5 +63,41 @@ func TestSessionSignInAndOut(t *testing.T) {
 	}
 	if l := withSession("0123", "webdomain", nil); errOf(l) != "auth/badpassword" {
 		t.Error("made-up session")
+	}
+}
+
+// The mobile panel's phpMyAdmin sign-in opens a session of the account with su,
+// reads auth.$id, and closes it with func=logon.
+func TestSuOpensAnAccountSession(t *testing.T) {
+	e := newWriteEnv(t)
+	d := e.call(t, admin(), "su", url.Values{"elid": {"uxs1"}})
+	var auth struct {
+		ID string `json:"$id"`
+	}
+	if d.Error != nil || json.Unmarshal(d.raw["auth"], &auth) != nil || len(auth.ID) != 64 {
+		t.Fatalf("%s %s", errOf(d), d.raw["auth"])
+	}
+	v := url.Values{"auth": {auth.ID}}
+	if l := e.call(t, "", "webdomain", v); l.Error != nil || len(l.Elem) != 3 {
+		t.Fatalf("su session: %s", errOf(l))
+	}
+	if l := e.call(t, "", "user", v); len(l.Elem) > 1 {
+		t.Error("su session is more than the account")
+	}
+	if d := e.call(t, "", "logon", url.Values{"auth": {auth.ID}}); d.Error != nil {
+		t.Fatal(errOf(d))
+	}
+	if l := e.call(t, "", "webdomain", v); l.Error == nil {
+		t.Error("session survived logon")
+	}
+	// only who manages the account; never a suspended one
+	if d := e.call(t, "uxs1:uxs1 pw", "su", url.Values{"elid": {"custom"}}); errOf(d) != "missed/elid" {
+		t.Errorf("account su: %s", errOf(d))
+	}
+	if d := e.call(t, "uxs1:uxs1 pw", "su", url.Values{"elid": {"uxs1"}}); errOf(d) != "missed/elid" {
+		t.Errorf("self su: %s", errOf(d))
+	}
+	if d := e.call(t, admin(), "su", url.Values{"elid": {"uxs2"}}); errOf(d) != "access/" && d.Error == nil {
+		t.Errorf("suspended account: %s", errOf(d))
 	}
 }

@@ -47,6 +47,7 @@ func (f *Funcs) Register(srv *ispmgr.Server) {
 	f.registerMail(srv)
 	f.registerFTP(srv)
 	f.registerDB(srv)
+	f.registerSessions(srv)
 }
 
 var s = ispmgr.S
