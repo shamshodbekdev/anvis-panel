@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/shamshodbekdev/anvis-panel/internal/web"
 )
 
 // fakeAgent answers like anvis-agent; handler gets (op, args) and returns result or error.
@@ -150,5 +152,48 @@ func TestUnavailableAndTimeout(t *testing.T) {
 	err := c.Call(context.Background(), "ping", nil, nil)
 	if !errors.Is(err, ErrUnavailable) || time.Since(start) > 2*time.Second {
 		t.Fatalf("timeout: %v after %v", err, time.Since(start))
+	}
+}
+
+// The web helpers send what the agent's structures accept and read back its answers.
+func TestWebHelpers(t *testing.T) {
+	var got sync.Map
+	f := startFake(t, func(op string, args map[string]any) (any, *Error) {
+		got.Store(op, args)
+		switch op {
+		case "web.apply", "web.remove":
+			return map[string]any{"changed": true}, nil
+		case "cert.selfsigned":
+			return map[string]any{"created": false}, nil
+		}
+		return nil, &Error{Code: "unsupported"}
+	})
+	c := &Client{Socket: f.path}
+	defer c.Close()
+	ctx := context.Background()
+	five := 5
+	site := web.Site{Account: "u1", Name: "a.uz", Aliases: []string{"www.a.uz"}, Docroot: "www/a.uz",
+		Email: "w@a.uz", Active: true, Backend: web.Backend{Kind: "static"}, WWWRedirect: "none",
+		GzipLevel: &five, StaticExt: []string{"css"}}
+	if ch, err := c.WebApply(ctx, site); err != nil || !ch {
+		t.Fatal(ch, err)
+	}
+	a, _ := got.Load("web.apply")
+	s := a.(map[string]any)["site"].(map[string]any)
+	if s["name"] != "a.uz" || s["docroot"] != "www/a.uz" || s["gzip_level"] != float64(5) {
+		t.Fatalf("%v", s)
+	}
+	if _, ok := s["tls"]; ok {
+		t.Error("tls sent without a certificate")
+	}
+	if ch, err := c.WebRemove(ctx, "u1", "a.uz"); err != nil || !ch {
+		t.Fatal(ch, err)
+	}
+	if cr, err := c.SelfSignedCert(ctx, "u1", "a.uz", []string{"a.uz"}); err != nil || cr {
+		t.Fatal(cr, err)
+	}
+	a, _ = got.Load("cert.selfsigned")
+	if a.(map[string]any)["name"] != "a.uz" {
+		t.Fatalf("%v", a)
 	}
 }

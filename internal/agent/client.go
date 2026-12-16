@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/shamshodbekdev/anvis-panel/internal/web"
 	"net"
 	"strconv"
 	"sync"
@@ -249,4 +250,32 @@ func (c *Client) GetQuota(ctx context.Context, name, mount string) (Quota, error
 	var q Quota
 	err := c.Call(ctx, "quota.get", map[string]string{"name": name, "mount": mount}, &q)
 	return q, err
+}
+
+// WebApply puts a site's web server configuration in place (rendered and checked by the
+// agent). changed is false when the site already looked like this.
+func (c *Client) WebApply(ctx context.Context, site web.Site) (changed bool, err error) {
+	var out struct {
+		Changed bool `json:"changed"`
+	}
+	err = c.Call(ctx, "web.apply", map[string]any{"site": site}, &out)
+	return out.Changed, err
+}
+
+// WebRemove takes a site's web server configuration away; its files stay.
+func (c *Client) WebRemove(ctx context.Context, account, name string) (changed bool, err error) {
+	var out struct {
+		Changed bool `json:"changed"`
+	}
+	err = c.Call(ctx, "web.remove", map[string]any{"account": account, "name": name}, &out)
+	return out.Changed, err
+}
+
+// SelfSignedCert makes a self-signed certificate (kept if it exists) for names.
+func (c *Client) SelfSignedCert(ctx context.Context, account, name string, names []string) (created bool, err error) {
+	var out struct {
+		Created bool `json:"created"`
+	}
+	err = c.Call(ctx, "cert.selfsigned", map[string]any{"account": account, "name": name, "names": names}, &out)
+	return out.Created, err
 }
