@@ -26,7 +26,7 @@ CREATE TABLE webdomain (id INTEGER, name TEXT, name_idn TEXT, users INTEGER, doc
   log_access TEXT, log_error TEXT, rotation_period TEXT, rotation_size INTEGER, rotation_count INTEGER, analyzer TEXT,
   hsts TEXT, ssi TEXT, srv_gzip TEXT, gzip_level INTEGER, srv_cache TEXT, expire_period INTEGER, expire_times TEXT,
   ddosshield TEXT, nginx_limitrequest INTEGER, nginx_burstrequest INTEGER, redirect_www TEXT, public_docroot TEXT,
-  basedir TEXT, nginx_static_ext TEXT, semantic_url TEXT);
+  basedir TEXT, nginx_static_ext TEXT, semantic_url TEXT, python TEXT, nodejs TEXT);
 CREATE TABLE webdomain_alias (id INTEGER, name TEXT, name_idn TEXT, webdomain INTEGER);
 CREATE TABLE ipaddr (id INTEGER, name TEXT);
 CREATE TABLE webdomain_ipaddr (id INTEGER, value TEXT, webdomain INTEGER, ipaddr INTEGER);
@@ -51,9 +51,9 @@ INSERT INTO users VALUES
   (4, 'res1', 'on', NULL, NULL, 24, '', '', 0, 0, '', NULL, 'reseller-s', '', '');
 INSERT INTO userprops VALUES (2, 'limit_quota', '1024'), (2, 'limit_cl_cpu', '50'), (2, 'letsencrypt_logs_view', 'on');
 INSERT INTO webdomain (id, name, name_idn, users, docroot, email, php, php_mode, php_cgi_version, secure, ssl_cert,
-  redirect_http, active, srv_gzip, gzip_level, suspend_by_admin) VALUES
-  (10, 'a.uz', 'a.uz', 2, '/var/www/uxsaaa1/data/www/a.uz', 'x@a.uz', 'on', 'php_mode_lsapi', '8.2', 'on', 'a.uz_le1', 'on', 'on', 'on', 5, NULL),
-  (11, 'b.uz', 'b.uz', 3, '/var/www/uxsaaa/data/www/b.uz', '', 'off', NULL, NULL, 'off', NULL, 'off', 'off', NULL, NULL, 'on');
+  redirect_http, active, srv_gzip, gzip_level, suspend_by_admin, python, nodejs) VALUES
+  (10, 'a.uz', 'a.uz', 2, '/var/www/uxsaaa1/data/www/a.uz', 'x@a.uz', 'on', 'php_mode_lsapi', '8.2', 'on', 'a.uz_le1', 'on', 'on', 'on', 5, NULL, 'off', 'off'),
+  (11, 'b.uz', 'b.uz', 3, '/var/www/uxsaaa/data/www/b.uz', '', 'off', NULL, NULL, 'off', NULL, 'off', 'off', NULL, NULL, 'on', 'on', 'off');
 INSERT INTO webdomain_alias VALUES (1, 'www.a.uz', 'www.a.uz', 10), (2, 'shop.a.uz', 'shop.a.uz', 10);
 INSERT INTO ipaddr VALUES (1, '203.0.113.7');
 INSERT INTO webdomain_ipaddr VALUES (1, NULL, 10, 1);
@@ -130,7 +130,7 @@ func TestFromISPmanager(t *testing.T) {
 		s.Options["srv_gzip"] != "on" || s.Options["gzip_level"] != "5" {
 		t.Errorf("a.uz %+v", s)
 	}
-	if b := sites["b.uz"]; b.Active || b.PHP || b.Options["suspend_by_admin"] != "on" {
+	if b := sites["b.uz"]; b.Active || b.PHP || b.Options["suspend_by_admin"] != "on" || b.Options["python"] != "on" {
 		t.Errorf("b.uz %+v", b)
 	}
 

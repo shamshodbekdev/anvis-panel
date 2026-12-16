@@ -87,7 +87,7 @@ var siteOptions = []string{
 	"log_access", "log_error", "rotation_period", "rotation_size", "rotation_count", "analyzer",
 	"hsts", "ssi", "srv_gzip", "gzip_level", "srv_cache", "expire_period", "expire_times",
 	"ddosshield", "nginx_limitrequest", "nginx_burstrequest", "redirect_www", "public_docroot",
-	"basedir", "nginx_static_ext", "semantic_url",
+	"basedir", "nginx_static_ext", "semantic_url", "python", "nodejs",
 }
 
 // FromISPmanager reads the old panel's database (and the quotas measured on the system).
