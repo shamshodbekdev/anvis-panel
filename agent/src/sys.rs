@@ -30,6 +30,9 @@ pub trait Sys: Send + Sync {
     /// Numeric id of a user or group name (for the web server's user and group).
     fn uid_of(&self, name: &str) -> Option<u32>;
     fn gid_of(&self, name: &str) -> Option<u32>;
+    /// Child processes (pid, command line) of the process whose pid is in `pidfile`
+    /// (None if it is not running).
+    fn children(&self, pidfile: &str) -> Option<Vec<(u32, String)>>;
 }
 
 /// The real system.
@@ -137,6 +140,33 @@ impl Sys for RealSys {
 
     fn uid_of(&self, name: &str) -> Option<u32> {
         self.user(name).map(|u| u.uid)
+    }
+
+    fn children(&self, pidfile: &str) -> Option<Vec<(u32, String)>> {
+        let parent: u32 = std::fs::read_to_string(pidfile).ok()?.trim().parse().ok()?;
+        if !Path::new(&format!("/proc/{parent}")).exists() {
+            return None;
+        }
+        let mut out = Vec::new();
+        for e in std::fs::read_dir("/proc").ok()?.flatten() {
+            let Some(pid) = e.file_name().to_str().and_then(|n| n.parse::<u32>().ok()) else {
+                continue;
+            };
+            // /proc/<pid>/stat: "pid (comm) state ppid ..."; comm may contain spaces
+            if let Ok(stat) = std::fs::read_to_string(e.path().join("stat"))
+                && let Some(rest) = stat.rsplit_once(')').map(|(_, r)| r)
+                && rest
+                    .split_whitespace()
+                    .nth(1)
+                    .and_then(|p| p.parse::<u32>().ok())
+                    == Some(parent)
+            {
+                let cmd = std::fs::read(e.path().join("cmdline")).unwrap_or_default();
+                let cmd = String::from_utf8_lossy(&cmd).replace('\0', " ");
+                out.push((pid, cmd.trim().to_string()));
+            }
+        }
+        Some(out)
     }
 
     fn gid_of(&self, name: &str) -> Option<u32> {

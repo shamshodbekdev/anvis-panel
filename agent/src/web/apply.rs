@@ -259,15 +259,58 @@ impl<S: Sys> Ops<S> {
                 .unwrap_or_else(|p| p.into_inner())
                 .requested;
             let w = &self.cfg.web;
-            let mut res = self.sys.run(&[&w.nginx, "-s", "reload"], None).map(|_| ());
+            let mut res = self.signal(&[&w.nginx, "-s", "reload"], &w.nginx_pid);
             if let (Ok(()), Some(apache)) = (&res, &w.apache) {
-                res = self.sys.run(&[apache, "-k", "graceful"], None).map(|_| ());
+                res = self.signal(&[apache, "-k", "graceful"], &w.apache_pid);
             }
             r = st.reload.lock().unwrap_or_else(|p| p.into_inner());
             r.running = false;
             r.done = target;
             r.last_error = res.err().map(|e| short(e).message);
             st.reloaded.notify_all();
+        }
+    }
+
+    /// Asks a server to reload and waits until only the new configuration answers: both
+    /// servers re-read it before starting a new generation of workers, and the old
+    /// workers stop accepting connections (nginx marks them "shutting down"; Apache's
+    /// exit). A server that is not running is only signalled. Old workers busy with a long
+    /// request do not hold the change up beyond reload_wait_ms once new ones run.
+    fn signal(&self, argv: &[&str], pidfile: &str) -> Result<(), OpError> {
+        let Some(before) = self.sys.children(pidfile) else {
+            self.sys.run(argv, None)?;
+            return Ok(());
+        };
+        let old: Vec<u32> = before.iter().map(|(p, _)| *p).collect();
+        self.sys.run(argv, None)?;
+        let deadline =
+            std::time::Instant::now() + Duration::from_millis(self.cfg.web.reload_wait_ms);
+        let mut started = false;
+        loop {
+            match self.sys.children(pidfile) {
+                None => return Err(failed(format!("{} stopped while reloading", argv[0]))),
+                Some(now) => {
+                    started = started || now.iter().any(|(p, _)| !old.contains(p));
+                    let old_done = now
+                        .iter()
+                        .filter(|(p, _)| old.contains(p))
+                        .all(|(_, cmd)| cmd.contains("shutting down"));
+                    if started && old_done {
+                        return Ok(());
+                    }
+                }
+            }
+            if std::time::Instant::now() >= deadline {
+                return if started {
+                    Ok(())
+                } else {
+                    Err(failed(format!(
+                        "{} did not start new workers after reloading",
+                        argv[0]
+                    )))
+                };
+            }
+            std::thread::sleep(Duration::from_millis(10));
         }
     }
 

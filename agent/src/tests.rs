@@ -21,6 +21,9 @@ struct State {
     chowns: Vec<(String, u32, u32)>,
     next_uid: u32,
     fail_next: Option<String>,
+    /// servers (by pid file name) that are not running / never start new workers
+    stopped: Vec<String>,
+    stuck: Vec<String>,
 }
 
 struct Fake(Mutex<State>);
@@ -141,6 +144,28 @@ impl Sys for Fake {
     }
     fn gid_of(&self, name: &str) -> Option<u32> {
         self.st().groups.get(name).copied()
+    }
+    /// Every reload of a server starts a new worker generation (pid 100 + reloads); the
+    /// previous generation lingers as "shutting down" unless the server is stuck.
+    fn children(&self, pidfile: &str) -> Option<Vec<(u32, String)>> {
+        let s = self.st();
+        let prog = if pidfile.contains("nginx") {
+            "/usr/sbin/nginx -s reload"
+        } else {
+            "/usr/sbin/httpd -k graceful"
+        };
+        if s.stopped.iter().any(|p| pidfile.contains(p.as_str())) {
+            return None;
+        }
+        if s.stuck.iter().any(|p| pidfile.contains(p.as_str())) {
+            return Some(vec![(100, "worker process".into())]);
+        }
+        let generation = s.commands.iter().filter(|c| *c == prog).count() as u32;
+        let mut out = vec![(100 + generation, "worker process".to_string())];
+        if generation > 0 {
+            out.push((99 + generation, "worker process is shutting down".into()));
+        }
+        Some(out)
     }
 }
 
@@ -983,5 +1008,25 @@ fn web_changes_share_reloads() {
         t.count("/usr/sbin/nginx -t"),
         20,
         "every change was checked"
+    );
+}
+
+#[test]
+fn web_reload_waits_for_the_new_configuration() {
+    let mut t = web_setup();
+    t.ops.cfg.web.reload_wait_ms = 100;
+    // a server that is not running is only signalled
+    t.ops.sys.st().stopped.push("httpd".into());
+    t.call("web.apply", json!({ "site": site_json() })).unwrap();
+    t.ops.sys.st().stopped.clear();
+    // a server that never picks up the change fails the operation, for a retry
+    t.ops.sys.st().stuck.push("nginx".into());
+    let mut s = site_json();
+    s["active"] = json!(false);
+    let e = t.call("web.apply", json!({ "site": s })).unwrap_err();
+    assert!(
+        e.message.contains("did not start new workers"),
+        "{}",
+        e.message
     );
 }
