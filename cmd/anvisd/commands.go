@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -9,6 +10,8 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
+	"os/exec"
 	"sort"
 	"strings"
 	"time"
@@ -23,13 +26,17 @@ import (
 
 const defaultDB = "/var/lib/anvis/anvis.db"
 
-// runImport: anvisd import [-db PATH] [-ispmgr-dir DIR] [-socket PATH] [-quota-mount /] [-dry-run]
+// runImport: anvisd import [-db PATH] [-ispmgr-dir DIR] [-socket PATH] [-quota-mount /]
+// [-dovecot-passwd F] [-ftp-passwd F] [-mysql-defaults F] [-dry-run]
 func runImport(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("import", flag.ContinueOnError)
 	dbPath := fs.String("db", env("ANVIS_DB", defaultDB), "AnvisPanel database")
 	dir := fs.String("ispmgr-dir", "/usr/local/mgr5/etc", "configuration directory of the old panel")
 	socket := fs.String("socket", "/var/lib/mysql/mysql.sock", "MySQL socket")
 	mount := fs.String("quota-mount", "/", "file system with the user quotas (empty: skip)")
+	dovecot := fs.String("dovecot-passwd", "/etc/dovecot/dovecot.passwd", "mailbox password hashes (empty: skip)")
+	ftp := fs.String("ftp-passwd", "/etc/proftpd.passwd", "FTP password hashes (empty: skip)")
+	mysqlDefaults := fs.String("mysql-defaults", "/root/.my.cnf", "mysql client options to read the grant table (empty: skip)")
 	dry := fs.Bool("dry-run", false, "read and report, write nothing")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -61,6 +68,9 @@ func runImport(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if err := nodeSecrets(ctx, sn, *dovecot, *ftp, *mysqlDefaults, out); err != nil {
+		return err
+	}
 	printCounts(out, sn.Counts())
 	if *dry {
 		fmt.Fprintln(out, "dry run: nothing written")
@@ -76,6 +86,47 @@ func runImport(args []string, out io.Writer) error {
 	}
 	fmt.Fprintf(out, "imported into %s\n", *dbPath)
 	return nil
+}
+
+// nodeSecrets adds what only the node's own files and MySQL hold: password hashes and
+// database grants. Only counts are printed, never a hash.
+func nodeSecrets(ctx context.Context, sn *store.Snapshot, dovecot, ftp, defaults string, out io.Writer) error {
+	readFile := func(path string, apply func(*store.Snapshot, io.Reader) (int, error), what string, of int) error {
+		if path == "" {
+			return nil
+		}
+		f, err := os.Open(path)
+		if errors.Is(err, os.ErrNotExist) {
+			fmt.Fprintf(out, "%s: %s not found, skipped\n", what, path)
+			return nil
+		} else if err != nil {
+			return err
+		}
+		defer f.Close()
+		n, err := apply(sn, f)
+		if err != nil {
+			return fmt.Errorf("%s: %w", path, err)
+		}
+		fmt.Fprintf(out, "%-14s %d of %d\n", what, n, of)
+		return nil
+	}
+	if err := readFile(dovecot, importer.ApplyDovecotHashes, "mail hashes", len(sn.Mailboxes)); err != nil {
+		return err
+	}
+	if err := readFile(ftp, importer.ApplyFTPHashes, "ftp hashes", len(sn.FTPUsers)); err != nil {
+		return err
+	}
+	if defaults == "" || len(sn.Databases) == 0 {
+		return nil
+	}
+	cmd := exec.CommandContext(ctx, "mysql", "--defaults-file="+defaults, "-N", "-B", "-r", "-e", "SELECT Db, User FROM mysql.db")
+	var stdout bytes.Buffer
+	cmd.Stdout = &stdout
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("read MySQL grants: %w", err)
+	}
+	_, err := importer.ApplyMySQLGrants(sn, &stdout)
+	return err
 }
 
 func printCounts(out io.Writer, c map[string]int) {
