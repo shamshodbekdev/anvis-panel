@@ -14,7 +14,8 @@ func nodeSnapshot() *store.Snapshot {
 		Databases: []store.Database{{Server: "MySQL", Name: "u1_wp", Account: "u1"},
 			{Server: "MySQL", Name: "u2_shop", Account: "u2"}},
 		DBUsers: []store.DBUser{{Server: "MySQL", Name: "u1_wp", Account: "u1"},
-			{Server: "MySQL", Name: "u2_shop", Account: "u2"}},
+			{Server: "MySQL", Name: "u2_shop", Account: "u2"},
+			{Server: "MySQL", Name: "bob"}, {Server: "MySQL", Name: "eve"}},
 	}
 }
 
@@ -40,11 +41,17 @@ func TestNodeHashes(t *testing.T) {
 
 func TestMySQLGrants(t *testing.T) {
 	sn := nodeSnapshot()
-	grants := "u1\\_wp\tu1_wp\nu1\\_wp\tu1_wp\nu2\\_shop\tu1_wp\nu2\\_shop\tu2_shop\nmysql\troot\nnoline\n"
-	if n, err := ApplyMySQLGrants(sn, strings.NewReader(grants)); err != nil || n != 2 {
+	grants := "u1\\_wp\tu1_wp\nu1\\_wp\tu1_wp\nu2\\_shop\tu1_wp\nu2\\_shop\tu2_shop\nmysql\troot\nnoline\n" +
+		"u1\\_wp\tbob\nu1\\_wp\teve\nu2\\_shop\teve\n"
+	if n, err := ApplyMySQLGrants(sn, strings.NewReader(grants)); err != nil || n != 3 {
 		t.Fatalf("%d %v %v", n, err, sn.DBGrants)
 	}
-	want := []store.DBGrant{{Server: "MySQL", DB: "u1_wp", User: "u1_wp"}, {Server: "MySQL", DB: "u2_shop", User: "u2_shop"}}
+	// bob (no prefix, only u1's database) becomes u1's; eve (two accounts') stays unowned
+	if sn.DBUsers[2].Account != "u1" || sn.DBUsers[3].Account != "" {
+		t.Errorf("owners %+v", sn.DBUsers)
+	}
+	want := []store.DBGrant{{Server: "MySQL", DB: "u1_wp", User: "u1_wp"}, {Server: "MySQL", DB: "u2_shop", User: "u2_shop"},
+		{Server: "MySQL", DB: "u1_wp", User: "bob"}}
 	for i, g := range want {
 		if sn.DBGrants[i] != g {
 			t.Errorf("%v", sn.DBGrants)

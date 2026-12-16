@@ -74,40 +74,66 @@ func colonFile(r io.Reader, pick func([]string) (string, string, bool)) (map[str
 }
 
 // ApplyMySQLGrants records which user may use which database from the server's own
-// grant table, as `mysql -N -B -e "SELECT Db, User FROM mysql.db"` prints it (names
-// with MySQL's \_ and \% escapes). Only databases and users of the snapshot count, so
-// grants made outside the panel stay out.
+// grant table, as `mysql -N -B -r -e "SELECT Db, User FROM mysql.db"` prints it (raw:
+// -B alone doubles backslashes; names keep MySQL's \_ and \% escapes). Only databases
+// and users of the snapshot count, so grants made outside the panel stay out, and a
+// user never gets another account's database.
+//
+// A user the previous panel named without an account's prefix has no owner yet: it
+// becomes the account's whose databases hold all its grants (the node agent's rule for
+// such users), and stays unowned if any grant is elsewhere.
 func ApplyMySQLGrants(sn *store.Snapshot, r io.Reader) (int, error) {
-	dbs := map[string]string{} // name -> server
+	dbs := map[string]store.Database{}
 	for _, d := range sn.Databases {
-		dbs[d.Name] = d.Server
+		dbs[d.Name] = d
 	}
-	users := map[string]string{} // name -> account
-	for _, u := range sn.DBUsers {
-		users[u.Name] = u.Account
+	userIdx := map[string]int{}
+	for i, u := range sn.DBUsers {
+		userIdx[u.Name] = i
 	}
-	owner := map[string]string{}
-	for _, d := range sn.Databases {
-		owner[d.Name] = d.Account
-	}
-	seen := map[store.DBGrant]bool{}
+	type row struct{ db, user string }
+	var rows []row
 	sc := bufio.NewScanner(r)
 	for sc.Scan() {
 		db, user, ok := strings.Cut(sc.Text(), "\t")
 		if !ok {
 			continue
 		}
-		db = strings.NewReplacer(`\_`, "_", `\%`, "%").Replace(db)
-		server, known := dbs[db]
-		// one account's user never gets another account's database
-		if !known || users[user] == "" || users[user] != owner[db] {
+		rows = append(rows, row{strings.NewReplacer(`\_`, "_", `\%`, "%").Replace(db), user})
+	}
+	if err := sc.Err(); err != nil {
+		return 0, err
+	}
+	// owners for the panel's users that have none
+	owners := map[string]string{} // user -> account, "" once it is not one account's
+	for _, x := range rows {
+		i, known := userIdx[x.user]
+		if !known || sn.DBUsers[i].Account != "" {
 			continue
 		}
-		g := store.DBGrant{Server: server, DB: db, User: user}
+		acct := dbs[x.db].Account // "" for a database outside the panel
+		if prev, seen := owners[x.user]; seen && prev != acct {
+			acct = ""
+		}
+		owners[x.user] = acct
+	}
+	for u, a := range owners {
+		if a != "" {
+			sn.DBUsers[userIdx[u]].Account = a
+		}
+	}
+	seen := map[store.DBGrant]bool{}
+	for _, x := range rows {
+		d, known := dbs[x.db]
+		i, isUser := userIdx[x.user]
+		if !known || !isUser || sn.DBUsers[i].Account == "" || sn.DBUsers[i].Account != d.Account {
+			continue
+		}
+		g := store.DBGrant{Server: d.Server, DB: x.db, User: x.user}
 		if !seen[g] {
 			seen[g] = true
 			sn.DBGrants = append(sn.DBGrants, g)
 		}
 	}
-	return len(sn.DBGrants), sc.Err()
+	return len(sn.DBGrants), nil
 }
