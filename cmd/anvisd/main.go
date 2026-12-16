@@ -45,6 +45,7 @@ type config struct {
 	// serves at /.well-known/acme-challenge/, the account key file and contact
 	acmeDir, acmeWebroot, acmeKey, acmeEmail string
 	acmeInsecure                             bool   // a test CA's own TLS (Pebble); never in production
+	acmeNoProbe                              bool   // skip the reachability probe (a test CA that checks nothing)
 	homeBase                                 string // the parent of the account directories
 	// xosting.net extension: enabled when plansFile is set
 	xostingPlans, xostingResellers string
