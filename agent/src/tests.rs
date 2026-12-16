@@ -124,6 +124,11 @@ impl Sys for Fake {
                     None => Err(failed("unable to load")),
                 };
             }
+            "/usr/bin/openssl" if argv[1] == "genpkey" => {
+                return Ok(
+                    "-----BEGIN PRIVATE KEY-----\npub:FAKEKEY\n-----END PRIVATE KEY-----\n".into(),
+                );
+            }
             "/usr/bin/openssl" => {
                 let at = |flag: &str| argv[argv.iter().position(|a| *a == flag).unwrap() + 1];
                 std::fs::write(at("-keyout"), "KEY").unwrap();
@@ -1529,4 +1534,42 @@ fn mail_removal_takes_lines_keys_and_mail() {
         json!({"account": "u1", "address": "b@x.uz"}),
     )
     .unwrap();
+}
+
+#[test]
+fn dkim_key_is_made_once_and_described_like_the_previous_panel() {
+    let t = mail_setup();
+    let r = t.call("mail.dkim", json!({"name": "x.uz"})).unwrap();
+    assert_eq!(r["selector"], "dkim");
+    assert_eq!(r["txt"], "v=DKIM1; k=rsa; s=email; p=pub:FAKEKEY");
+    assert_eq!(t.mode("exim/ssl/x.uz.private"), 0o600);
+    assert!(read(&t, "exim/ssl/x.uz.txt").starts_with("dkim._domainkey\tIN\tTXT\t( \"v=DKIM1; k=rsa; s=email; \"\n\t  \"p=pub:FAKEKEY\" )  ; ----- DKIM key dkim for x.uz\n"));
+    // an existing key is kept: the published record stays valid
+    std::fs::write(t.dir.path().join("exim/ssl/x.uz.private"), "pub:OLDKEY\n").unwrap();
+    let r = t
+        .call("mail.dkim", json!({"name": "x.uz", "bits": 4096}))
+        .unwrap();
+    assert_eq!(r["txt"], "v=DKIM1; k=rsa; s=email; p=pub:OLDKEY");
+    assert_eq!(
+        t.commands()
+            .iter()
+            .filter(|c| c.contains("genpkey"))
+            .count(),
+        1
+    );
+    assert_eq!(
+        t.code("mail.dkim", json!({"name": "x.uz", "bits": 512})),
+        Code::Invalid
+    );
+    assert_eq!(t.code("mail.dkim", json!({"name": "../x"})), Code::Invalid);
+}
+
+#[test]
+fn dkim_txt_file_matches_the_previous_panel_layout() {
+    let b64 = "A".repeat(392); // a 2048-bit key
+    let f = crate::mail::dkim_txt_file("x.uz", &b64);
+    let chunks: Vec<usize> = f.split('"').skip(1).step_by(2).map(str::len).collect();
+    assert_eq!(chunks, [25, 252, 142]);
+    assert!(f.ends_with("\" )  ; ----- DKIM key dkim for x.uz\n"));
+    assert_eq!(f.lines().count(), 3);
 }

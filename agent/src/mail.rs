@@ -85,6 +85,42 @@ fn yes() -> bool {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct DkimArgs {
+    pub name: String,
+    /// RSA key size for a new key (1024, 2048 or 4096); an existing key is kept.
+    #[serde(default = "dkim_bits")]
+    pub bits: u32,
+}
+
+fn dkim_bits() -> u32 {
+    2048
+}
+
+/// The selector the previous panel used and exim's transport falls back to.
+pub const DKIM_SELECTOR: &str = "dkim";
+
+/// The zone fragment the previous panel kept next to the key (opendkim's layout).
+pub fn dkim_txt_file(domain: &str, public_b64: &str) -> String {
+    let mut out = format!("{DKIM_SELECTOR}._domainkey\tIN\tTXT\t( \"v=DKIM1; k=rsa; s=email; \"\n");
+    let p = format!("p={public_b64}");
+    let mut rest = p.as_str();
+    while !rest.is_empty() {
+        let n = rest
+            .len()
+            .min(if rest.starts_with("p=") { 252 } else { 250 });
+        let (chunk, tail) = rest.split_at(n);
+        out += &format!("\t  \"{chunk}\"");
+        rest = tail;
+        if !rest.is_empty() {
+            out.push('\n');
+        }
+    }
+    out += &format!(" )  ; ----- DKIM key {DKIM_SELECTOR} for {domain}\n");
+    out
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct BoxRemoveArgs {
     pub account: String,
     pub address: String,
@@ -275,6 +311,54 @@ impl<S: Sys> Ops<S> {
         }
         self.rm_as(&u.name, &self.mail_dir(&u.name, &[&a.name]))?;
         Ok(json!({}))
+    }
+
+    /// The domain's DKIM key: made once (the private key never leaves the node), and the
+    /// TXT record value to publish under <selector>._domainkey.<domain>.
+    pub(crate) fn mail_dkim(&self, a: DkimArgs) -> OpResult {
+        if !valid_domain(&a.name, false) || a.name != a.name.to_lowercase() {
+            return Err(invalid(format!("invalid domain {:?}", a.name)));
+        }
+        if ![1024, 2048, 4096].contains(&a.bits) {
+            return Err(invalid("bits: 1024, 2048 or 4096"));
+        }
+        let ossl = &self.cfg.web.openssl;
+        let key_path = self.exim("ssl").join(format!("{}.private", a.name));
+        let _g = maps::LOCK.lock().unwrap();
+        let key = match std::fs::symlink_metadata(&key_path) {
+            Ok(m) if m.is_file() => std::fs::read(&key_path)
+                .map_err(|e| failed(format!("{}: {e}", key_path.display())))?,
+            Ok(_) => return Err(failed(format!("{} is not a file", key_path.display()))),
+            Err(_) => {
+                let bits = format!("rsa_keygen_bits:{}", a.bits);
+                let pem = self.sys.run(
+                    &[ossl, "genpkey", "-algorithm", "RSA", "-pkeyopt", &bits],
+                    None,
+                )?;
+                maps::write(&key_path, pem.as_bytes(), self.exim_file())?;
+                pem.into_bytes()
+            }
+        };
+        // the key travels on stdin, never in argv
+        let public = self.sys.run(&[ossl, "pkey", "-pubout"], Some(&key))?;
+        let b64: String = public
+            .lines()
+            .filter(|l| !l.starts_with("-----"))
+            .collect::<Vec<_>>()
+            .concat();
+        if b64.is_empty() {
+            return Err(failed("no public key"));
+        }
+        let txt_path = self.exim("ssl").join(format!("{}.txt", a.name));
+        maps::write(
+            &txt_path,
+            dkim_txt_file(&a.name, &b64).as_bytes(),
+            self.exim_file(),
+        )?;
+        Ok(json!({
+            "selector": DKIM_SELECTOR,
+            "txt": format!("v=DKIM1; k=rsa; s=email; p={b64}"),
+        }))
     }
 
     pub(crate) fn mail_box_set(&self, a: BoxArgs) -> OpResult {

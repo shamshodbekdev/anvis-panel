@@ -57,15 +57,22 @@ pub fn edit(
     if lines == before {
         return Ok(false);
     }
+    let mut data = lines.join("\n");
+    if !data.is_empty() {
+        data.push('\n');
+    }
+    write(path, data.as_bytes(), new)?;
+    Ok(true)
+}
+
+/// Writes data in place of the file at once, with the file's owner and mode, or `new`
+/// for a file that did not exist. A symlink or other non-file is refused.
+pub fn write(path: &Path, data: &[u8], new: NewFile) -> Result<(), OpError> {
     let (uid, gid, mode) = match fs::symlink_metadata(path) {
         Ok(m) if m.file_type().is_file() => (m.uid(), m.gid(), m.mode() & 0o7777),
         Ok(_) => return Err(failed(format!("{} is not a regular file", path.display()))),
         Err(_) => (new.uid, new.gid, new.mode),
     };
-    let mut data = lines.join("\n");
-    if !data.is_empty() {
-        data.push('\n');
-    }
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let tmp = path.with_file_name(format!(".{name}.anvis-tmp"));
     let _ = fs::remove_file(&tmp);
@@ -75,7 +82,7 @@ pub fn edit(
         .mode(0o600)
         .open(&tmp)
         .and_then(|mut f| {
-            f.write_all(data.as_bytes())?;
+            f.write_all(data)?;
             // owner first, then the mode: a chown can clear set-id bits
             std::os::unix::fs::fchown(&f, Some(uid), Some(gid))?;
             f.set_permissions(fs::Permissions::from_mode(mode))?;
@@ -86,7 +93,7 @@ pub fn edit(
         let _ = fs::remove_file(&tmp);
         return Err(failed(format!("{}: {e}", path.display())));
     }
-    Ok(true)
+    Ok(())
 }
 
 /// Replaces the line with this key (case-blind), or adds it at the end.

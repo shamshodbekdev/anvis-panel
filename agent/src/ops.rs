@@ -134,6 +134,7 @@ impl<S: Sys> Ops<S> {
             "cert.delete" => self.cert_delete(args(a)?),
             "mail.domain.set" => self.mail_domain_set(args(a)?),
             "mail.domain.remove" => self.mail_domain_remove(args(a)?),
+            "mail.dkim" => self.mail_dkim(args(a)?),
             "mail.box.set" => self.mail_box_set(args(a)?),
             "mail.box.remove" => self.mail_box_remove(args(a)?),
             _ => Err(OpError::new(
