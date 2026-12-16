@@ -131,5 +131,6 @@ td.mono{font:12px ui-monospace,Menlo,Consolas,monospace;color:var(--muted)}
 @keyframes slide{from{transform:translateX(30px);opacity:0}to{transform:none;opacity:1}}
 @keyframes grow{from{transform:scaleX(0)}to{transform:scaleX(1)}}
 @keyframes pulse{50%{opacity:.45}}
-@media (max-width:860px){.shell{grid-template-columns:1fr}.side{position:static;height:auto}.content{padding:16px}}
+@media (max-width:860px){.shell{grid-template-columns:1fr}.side{position:static;height:auto}.content{padding:16px}
+  .top{flex-wrap:wrap;padding:10px 16px}.who{order:3}.toolbar input.search{min-width:0;width:100%}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
