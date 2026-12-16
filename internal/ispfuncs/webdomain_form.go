@@ -29,7 +29,7 @@ var unsetSiteOptions = map[string]string{"gzip_level": "1", "expire_times": "exp
 
 func (f *Funcs) webdomainEdit(ctx context.Context, c *ispmgr.Call) (*ispmgr.Doc, error) {
 	if c.Req.Submit {
-		return nil, errNotYet("webdomain.edit") // saving sites: milestone 4
+		return f.webdomainSave(ctx, c)
 	}
 	account := c.Acting.Name
 	if c.Req.ElID == "" {

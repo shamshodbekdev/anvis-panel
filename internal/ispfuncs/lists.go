@@ -21,6 +21,10 @@ type Funcs struct {
 	QuotaMount string
 	// Creds is the login cache shared with Auth; a password change forgets the old one.
 	Creds *CredCache
+	// SiteIP is the address new sites listen on ("" = the node's default).
+	SiteIP string
+	// HomeBase is the parent of the account directories (default /var/www).
+	HomeBase string
 }
 
 // Register adds the implemented functions to srv.

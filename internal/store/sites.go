@@ -21,6 +21,17 @@ func (s *Store) Site(ctx context.Context, name string) (Site, error) {
 	return readSite(ctx, s.db, name)
 }
 
+// SiteFor returns the site a name belongs to, as its name or as one of its aliases.
+func (s *Store) SiteFor(ctx context.Context, name string) (string, error) {
+	var site string
+	err := s.db.QueryRowContext(ctx, `SELECT name FROM sites WHERE name = ?
+		UNION ALL SELECT site FROM site_aliases WHERE name = ? LIMIT 1`, name, name).Scan(&site)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return site, err
+}
+
 // CountSites is the number of sites an account has.
 func (s *Store) CountSites(ctx context.Context, account string) (int, error) {
 	var n int

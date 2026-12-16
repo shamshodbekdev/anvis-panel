@@ -22,6 +22,12 @@ func TestSiteWrites(t *testing.T) {
 	if err != nil || got.Account != "u1" || len(got.Aliases) != 1 || got.Aliases[0] != "www.a.uz" || got.Options["hsts"] != "off" {
 		t.Fatalf("%+v %v", got, err)
 	}
+	if s, _ := st.SiteFor(ctx, "www.a.uz"); s != "a.uz" {
+		t.Fatal("alias owner", s)
+	}
+	if _, err := st.SiteFor(ctx, "none.uz"); !errors.Is(err, ErrNotFound) {
+		t.Fatal(err)
+	}
 	if n, _ := st.CountSites(ctx, "u1"); n != 1 {
 		t.Fatal(n)
 	}

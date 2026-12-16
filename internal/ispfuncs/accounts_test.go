@@ -15,11 +15,14 @@ import (
 	"github.com/shamshodbekdev/anvis-panel/internal/agent"
 	"github.com/shamshodbekdev/anvis-panel/internal/compat/ispmgr"
 	"github.com/shamshodbekdev/anvis-panel/internal/store"
+	"github.com/shamshodbekdev/anvis-panel/internal/web"
 )
 
 // fakeAgent keeps the "system" in memory and records every call.
 type fakeAgent struct {
 	mu       sync.Mutex
+	sites    map[string]web.Site // applied site configurations
+	certs    map[string][]string // account/name -> names
 	users    map[string]*fakeUser
 	calls    []string
 	nextUID  int
@@ -35,7 +38,53 @@ type fakeUser struct {
 	inodes   uint64
 }
 
-func newFakeAgent() *fakeAgent { return &fakeAgent{users: map[string]*fakeUser{}, nextUID: 1001} }
+func newFakeAgent() *fakeAgent {
+	return &fakeAgent{users: map[string]*fakeUser{}, nextUID: 1001, sites: map[string]web.Site{}, certs: map[string][]string{}}
+}
+
+func (f *fakeAgent) WebApply(_ context.Context, site web.Site) (bool, error) {
+	if err := f.note("web.apply", site.Name); err != nil {
+		return false, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := f.users[site.Account]; !ok {
+		return false, &agent.Error{Op: "web.apply", Code: agent.CodeNotFound, Message: "no account"}
+	}
+	f.sites[site.Name] = site
+	return true, nil
+}
+
+func (f *fakeAgent) WebRemove(_ context.Context, account, name string) (bool, error) {
+	if err := f.note("web.remove", name); err != nil {
+		return false, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	_, had := f.sites[name]
+	delete(f.sites, name)
+	return had, nil
+}
+
+func (f *fakeAgent) SelfSignedCert(_ context.Context, account, name string, names []string) (bool, error) {
+	if err := f.note("cert.selfsigned", name); err != nil {
+		return false, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := f.certs[account+"/"+name]; ok {
+		return false, nil
+	}
+	f.certs[account+"/"+name] = names
+	return true, nil
+}
+
+func (f *fakeAgent) site(name string) (web.Site, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	s, ok := f.sites[name]
+	return s, ok
+}
 
 func (f *fakeAgent) note(op, name string) error {
 	f.mu.Lock()
@@ -188,8 +237,13 @@ func newWriteEnv(t *testing.T) *writeEnv {
 	}
 	srv := ispmgr.NewServer(&Auth{Store: st, Accounts: &AgentPasswords{Agent: fa}},
 		slog.New(slog.NewTextHandler(io.Discard, nil)))
-	(&Funcs{Store: st, PHP: NewPHPInventory(), Agent: fa}).Register(srv)
+	(&Funcs{Store: st, PHP: testPHP(), Agent: fa, SiteIP: "203.0.113.7"}).Register(srv)
 	return &writeEnv{srv: srv, st: st, agent: fa}
+}
+
+func testPHP() *PHPInventory {
+	return NewPHPInventory(PHP{Short: "7.4", Full: "7.4.33", Flavor: "alt", Binary: "/opt/alt/php74/usr/bin/php"},
+		PHP{Short: "8.4", Full: "8.4.28", Flavor: "alt", Binary: "/opt/alt/php84/usr/bin/php"})
 }
 
 func (e *writeEnv) call(t *testing.T, auth, fn string, form url.Values) doc {
