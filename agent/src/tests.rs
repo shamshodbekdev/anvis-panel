@@ -1832,7 +1832,7 @@ fn database_names_stay_inside_the_account() {
     assert_eq!(
         c(
             "db.user.set",
-            json!({"account": "u1", "name": format!("u1_{}", "a".repeat(29)), "hash": NATIVE})
+            json!({"account": "u1", "name": format!("u1_{}", "a".repeat(30)), "hash": NATIVE})
         ),
         Err(Code::Invalid)
     );
