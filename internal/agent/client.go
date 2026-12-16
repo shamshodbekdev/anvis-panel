@@ -290,3 +290,12 @@ func (c *Client) InstallCert(ctx context.Context, account, name string, cert, ch
 		"cert": string(cert), "chain": string(chain), "key": string(key)}, &out)
 	return out.Changed, err
 }
+
+// DeleteCert removes a certificate's files (refused while a site uses them).
+func (c *Client) DeleteCert(ctx context.Context, account, name string) (deleted bool, err error) {
+	var out struct {
+		Deleted bool `json:"deleted"`
+	}
+	err = c.Call(ctx, "cert.delete", map[string]any{"account": account, "name": name}, &out)
+	return out.Deleted, err
+}

@@ -165,6 +165,8 @@ func TestWebHelpers(t *testing.T) {
 			return map[string]any{"changed": true}, nil
 		case "cert.selfsigned":
 			return map[string]any{"created": false}, nil
+		case "cert.delete":
+			return map[string]any{"deleted": true}, nil
 		}
 		return nil, &Error{Code: "unsupported"}
 	})
@@ -198,6 +200,9 @@ func TestWebHelpers(t *testing.T) {
 	}
 	if ch, err := c.InstallCert(ctx, "u1", "a.uz_le1", []byte("C"), nil, []byte("K")); err != nil || !ch {
 		t.Fatal(ch, err)
+	}
+	if del, err := c.DeleteCert(ctx, "u1", "a.uz_le1"); err != nil || !del {
+		t.Fatal(del, err)
 	}
 	a, _ = got.Load("cert.install")
 	// the agent refuses unknown fields: exactly these, the chain as "" when there is none
