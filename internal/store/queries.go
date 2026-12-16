@@ -231,7 +231,7 @@ func (s *Store) MailDomains(ctx context.Context, account string) ([]MailDomain, 
 // Mailboxes lists the mailboxes of an account's mail domains.
 func (s *Store) Mailboxes(ctx context.Context, account string) ([]Mailbox, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT b.domain, b.name, b.maxsize_mb, b.used_mb, b.active, b.note,
-		b.aliases, b.forwards FROM mailboxes b JOIN mail_domains d ON d.name = b.domain
+		b.aliases, b.forwards, b.password_hash, b.keep FROM mailboxes b JOIN mail_domains d ON d.name = b.domain
 		WHERE d.account = ? ORDER BY b.domain, b.name`, account)
 	if err != nil {
 		return nil, err
@@ -240,12 +240,12 @@ func (s *Store) Mailboxes(ctx context.Context, account string) ([]Mailbox, error
 	var out []Mailbox
 	for rows.Next() {
 		var m Mailbox
-		var active int
+		var active, keep int
 		var al, fw string
-		if err := rows.Scan(&m.Domain, &m.Name, &m.MaxSizeMB, &m.UsedMB, &active, &m.Note, &al, &fw); err != nil {
+		if err := rows.Scan(&m.Domain, &m.Name, &m.MaxSizeMB, &m.UsedMB, &active, &m.Note, &al, &fw, &m.Hash, &keep); err != nil {
 			return nil, err
 		}
-		m.Active = active == 1
+		m.Active, m.Keep = active == 1, keep == 1
 		_ = json.Unmarshal([]byte(al), &m.Aliases)
 		_ = json.Unmarshal([]byte(fw), &m.Forwards)
 		out = append(out, m)
@@ -276,7 +276,7 @@ func (s *Store) DNSDomains(ctx context.Context, account string) ([]DNSDomain, er
 // FTPUsers lists the FTP accounts of an account.
 func (s *Store) FTPUsers(ctx context.Context, account string) ([]FTPUser, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT name, account, home, active FROM ftp_users WHERE account = ? ORDER BY name`, account)
+		`SELECT name, account, home, active, password_hash FROM ftp_users WHERE account = ? ORDER BY name`, account)
 	if err != nil {
 		return nil, err
 	}
@@ -285,7 +285,7 @@ func (s *Store) FTPUsers(ctx context.Context, account string) ([]FTPUser, error)
 	for rows.Next() {
 		var f FTPUser
 		var active int
-		if err := rows.Scan(&f.Name, &f.Account, &f.Home, &active); err != nil {
+		if err := rows.Scan(&f.Name, &f.Account, &f.Home, &active, &f.Hash); err != nil {
 			return nil, err
 		}
 		f.Active = active == 1
