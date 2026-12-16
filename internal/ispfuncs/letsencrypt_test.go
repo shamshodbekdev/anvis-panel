@@ -60,6 +60,14 @@ func TestLetsEncryptAsTheHostingServiceDoes(t *testing.T) {
 	if st := state(); st == nil || st["letsencrypt_processing"] != "on" || st["type"] != "ssl_selfsigned" {
 		t.Fatalf("while ordering: %v", st)
 	}
+	if st := state(); st["letsencrypt_has_error"] != "" {
+		t.Error("has_error before any failure")
+	}
+	o, _ := e.st.CertOrder(context.Background(), "uxs1", "a.uz_le3")
+	_ = e.st.RetryCertOrder(context.Background(), o, time.Now(), false, "not pointed here yet")
+	if st := state(); st["letsencrypt_has_error"] != "on" || st["letsencrypt_processing"] != "on" {
+		t.Errorf("retrying order: %v", st)
+	}
 	// the same order again while it runs
 	if d := e.call(t, admin(), "letsencrypt.generate", su("sok", "ok", "domain_name", "a.uz", "domain", "a.uz",
 		"crtname", "a.uz_le3")); errOf(d) != "exists/crtname" {
