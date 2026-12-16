@@ -28,6 +28,7 @@ pub struct Config {
     /// Names that are never created, changed or removed.
     pub protected: Vec<String>,
     pub web: crate::web::WebConfig,
+    pub mail: crate::mail::MailConfig,
 }
 
 impl Default for Config {
@@ -76,6 +77,7 @@ impl Default for Config {
             .map(|s| s.to_string())
             .collect(),
             web: crate::web::WebConfig::default(),
+            mail: crate::mail::MailConfig::default(),
         }
     }
 }
@@ -130,6 +132,10 @@ impl<S: Sys> Ops<S> {
             "cert.selfsigned" => self.cert_selfsigned(args(a)?),
             "cert.install" => self.cert_install(args(a)?),
             "cert.delete" => self.cert_delete(args(a)?),
+            "mail.domain.set" => self.mail_domain_set(args(a)?),
+            "mail.domain.remove" => self.mail_domain_remove(args(a)?),
+            "mail.box.set" => self.mail_box_set(args(a)?),
+            "mail.box.remove" => self.mail_box_remove(args(a)?),
             _ => Err(OpError::new(
                 Code::Unsupported,
                 format!("unknown operation {op}"),
@@ -137,7 +143,7 @@ impl<S: Sys> Ops<S> {
         }
     }
 
-    fn home_of(&self, name: &str) -> PathBuf {
+    pub(crate) fn home_of(&self, name: &str) -> PathBuf {
         self.cfg.home_base.join(name).join("data")
     }
 
@@ -173,7 +179,7 @@ impl<S: Sys> Ops<S> {
         Ok(Some(u))
     }
 
-    fn must(&self, name: &str) -> Result<User, OpError> {
+    pub(crate) fn must(&self, name: &str) -> Result<User, OpError> {
         self.managed(name)?
             .ok_or_else(|| not_found(format!("no such account: {name}")))
     }

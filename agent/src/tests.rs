@@ -134,6 +134,8 @@ impl Sys for Fake {
                 "/usr/bin/mkdir" => std::fs::create_dir_all(&last).unwrap(),
                 // runuser -u <account> -- /usr/bin/ln -- <file> <link>
                 "/usr/bin/ln" => std::fs::hard_link(argv[6], argv[7]).unwrap(),
+                // runuser -u <account> -- /usr/bin/rm -rf --one-file-system -- <dir>
+                "/usr/bin/rm" => std::fs::remove_dir_all(&last).unwrap(),
                 other => panic!("unexpected runuser {other}"),
             },
             other => panic!("unexpected command {other}"),
@@ -205,6 +207,11 @@ fn setup() -> T {
             reload_delay_ms: 0,
             ..Default::default()
         },
+        mail: crate::mail::MailConfig {
+            exim_dir: p("exim"),
+            dovecot_passwd: p("dovecot.passwd"),
+            ..Default::default()
+        },
         ..Config::default()
     };
     T {
@@ -220,6 +227,9 @@ fn setup() -> T {
 impl T {
     fn call(&self, op: &str, a: Value) -> Result<Value, OpError> {
         self.ops.dispatch(op, a)
+    }
+    fn commands(&self) -> Vec<String> {
+        self.ops.sys.st().commands.clone()
     }
     fn code(&self, op: &str, a: Value) -> Code {
         self.call(op, a).expect_err("expected an error").code
@@ -1280,4 +1290,243 @@ fn cert_delete() {
         ),
         Code::Invalid
     );
+}
+
+// ---- mail ----------------------------------------------------------------------------
+
+const CRAM: &str = "{CRAM-MD5}cd3ba7deaad6e5ca23448ba42e379747a9e0f7f1fbc00c8a81bbaac395731b56";
+
+fn mail_setup() -> T {
+    let t = setup();
+    t.call("account.ensure", json!({"name": "u1"})).unwrap();
+    std::fs::create_dir_all(t.dir.path().join("exim/ssl")).unwrap();
+    // a line the panel does not manage stays as it is
+    std::fs::write(
+        t.dir.path().join("exim/aliases"),
+        "postmaster@other.uz:root:user\n",
+    )
+    .unwrap();
+    t
+}
+
+fn read(t: &T, f: &str) -> String {
+    std::fs::read_to_string(t.dir.path().join(f)).unwrap_or_default()
+}
+
+#[test]
+fn mail_domain_and_mailbox_lines_match_the_previous_panel() {
+    let t = mail_setup();
+    t.call(
+        "mail.domain.set",
+        json!({"account": "u1", "name": "x.uz", "catchall": "/dev/null", "ip": "192.0.2.7"}),
+    )
+    .unwrap();
+    assert_eq!(read(&t, "exim/domains"), "x.uz:x.uz:/dev/null:no\n");
+    assert_eq!(read(&t, "exim/domainips"), "x.uz:192.0.2.7\n");
+    let home = t
+        .dir
+        .path()
+        .join("u1/data/email/x.uz/box")
+        .display()
+        .to_string();
+
+    t.call(
+        "mail.box.set",
+        json!({"account": "u1", "address": "box@x.uz", "hash": CRAM, "quota_mb": 100}),
+    )
+    .unwrap();
+    assert!(
+        std::path::Path::new(&home).is_dir(),
+        "mailbox directory made"
+    );
+    assert!(t.commands().iter().any(|c| c.contains(&format!(
+        "runuser -u u1 -- /usr/bin/mkdir -p -m 0751 -- {home}"
+    ))));
+    assert_eq!(
+        read(&t, "exim/passwd"),
+        format!("box@x.uz:1001:1001:100:{home}:no\n")
+    );
+    assert_eq!(
+        read(&t, "exim/aliases"),
+        "postmaster@other.uz:root:user\nbox@x.uz:box@x.uz:user\n"
+    );
+    assert_eq!(
+        read(&t, "dovecot.passwd"),
+        format!(
+            "box@x.uz:{CRAM}:1001:1001::{home}:::maildir:~/.maildir userdb_quota_rule=*:bytes=100M\n"
+        )
+    );
+
+    // aliases and forwards, as the panel writes them
+    t.call(
+        "mail.box.set",
+        json!({"account": "u1", "address": "box@x.uz", "hash": CRAM, "quota_mb": 0,
+        "aliases": ["al1", "al2"], "forwards": ["ext@example.com", "x2@example.org"]}),
+    )
+    .unwrap();
+    assert_eq!(
+        read(&t, "exim/aliases"),
+        "postmaster@other.uz:root:user\nbox@x.uz:box@x.uz,ext@example.com,x2@example.org:user\n\
+         al1@x.uz:box@x.uz:fwd\nal2@x.uz:box@x.uz:fwd\n"
+    );
+    assert!(read(&t, "dovecot.passwd").ends_with(":bytes=0M\n"));
+    // changing them replaces the old ones; without a kept copy only forwards remain
+    t.call(
+        "mail.box.set",
+        json!({"account": "u1", "address": "box@x.uz", "hash": CRAM, "quota_mb": 0,
+        "aliases": ["al3"], "forwards": ["ext@example.com"], "keep": false}),
+    )
+    .unwrap();
+    assert_eq!(
+        read(&t, "exim/aliases"),
+        "postmaster@other.uz:root:user\nbox@x.uz:ext@example.com:user\nal3@x.uz:box@x.uz:fwd\n"
+    );
+
+    // suspended: exim refuses, Dovecot has no line
+    t.call("mail.box.set", json!({"account": "u1", "address": "box@x.uz", "hash": CRAM, "quota_mb": 0, "suspended": true}))
+        .unwrap();
+    assert!(read(&t, "exim/passwd").ends_with(":yes\n"));
+    assert_eq!(read(&t, "dovecot.passwd"), "");
+    t.call(
+        "mail.domain.set",
+        json!({"account": "u1", "name": "x.uz", "catchall": "", "suspended": true}),
+    )
+    .unwrap();
+    assert_eq!(read(&t, "exim/domains"), "x.uz:x.uz::yes\n");
+    assert_eq!(read(&t, "exim/domainips"), "", "no ip: default interface");
+}
+
+#[test]
+fn mail_refuses_what_does_not_fit() {
+    let t = mail_setup();
+    let bad_domain = |a: Value| t.call("mail.domain.set", a).unwrap_err().code;
+    assert_eq!(
+        bad_domain(json!({"account": "u1", "name": "X.uz", "catchall": ""})),
+        Code::Invalid
+    );
+    assert_eq!(
+        bad_domain(json!({"account": "u1", "name": "x.uz", "catchall": "/etc/passwd"})),
+        Code::Invalid
+    );
+    assert_eq!(
+        bad_domain(json!({"account": "u1", "name": "x.uz", "catchall": "", "ip": "1.2.3"})),
+        Code::Invalid
+    );
+    assert_eq!(
+        bad_domain(json!({"account": "root", "name": "x.uz", "catchall": ""})),
+        Code::Refused
+    );
+    assert_eq!(
+        bad_domain(json!({"account": "u1", "name": "x.uz\nevil", "catchall": ""})),
+        Code::Invalid
+    );
+
+    let b = |extra: Value| {
+        let mut a = json!({"account": "u1", "address": "box@x.uz", "hash": CRAM, "quota_mb": 0});
+        a.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        t.call("mail.box.set", a).map(|_| ()).map_err(|e| e.code)
+    };
+    assert_eq!(b(json!({})), Err(Code::NotFound), "no such mail domain");
+    t.call(
+        "mail.domain.set",
+        json!({"account": "u1", "name": "x.uz", "catchall": ""}),
+    )
+    .unwrap();
+    assert_eq!(b(json!({"address": "Box@x.uz"})), Err(Code::Invalid));
+    assert_eq!(b(json!({"address": "a..b@x.uz"})), Err(Code::Invalid));
+    assert_eq!(b(json!({"hash": "plain"})), Err(Code::Invalid));
+    assert_eq!(b(json!({"hash": "{X}a:b"})), Err(Code::Invalid));
+    assert_eq!(
+        b(json!({"forwards": ["not an address"]})),
+        Err(Code::Invalid)
+    );
+    assert_eq!(b(json!({"aliases": ["box"]})), Err(Code::Invalid), "itself");
+    assert_eq!(b(json!({"aliases": ["a b"]})), Err(Code::Invalid));
+    assert_eq!(b(json!({"surprise": 1})), Err(Code::Invalid));
+    // an alias cannot take another mailbox's or alias's address
+    assert_eq!(
+        b(json!({"address": "other@x.uz", "aliases": ["sales"]})),
+        Ok(())
+    );
+    assert_eq!(b(json!({"aliases": ["other"]})), Err(Code::Refused));
+    assert_eq!(b(json!({"aliases": ["sales"]})), Err(Code::Refused));
+    assert_eq!(b(json!({"aliases": ["info"]})), Ok(()));
+    assert_eq!(
+        b(json!({"aliases": ["info", "help"]})),
+        Ok(()),
+        "its own alias again"
+    );
+}
+
+#[test]
+fn mail_removal_takes_lines_keys_and_mail() {
+    let t = mail_setup();
+    t.call(
+        "mail.domain.set",
+        json!({"account": "u1", "name": "x.uz", "catchall": "/dev/null", "ip": "192.0.2.7"}),
+    )
+    .unwrap();
+    t.call(
+        "mail.domain.set",
+        json!({"account": "u1", "name": "y.uz", "catchall": "/dev/null"}),
+    )
+    .unwrap();
+    for a in ["a@x.uz", "b@x.uz", "c@y.uz"] {
+        t.call(
+            "mail.box.set",
+            json!({"account": "u1", "address": a, "hash": CRAM, "quota_mb": 0, "aliases": ["al"]}),
+        )
+        .ok();
+    }
+    t.call("mail.box.set", json!({"account": "u1", "address": "b@x.uz", "hash": CRAM, "quota_mb": 0, "aliases": ["bb"]})).unwrap();
+    std::fs::write(t.dir.path().join("exim/ssl/x.uz.private"), "KEY").unwrap();
+    std::fs::write(t.dir.path().join("exim/ssl/x.uz.txt"), "TXT").unwrap();
+
+    t.call(
+        "mail.box.remove",
+        json!({"account": "u1", "address": "b@x.uz"}),
+    )
+    .unwrap();
+    assert!(!read(&t, "exim/passwd").contains("b@x.uz"));
+    assert!(
+        !read(&t, "exim/aliases").contains("b@x.uz"),
+        "its aliases too"
+    );
+    assert!(read(&t, "exim/aliases").contains("al@x.uz:a@x.uz:fwd"));
+    assert!(!t.dir.path().join("u1/data/email/x.uz/b").exists());
+
+    t.call(
+        "mail.domain.remove",
+        json!({"account": "u1", "name": "x.uz"}),
+    )
+    .unwrap();
+    for f in [
+        "exim/domains",
+        "exim/domainips",
+        "exim/passwd",
+        "exim/aliases",
+        "dovecot.passwd",
+    ] {
+        assert!(!read(&t, f).contains("x.uz"), "{f}");
+    }
+    assert!(
+        read(&t, "exim/passwd").contains("c@y.uz"),
+        "other domain kept"
+    );
+    assert!(read(&t, "exim/aliases").contains("postmaster@other.uz"));
+    assert!(!t.dir.path().join("exim/ssl/x.uz.private").exists());
+    assert!(!t.dir.path().join("u1/data/email/x.uz").exists());
+    // removing again is fine
+    t.call(
+        "mail.domain.remove",
+        json!({"account": "u1", "name": "x.uz"}),
+    )
+    .unwrap();
+    t.call(
+        "mail.box.remove",
+        json!({"account": "u1", "address": "b@x.uz"}),
+    )
+    .unwrap();
 }
