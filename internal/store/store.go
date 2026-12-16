@@ -220,6 +220,8 @@ type Mailbox struct {
 	Note      string
 	Aliases   []string
 	Forwards  []string
+	Hash      string // Dovecot's {CRAM-MD5} hash, written back when a suspension ends
+	Keep      bool   // with forwards, a copy stays in the mailbox
 }
 
 // Database is a database of an account.
