@@ -161,7 +161,7 @@ func TestWebHelpers(t *testing.T) {
 	f := startFake(t, func(op string, args map[string]any) (any, *Error) {
 		got.Store(op, args)
 		switch op {
-		case "web.apply", "web.remove":
+		case "web.apply", "web.remove", "cert.install":
 			return map[string]any{"changed": true}, nil
 		case "cert.selfsigned":
 			return map[string]any{"created": false}, nil
@@ -194,6 +194,14 @@ func TestWebHelpers(t *testing.T) {
 	}
 	a, _ = got.Load("cert.selfsigned")
 	if a.(map[string]any)["name"] != "a.uz" {
+		t.Fatalf("%v", a)
+	}
+	if ch, err := c.InstallCert(ctx, "u1", "a.uz_le1", []byte("C"), nil, []byte("K")); err != nil || !ch {
+		t.Fatal(ch, err)
+	}
+	a, _ = got.Load("cert.install")
+	// the agent refuses unknown fields: exactly these, the chain as "" when there is none
+	if m := a.(map[string]any); len(m) != 5 || m["cert"] != "C" || m["chain"] != "" || m["key"] != "K" {
 		t.Fatalf("%v", a)
 	}
 }

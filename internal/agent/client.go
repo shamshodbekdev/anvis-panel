@@ -279,3 +279,14 @@ func (c *Client) SelfSignedCert(ctx context.Context, account, name string, names
 	err = c.Call(ctx, "cert.selfsigned", map[string]any{"account": account, "name": name, "names": names}, &out)
 	return out.Created, err
 }
+
+// InstallCert puts an issued certificate (PEM) in place as <name>.crt/.crtca/.key of
+// account; changed reports whether any file differed.
+func (c *Client) InstallCert(ctx context.Context, account, name string, cert, chain, key []byte) (changed bool, err error) {
+	var out struct {
+		Changed bool `json:"changed"`
+	}
+	err = c.Call(ctx, "cert.install", map[string]any{"account": account, "name": name,
+		"cert": string(cert), "chain": string(chain), "key": string(key)}, &out)
+	return out.Changed, err
+}
