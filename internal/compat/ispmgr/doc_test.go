@@ -25,7 +25,8 @@ func TestScalarWrapping(t *testing.T) {
 		want string
 	}{
 		{S("uxs1a2b"), `{"$":"uxs1a2b"}`},
-		{Scalar{}, `{}`}, // the live panel sends empty values as {}
+		{Scalar{}, `{}`},                                    // the live panel sends empty values as {}
+		{Scalar{Text: "k", ID: "k"}, `{"$id":"k","$":"k"}`}, // a session (func=su)
 		{L("Issued", "ssl_existing"), `{"$orig":"ssl_existing","$":"Issued"}`},
 		{On(true), `{"$":"on"}`},
 		{On(false), `{}`},

@@ -15,6 +15,7 @@ import (
 type Scalar struct {
 	Text string
 	Orig string
+	ID   string // "$id", as a session's auth element carries it
 }
 
 // S is a plain scalar.
@@ -40,11 +41,16 @@ func (s Scalar) MarshalJSON() ([]byte, error) {
 
 // writeScalar appends a scalar straight to the document (no buffer per value).
 func writeScalar(b *bytes.Buffer, s Scalar) {
-	if s.Text == "" && s.Orig == "" {
+	if s.Text == "" && s.Orig == "" && s.ID == "" {
 		b.WriteString("{}")
 		return
 	}
 	b.WriteByte('{')
+	if s.ID != "" {
+		b.WriteString(`"$id":`)
+		writeString(b, s.ID)
+		b.WriteByte(',')
+	}
 	if s.Orig != "" {
 		b.WriteString(`"$orig":`)
 		writeString(b, s.Orig)
