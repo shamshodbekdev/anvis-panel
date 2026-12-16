@@ -188,10 +188,12 @@ impl<S: Sys> Ops<S> {
                 && valid_db_name(&a.account, &h[0], 32)
                 && [ACTIVE_HOST, SUSPENDED_HOST].contains(&h[1].as_str())
             {
-                sql += &format!(
-                    "REVOKE ALL PRIVILEGES, GRANT OPTION ON `{pattern}`.* FROM '{}'@'{}';\n",
-                    h[0], h[1]
-                );
+                for what in ["ALL PRIVILEGES", "GRANT OPTION"] {
+                    sql += &format!(
+                        "REVOKE {what} ON `{pattern}`.* FROM '{}'@'{}';\n",
+                        h[0], h[1]
+                    );
+                }
             }
         }
         self.sql(&sql)?;

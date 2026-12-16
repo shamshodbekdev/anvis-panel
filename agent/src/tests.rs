@@ -1757,8 +1757,10 @@ fn dropping_a_database_takes_back_its_grants() {
     assert_eq!(
         sql[1],
         "DROP DATABASE IF EXISTS `u1_shop`;\n\
-        REVOKE ALL PRIVILEGES, GRANT OPTION ON `u1\\_shop`.* FROM 'u1_a'@'localhost';\n\
-        REVOKE ALL PRIVILEGES, GRANT OPTION ON `u1\\_shop`.* FROM 'u1_b'@'dsbl_localhost';\n"
+        REVOKE ALL PRIVILEGES ON `u1\\_shop`.* FROM 'u1_a'@'localhost';\n\
+        REVOKE GRANT OPTION ON `u1\\_shop`.* FROM 'u1_a'@'localhost';\n\
+        REVOKE ALL PRIVILEGES ON `u1\\_shop`.* FROM 'u1_b'@'dsbl_localhost';\n\
+        REVOKE GRANT OPTION ON `u1\\_shop`.* FROM 'u1_b'@'dsbl_localhost';\n"
     );
 }
 
