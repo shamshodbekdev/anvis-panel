@@ -9,6 +9,8 @@ mod ops;
 mod proto;
 mod server;
 mod sys;
+#[allow(dead_code)] // the web ops that use it follow
+mod web;
 
 use std::os::unix::fs::PermissionsExt;
 use std::sync::Arc;
