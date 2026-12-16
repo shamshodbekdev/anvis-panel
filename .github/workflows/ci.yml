@@ -24,6 +24,8 @@ jobs:
         run: go test -race -count=1 -coverprofile=coverage.out ./...
       - name: coverage
         run: go tool cover -func=coverage.out | tail -1
+      - name: ACME client against Pebble (real HTTP-01 validation)
+        run: deploy/tools/acme-it.sh
       - name: build
         run: CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${GITHUB_SHA::7}" -o anvisd ./cmd/anvisd
 
