@@ -1093,3 +1093,25 @@ fn cert_selfsigned() {
     );
 }
 
+#[test]
+fn account_delete_takes_certificates_and_waits_for_sites() {
+    let t = web_setup();
+    t.call("web.apply", json!({ "site": site_json() })).unwrap();
+    let home = t.dir.path().join("u1/data");
+    t.ops.sys.st().users.get_mut("u1").unwrap().home = home.display().to_string();
+    assert_eq!(
+        t.code("account.delete", json!({"name": "u1"})),
+        Code::Refused,
+        "an account with site configurations is not removed"
+    );
+    assert!(t.ops.sys.st().users.contains_key("u1"));
+    t.call("web.remove", json!({"account": "u1", "name": "example.uz"}))
+        .unwrap();
+    assert_eq!(
+        t.call("account.delete", json!({"name": "u1"})).unwrap()["deleted"],
+        true
+    );
+    for gone in ["httpd-cert/u1", "nginx/vhosts/u1", "httpd/vhosts/u1"] {
+        assert!(!t.dir.path().join(gone).exists(), "{gone} left");
+    }
+}

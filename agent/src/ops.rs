@@ -317,6 +317,20 @@ impl<S: Sys> Ops<S> {
         let Some(u) = self.managed(&a.name)? else {
             return Ok(json!({"deleted": false})); // already gone: success, like the panel
         };
+        // a site configuration naming a removed user would stop nginx and Apache from
+        // loading: the sites go first
+        let web = &self.cfg.web;
+        let vhost_dirs =
+            [&web.nginx_vhosts, &web.apache_vhosts].map(|d| Path::new(d).join(&u.name));
+        for dir in &vhost_dirs {
+            if let Ok(list) = fs::read_dir(dir)
+                && list
+                    .flatten()
+                    .any(|e| e.file_name().to_string_lossy().ends_with(".conf"))
+            {
+                return Err(refused(format!("{} still has sites", u.name)));
+            }
+        }
         // a uid is reused by the next account, so its limits go first
         if let Some(mount) = &a.quota_mount {
             check_mount(mount)?;
@@ -345,6 +359,18 @@ impl<S: Sys> Ops<S> {
                 .map_err(|e| failed(format!("remove {}: {e}", top.display())))?,
             Ok(_) => return Err(refused(format!("{} is not a directory", top.display()))),
             Err(_) => {}
+        }
+        // certificates (private keys) and the emptied configuration directories
+        for dir in vhost_dirs
+            .iter()
+            .chain([&Path::new(&web.cert_dir).join(&u.name)])
+        {
+            match fs::symlink_metadata(dir) {
+                Ok(m) if m.is_dir() => fs::remove_dir_all(dir)
+                    .map_err(|e| failed(format!("remove {}: {e}", dir.display())))?,
+                Ok(_) => remove_opt_file(dir)?,
+                Err(_) => {}
+            }
         }
         let spool = PathBuf::from("/var/spool/mail").join(&u.name);
         if fs::symlink_metadata(&spool).is_ok_and(|m| m.is_file()) {
@@ -478,4 +504,13 @@ struct QuotaArgs {
 struct QuotaGetArgs {
     name: String,
     mount: String,
+}
+
+fn remove_opt_file(p: &Path) -> Result<(), OpError> {
+    match fs::remove_file(p) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(failed(format!("remove {}: {e}", p.display())))
+        }
+        _ => Ok(()),
+    }
 }
