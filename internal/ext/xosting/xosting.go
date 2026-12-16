@@ -3,7 +3,7 @@
 // configuration, so the core of AnvisPanel stays free of company-specific behaviour.
 //
 //   - xosting.apply_limits (elid=<account> [clear=yes]) — the per-plan file-count limit.
-//   - xosting.release_mysql (elid=<account>) — arrives with the databases milestone.
+//   - xosting.release_mysql (elid=<account>) — frees the account's MySQL connections before it is deleted.
 package xosting
 
 import (
@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/shamshodbekdev/anvis-panel/internal/agent"
 	"github.com/shamshodbekdev/anvis-panel/internal/compat/ispmgr"
 	"github.com/shamshodbekdev/anvis-panel/internal/ispfuncs"
 	"github.com/shamshodbekdev/anvis-panel/internal/store"
@@ -146,10 +147,34 @@ func done(name string, inodes uint64) *ispmgr.Doc {
 		Set("account", ispmgr.S(name)).Set("inodes", ispmgr.S(strconv.FormatUint(inodes, 10)))
 }
 
-func (x *Ext) releaseMySQL(_ context.Context, c *ispmgr.Call) (*ispmgr.Doc, error) {
+// releaser is the part of the node agent that frees an account's MySQL connections.
+type releaser interface {
+	ReleaseDBs(ctx context.Context, account string) (agent.DBRelease, error)
+}
+
+// releaseMySQL lifts MySQL Governor's hold on the account (where the node has Governor)
+// and ends its MySQL connections, so deleting the account does not wait on its queries.
+// The answer has the previous plugin's fields: account, mysql_users, restricted, killed.
+func (x *Ext) releaseMySQL(ctx context.Context, c *ispmgr.Call) (*ispmgr.Doc, error) {
 	if c.Acting.Level < ispmgr.LevelAdmin {
 		return nil, ispmgr.ErrAccess("xosting.release_mysql is for administrators only")
 	}
-	return nil, &ispmgr.Error{Type: ispmgr.TypeError, Object: "not_implemented", Value: "xosting.release_mysql",
-		Msg: "This action is not available yet"}
+	name := c.Req.ElID
+	if _, err := x.Store.Account(ctx, name); errors.Is(err, store.ErrNotFound) {
+		return nil, ispmgr.ErrMissedAs("elid", "", name)
+	} else if err != nil {
+		return nil, err
+	}
+	r, ok := x.Agent.(releaser)
+	if !ok {
+		return nil, &ispmgr.Error{Type: ispmgr.TypeError, Object: "agent", Msg: "The node agent cannot manage databases"}
+	}
+	res, err := r.ReleaseDBs(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	return ispmgr.Done("xosting.release_mysql").Set("account", ispmgr.S(name)).
+		Set("mysql_users", ispmgr.S(strings.Join(res.Users, " "))).
+		Set("restricted", ispmgr.S(map[bool]string{true: "yes", false: "no"}[res.Governor])).
+		Set("killed", ispmgr.S(strconv.Itoa(res.Killed))), nil
 }

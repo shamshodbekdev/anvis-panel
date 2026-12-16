@@ -23,6 +23,10 @@ type quotaAgent struct {
 	sets               int
 }
 
+func (a *quotaAgent) ReleaseDBs(_ context.Context, account string) (agent.DBRelease, error) {
+	return agent.DBRelease{Users: []string{account + "_a", account + "_b"}, Killed: 4, Governor: true}, nil
+}
+
 func (a *quotaAgent) GetQuota(_ context.Context, name, _ string) (agent.Quota, error) {
 	return a.q[name], nil
 }
@@ -148,7 +152,12 @@ func TestApplyLimits(t *testing.T) {
 	if d := apply(t, srv, url.Values{"elid": {"ghost"}}); !strings.Contains(string(d["error"]), `"missed"`) {
 		t.Errorf("unknown account: %s", d["error"])
 	}
-	if d := apply(t, srv, url.Values{"func": {"xosting.release_mysql"}, "elid": {"uxs1"}}); !strings.Contains(string(d["error"]), "not_implemented") {
-		t.Errorf("release_mysql: %s", d["error"])
+	// the fields hosting-service reads (app/ispmanager.py release_mysql)
+	d = apply(t, srv, url.Values{"func": {"xosting.release_mysql"}, "elid": {"uxs1"}})
+	if val(d, "mysql_users") != "uxs1_a uxs1_b" || val(d, "killed") != "4" || val(d, "restricted") != "yes" {
+		t.Errorf("release_mysql: %v", d)
+	}
+	if d := apply(t, srv, url.Values{"func": {"xosting.release_mysql"}, "elid": {"ghost"}}); !strings.Contains(string(d["error"]), `"missed"`) {
+		t.Errorf("release_mysql unknown account: %s", d["error"])
 	}
 }
