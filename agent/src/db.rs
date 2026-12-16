@@ -1,0 +1,357 @@
+//! MySQL databases and users of an account, through the server's own client with the
+//! administrator's option file. Every name must carry the account's prefix
+//! (`<account>_…`), so no operation reaches another account's data or a system schema.
+//! Only `mysql_native_password` hashes reach the agent, never passwords.
+//! Layout as the previous panel left it (docs/ISPMGR-COMPAT.md): users at 'localhost',
+//! renamed to 'dsbl_localhost' while their account is suspended.
+
+use crate::ops::Ops;
+use crate::proto::{Code, OpError, OpResult, invalid};
+use crate::sys::Sys;
+use serde::Deserialize;
+use serde_json::json;
+
+#[derive(Clone, Debug)]
+pub struct DbConfig {
+    pub mysql: String,
+    /// Option file with the administrator's credentials (never read by the agent itself).
+    pub defaults_file: String,
+    /// MySQL Governor's control tool, when the node has it.
+    pub dbctl: String,
+}
+
+impl Default for DbConfig {
+    fn default() -> Self {
+        DbConfig {
+            mysql: "/usr/bin/mysql".into(),
+            defaults_file: "/root/.my.cnf".into(),
+            dbctl: "/usr/sbin/dbctl".into(),
+        }
+    }
+}
+
+pub const ACTIVE_HOST: &str = "localhost";
+pub const SUSPENDED_HOST: &str = "dsbl_localhost";
+const CHARSETS: &[&str] = &[
+    "utf8mb4", "utf8mb3", "utf8", "latin1", "cp1251", "koi8r", "ascii",
+];
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CreateArgs {
+    pub account: String,
+    pub name: String,
+    #[serde(default = "utf8mb4")]
+    pub charset: String,
+}
+
+fn utf8mb4() -> String {
+    "utf8mb4".into()
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NameArgs {
+    pub account: String,
+    pub name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UserArgs {
+    pub account: String,
+    pub name: String,
+    /// "*<40 hex>" (mysql_native_password); required for a new user, else optional.
+    #[serde(default)]
+    pub hash: Option<String>,
+    /// Databases the user gets every privilege on.
+    #[serde(default)]
+    pub grant: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AccountArgs {
+    pub account: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SuspendArgs {
+    pub account: String,
+    pub suspended: bool,
+}
+
+/// `<account>_` followed by lower-case letters, digits and '_', at most `max` in all.
+pub fn valid_db_name(account: &str, name: &str, max: usize) -> bool {
+    name.len() <= max
+        && name
+            .strip_prefix(account)
+            .and_then(|r| r.strip_prefix('_'))
+            .is_some_and(|r| {
+                !r.is_empty()
+                    && r.bytes()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
+            })
+}
+
+fn valid_native_hash(h: &str) -> bool {
+    h.len() == 41
+        && h.starts_with('*')
+        && h[1..]
+            .bytes()
+            .all(|c| c.is_ascii_digit() || (b'A'..=b'F').contains(&c))
+}
+
+/// A database name in a GRANT is a pattern: '_' and '%' are escaped to mean themselves.
+fn grant_pattern(db: &str) -> String {
+    db.replace('_', "\\_").replace('%', "\\%")
+}
+
+impl<S: Sys> Ops<S> {
+    /// Runs SQL (statements on stdin, never in argv) and returns the rows, tab-separated.
+    fn sql(&self, statements: &str) -> Result<Vec<Vec<String>>, OpError> {
+        let c = &self.cfg.db;
+        let defaults = format!("--defaults-file={}", c.defaults_file);
+        let out = self.sys.run(
+            &[
+                &c.mysql,
+                &defaults,
+                "--batch",
+                "--skip-column-names",
+                "--raw",
+            ],
+            Some(statements.as_bytes()),
+        )?;
+        Ok(out
+            .lines()
+            .filter(|l| !l.is_empty())
+            .map(|l| l.split('\t').map(str::to_owned).collect())
+            .collect())
+    }
+
+    fn check_db(&self, account: &str, name: &str, max: usize) -> Result<(), OpError> {
+        self.must(account)?;
+        if !valid_db_name(account, name, max) {
+            return Err(invalid(format!(
+                "{name:?}: a name {account}_… of lower-case letters, digits and _, at most {max}"
+            )));
+        }
+        Ok(())
+    }
+
+    /// The host a user of the account is at ('localhost' or, suspended, 'dsbl_localhost').
+    fn user_host(&self, user: &str) -> Result<Option<String>, OpError> {
+        let rows = self.sql(&format!(
+            "SELECT host FROM mysql.user WHERE user = '{user}' AND host IN ('{ACTIVE_HOST}', '{SUSPENDED_HOST}');"
+        ))?;
+        Ok(rows.into_iter().next().map(|r| r[0].clone()))
+    }
+
+    pub(crate) fn db_create(&self, a: CreateArgs) -> OpResult {
+        self.check_db(&a.account, &a.name, 64)?;
+        if !CHARSETS.contains(&a.charset.as_str()) {
+            return Err(invalid(format!("charset {:?} is not offered", a.charset)));
+        }
+        if !self
+            .sql(&format!(
+                "SHOW DATABASES LIKE '{}';",
+                grant_pattern(&a.name)
+            ))?
+            .is_empty()
+        {
+            return Err(OpError::new(
+                Code::Exists,
+                format!("database {} exists", a.name),
+            ));
+        }
+        self.sql(&format!(
+            "CREATE DATABASE `{}` CHARACTER SET {};",
+            a.name, a.charset
+        ))?;
+        Ok(json!({}))
+    }
+
+    /// Drops the database and takes back the privileges given on it, so a database made
+    /// later under the same name does not open to its old users.
+    pub(crate) fn db_drop(&self, a: NameArgs) -> OpResult {
+        self.check_db(&a.account, &a.name, 64)?;
+        let pattern = grant_pattern(&a.name);
+        let holders = self.sql(&format!(
+            "SELECT user, host FROM mysql.db WHERE db = '{}';",
+            pattern.replace('\\', "\\\\")
+        ))?;
+        let mut sql = format!("DROP DATABASE IF EXISTS `{}`;\n", a.name);
+        for h in holders {
+            // only the account's users; anything else is left to the administrator
+            if h.len() == 2
+                && valid_db_name(&a.account, &h[0], 32)
+                && [ACTIVE_HOST, SUSPENDED_HOST].contains(&h[1].as_str())
+            {
+                sql += &format!(
+                    "REVOKE ALL PRIVILEGES, GRANT OPTION ON `{pattern}`.* FROM '{}'@'{}';\n",
+                    h[0], h[1]
+                );
+            }
+        }
+        self.sql(&sql)?;
+        Ok(json!({}))
+    }
+
+    /// Creates the user or changes its password, and grants it the given databases.
+    pub(crate) fn db_user_set(&self, a: UserArgs) -> OpResult {
+        self.check_db(&a.account, &a.name, 32)?;
+        if let Some(h) = &a.hash
+            && !valid_native_hash(h)
+        {
+            return Err(invalid("hash: *<40 hex> (mysql_native_password)"));
+        }
+        for db in &a.grant {
+            self.check_db(&a.account, db, 64)?;
+        }
+        let mut sql = String::new();
+        let host = match self.user_host(&a.name)? {
+            Some(host) => {
+                if let Some(h) = &a.hash {
+                    sql += &format!(
+                        "ALTER USER '{}'@'{host}' IDENTIFIED WITH mysql_native_password AS '{h}';\n",
+                        a.name
+                    );
+                }
+                host
+            }
+            None => {
+                let h = a
+                    .hash
+                    .as_ref()
+                    .ok_or_else(|| invalid("hash: required for a new user"))?;
+                sql += &format!(
+                    "CREATE USER '{}'@'{ACTIVE_HOST}' IDENTIFIED WITH mysql_native_password AS '{h}';\n",
+                    a.name
+                );
+                ACTIVE_HOST.to_string()
+            }
+        };
+        for db in &a.grant {
+            sql += &format!(
+                "GRANT ALL PRIVILEGES ON `{}`.* TO '{}'@'{host}' WITH GRANT OPTION;\n",
+                grant_pattern(db),
+                a.name
+            );
+        }
+        if !sql.is_empty() {
+            self.sql(&sql)?;
+        }
+        Ok(json!({"host": host}))
+    }
+
+    pub(crate) fn db_user_drop(&self, a: NameArgs) -> OpResult {
+        self.check_db(&a.account, &a.name, 32)?;
+        self.sql(&format!(
+            "DROP USER IF EXISTS '{0}'@'{ACTIVE_HOST}', '{0}'@'{SUSPENDED_HOST}';",
+            a.name
+        ))?;
+        Ok(json!({}))
+    }
+
+    /// The account's database users (name, host).
+    fn account_db_users(&self, account: &str) -> Result<Vec<(String, String)>, OpError> {
+        let rows = self.sql(&format!(
+            "SELECT user, host FROM mysql.user WHERE user LIKE '{}\\_%' AND host IN ('{ACTIVE_HOST}', '{SUSPENDED_HOST}');",
+            account.replace('_', "\\_")
+        ))?;
+        Ok(rows
+            .into_iter()
+            .filter(|r| r.len() == 2 && valid_db_name(account, &r[0], 32))
+            .map(|r| (r[0].clone(), r[1].clone()))
+            .collect())
+    }
+
+    /// Suspending moves every user of the account to 'dsbl_localhost' (no sign-in is
+    /// possible from there) and ends its connections; resuming moves them back.
+    pub(crate) fn db_suspend(&self, a: SuspendArgs) -> OpResult {
+        self.must(&a.account)?;
+        let (from, to) = if a.suspended {
+            (ACTIVE_HOST, SUSPENDED_HOST)
+        } else {
+            (SUSPENDED_HOST, ACTIVE_HOST)
+        };
+        let users: Vec<String> = self
+            .account_db_users(&a.account)?
+            .into_iter()
+            .filter(|(_, h)| h == from)
+            .map(|(u, _)| u)
+            .collect();
+        if !users.is_empty() {
+            let renames: Vec<String> = users
+                .iter()
+                .map(|u| format!("'{u}'@'{from}' TO '{u}'@'{to}'"))
+                .collect();
+            self.sql(&format!("RENAME USER {};", renames.join(", ")))?;
+        }
+        let killed = if a.suspended {
+            self.kill_connections(&a.account)?
+        } else {
+            0
+        };
+        Ok(json!({"users": users, "killed": killed}))
+    }
+
+    fn kill_connections(&self, account: &str) -> Result<usize, OpError> {
+        let rows = self.sql(&format!(
+            "SELECT id, user FROM information_schema.processlist WHERE user LIKE '{}\\_%';",
+            account.replace('_', "\\_")
+        ))?;
+        let mut killed = 0;
+        for r in rows {
+            if r.len() == 2
+                && valid_db_name(account, &r[1], 32)
+                && r[0].bytes().all(|c| c.is_ascii_digit())
+                // a connection that ended meanwhile is not an error
+                && self.sql(&format!("KILL CONNECTION {};", r[0])).is_ok()
+            {
+                killed += 1;
+            }
+        }
+        Ok(killed)
+    }
+
+    /// Before an account is deleted: lift MySQL Governor's hold on it (if the node has
+    /// Governor) and end its connections, so deleting it does not wait on its queries.
+    pub(crate) fn db_release(&self, a: AccountArgs) -> OpResult {
+        self.must(&a.account)?;
+        let governor = std::path::Path::new(&self.cfg.db.dbctl).exists();
+        if governor {
+            let _ = self
+                .sys
+                .run(&[&self.cfg.db.dbctl, "unrestrict", &a.account], None);
+        }
+        let users: Vec<String> = self
+            .account_db_users(&a.account)?
+            .into_iter()
+            .map(|(u, _)| u)
+            .collect();
+        let killed = self.kill_connections(&a.account)?;
+        Ok(json!({"mysql_users": users, "killed": killed, "governor": governor}))
+    }
+
+    /// Size in bytes of each of the account's databases.
+    pub(crate) fn db_sizes(&self, a: AccountArgs) -> OpResult {
+        self.must(&a.account)?;
+        let rows = self.sql(&format!(
+            "SELECT table_schema, COALESCE(SUM(data_length + index_length), 0) FROM information_schema.tables \
+             WHERE table_schema LIKE '{}\\_%' GROUP BY table_schema;",
+            a.account.replace('_', "\\_")
+        ))?;
+        let mut out = serde_json::Map::new();
+        for r in rows {
+            if r.len() == 2
+                && valid_db_name(&a.account, &r[0], 64)
+                && let Ok(n) = r[1].parse::<u64>()
+            {
+                out.insert(r[0].clone(), json!(n));
+            }
+        }
+        Ok(serde_json::Value::Object(out))
+    }
+}

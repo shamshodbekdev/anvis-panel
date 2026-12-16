@@ -24,6 +24,9 @@ struct State {
     /// servers (by pid file name) that are not running / never start new workers
     stopped: Vec<String>,
     stuck: Vec<String>,
+    /// SQL the agent sent to mysql, and canned answers (by a part of the statement)
+    sql: Vec<String>,
+    sql_replies: Vec<(String, String)>,
 }
 
 struct Fake(Mutex<State>);
@@ -112,6 +115,16 @@ impl Sys for Fake {
                     );
                 }
                 return Ok(out);
+            }
+            "/usr/bin/mysql" => {
+                assert_eq!(argv[1], "--defaults-file=/root/.my.cnf");
+                let text = String::from_utf8(stdin.unwrap().to_vec()).unwrap();
+                s.sql.push(text.clone());
+                let reply = s
+                    .sql_replies
+                    .iter()
+                    .find(|(k, _)| text.contains(k.as_str()));
+                return Ok(reply.map(|(_, v)| v.clone()).unwrap_or_default());
             }
             "/usr/bin/pkill" => return Err(failed("pkill exited with exit status: 1")),
             "/usr/sbin/nginx" | "/usr/sbin/httpd" => {}
@@ -1662,4 +1675,207 @@ fn ftp_refuses_other_accounts_users_and_bad_values() {
     assert_eq!(set("root", "ft3", CRYPT, "/"), Err(Code::Refused));
     assert_eq!(set("u1", "ft3", CRYPT, "./www/./a"), Ok(()));
     assert!(read(&t, "proftpd.passwd").contains("/u1/data/www/a:/bin/false"));
+}
+
+// ---- MySQL ---------------------------------------------------------------------------
+
+const NATIVE: &str = "*2470C0C06DEE42FD1618BB99005ADCA2EC9D1E19";
+
+impl T {
+    fn sql(&self) -> Vec<String> {
+        std::mem::take(&mut self.ops.sys.st().sql)
+    }
+    fn sql_reply(&self, part: &str, rows: &str) {
+        self.ops
+            .sys
+            .st()
+            .sql_replies
+            .push((part.into(), rows.into()));
+    }
+}
+
+#[test]
+fn databases_and_users_as_the_previous_panel_made_them() {
+    let t = mail_setup();
+    t.call("db.create", json!({"account": "u1", "name": "u1_shop"}))
+        .unwrap();
+    assert_eq!(
+        t.sql(),
+        [
+            "SHOW DATABASES LIKE 'u1\\_shop';",
+            "CREATE DATABASE `u1_shop` CHARACTER SET utf8mb4;"
+        ]
+    );
+    t.call(
+        "db.user.set",
+        json!({"account": "u1", "name": "u1_shop", "hash": NATIVE, "grant": ["u1_shop"]}),
+    )
+    .unwrap();
+    let sql = t.sql();
+    assert_eq!(
+        sql[1],
+        format!(
+            "CREATE USER 'u1_shop'@'localhost' IDENTIFIED WITH mysql_native_password AS '{NATIVE}';\n\
+         GRANT ALL PRIVILEGES ON `u1\\_shop`.* TO 'u1_shop'@'localhost' WITH GRANT OPTION;\n"
+        )
+    );
+    // an existing (suspended) user: password changed where it is
+    t.sql_reply("SELECT host FROM mysql.user", "dsbl_localhost\n");
+    t.call(
+        "db.user.set",
+        json!({"account": "u1", "name": "u1_shop", "hash": NATIVE}),
+    )
+    .unwrap();
+    assert_eq!(
+        t.sql()[1],
+        format!(
+            "ALTER USER 'u1_shop'@'dsbl_localhost' IDENTIFIED WITH mysql_native_password AS '{NATIVE}';\n"
+        )
+    );
+    t.call("db.user.drop", json!({"account": "u1", "name": "u1_shop"}))
+        .unwrap();
+    assert_eq!(
+        t.sql(),
+        ["DROP USER IF EXISTS 'u1_shop'@'localhost', 'u1_shop'@'dsbl_localhost';"]
+    );
+}
+
+#[test]
+fn dropping_a_database_takes_back_its_grants() {
+    let t = mail_setup();
+    t.sql_reply(
+        "FROM mysql.db",
+        "u1_a\tlocalhost\nu1_b\tdsbl_localhost\nroot\tlocalhost\n",
+    );
+    t.call("db.drop", json!({"account": "u1", "name": "u1_shop"}))
+        .unwrap();
+    let sql = t.sql();
+    assert_eq!(
+        sql[0],
+        "SELECT user, host FROM mysql.db WHERE db = 'u1\\\\_shop';"
+    );
+    assert_eq!(
+        sql[1],
+        "DROP DATABASE IF EXISTS `u1_shop`;\n\
+        REVOKE ALL PRIVILEGES, GRANT OPTION ON `u1\\_shop`.* FROM 'u1_a'@'localhost';\n\
+        REVOKE ALL PRIVILEGES, GRANT OPTION ON `u1\\_shop`.* FROM 'u1_b'@'dsbl_localhost';\n"
+    );
+}
+
+#[test]
+fn suspending_moves_users_and_ends_connections() {
+    let t = mail_setup();
+    t.sql_reply(
+        "FROM mysql.user WHERE user LIKE",
+        "u1_a\tlocalhost\nu1_b\tlocalhost\nu1_c\tdsbl_localhost\n",
+    );
+    t.sql_reply(
+        "information_schema.processlist",
+        "17\tu1_a\n18\tu1_b\nx\tu1_b\n",
+    );
+    let r = t
+        .call("db.suspend", json!({"account": "u1", "suspended": true}))
+        .unwrap();
+    assert_eq!(r["users"], json!(["u1_a", "u1_b"]));
+    assert_eq!(r["killed"], 2);
+    let sql = t.sql();
+    assert!(sql.contains(&"RENAME USER 'u1_a'@'localhost' TO 'u1_a'@'dsbl_localhost', 'u1_b'@'localhost' TO 'u1_b'@'dsbl_localhost';".to_string()));
+    assert!(
+        sql.contains(&"KILL CONNECTION 17;".to_string())
+            && sql.contains(&"KILL CONNECTION 18;".to_string())
+    );
+    let r = t
+        .call("db.suspend", json!({"account": "u1", "suspended": false}))
+        .unwrap();
+    assert_eq!(r["users"], json!(["u1_c"]));
+    assert!(
+        t.sql()
+            .contains(&"RENAME USER 'u1_c'@'dsbl_localhost' TO 'u1_c'@'localhost';".to_string())
+    );
+
+    let r = t.call("db.release", json!({"account": "u1"})).unwrap();
+    assert_eq!(r["killed"], 2);
+    assert_eq!(r["mysql_users"], json!(["u1_a", "u1_b", "u1_c"]));
+}
+
+#[test]
+fn database_names_stay_inside_the_account() {
+    let t = mail_setup();
+    t.call("account.ensure", json!({"name": "u2"})).unwrap();
+    let c = |op: &str, a: Value| t.call(op, a).map(|_| ()).map_err(|e| e.code);
+    for name in [
+        "mysql", "u2_x", "u1_", "u1", "u1_X", "u1_a-b", "u1_a`b", "u1_a'b", "u1_%",
+    ] {
+        assert_eq!(
+            c("db.create", json!({"account": "u1", "name": name})),
+            Err(Code::Invalid),
+            "{name}"
+        );
+        assert_eq!(
+            c("db.drop", json!({"account": "u1", "name": name})),
+            Err(Code::Invalid),
+            "{name}"
+        );
+        assert_eq!(
+            c("db.user.drop", json!({"account": "u1", "name": name})),
+            Err(Code::Invalid),
+            "{name}"
+        );
+    }
+    assert_eq!(
+        c(
+            "db.create",
+            json!({"account": "u1", "name": format!("u1_{}", "a".repeat(62))})
+        ),
+        Err(Code::Invalid)
+    );
+    assert_eq!(
+        c(
+            "db.user.set",
+            json!({"account": "u1", "name": format!("u1_{}", "a".repeat(29)), "hash": NATIVE})
+        ),
+        Err(Code::Invalid)
+    );
+    assert_eq!(
+        c(
+            "db.user.set",
+            json!({"account": "u1", "name": "u1_a", "hash": NATIVE, "grant": ["u2_x"]})
+        ),
+        Err(Code::Invalid)
+    );
+    assert_eq!(
+        c(
+            "db.user.set",
+            json!({"account": "u1", "name": "u1_a", "hash": "*abc"})
+        ),
+        Err(Code::Invalid)
+    );
+    assert_eq!(
+        c("db.user.set", json!({"account": "u1", "name": "u1_a"})),
+        Err(Code::Invalid),
+        "new user needs a hash"
+    );
+    assert_eq!(
+        c(
+            "db.create",
+            json!({"account": "u1", "name": "u1_a", "charset": "utf8mb4; DROP"})
+        ),
+        Err(Code::Invalid)
+    );
+    assert_eq!(
+        c("db.create", json!({"account": "root", "name": "root_a"})),
+        Err(Code::Refused)
+    );
+    t.sql_reply("SHOW DATABASES LIKE", "u1_a\n");
+    assert_eq!(
+        c("db.create", json!({"account": "u1", "name": "u1_a"})),
+        Err(Code::Exists)
+    );
+    // rows the server returns for other accounts are never acted on
+    t.sql_reply("information_schema.processlist", "17\tu2_a\n18\tu1x_b\n");
+    t.sql_reply("FROM mysql.user WHERE user LIKE", "u2_a\tlocalhost\n");
+    let r = t
+        .call("db.suspend", json!({"account": "u1", "suspended": true}))
+        .unwrap();
+    assert_eq!(r, json!({"users": [], "killed": 0}));
 }

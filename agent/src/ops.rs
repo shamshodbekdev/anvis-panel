@@ -30,6 +30,7 @@ pub struct Config {
     pub web: crate::web::WebConfig,
     pub mail: crate::mail::MailConfig,
     pub ftp: crate::ftp::FtpConfig,
+    pub db: crate::db::DbConfig,
 }
 
 impl Default for Config {
@@ -80,6 +81,7 @@ impl Default for Config {
             web: crate::web::WebConfig::default(),
             mail: crate::mail::MailConfig::default(),
             ftp: crate::ftp::FtpConfig::default(),
+            db: crate::db::DbConfig::default(),
         }
     }
 }
@@ -136,6 +138,13 @@ impl<S: Sys> Ops<S> {
             "cert.delete" => self.cert_delete(args(a)?),
             "mail.domain.set" => self.mail_domain_set(args(a)?),
             "mail.domain.remove" => self.mail_domain_remove(args(a)?),
+            "db.create" => self.db_create(args(a)?),
+            "db.drop" => self.db_drop(args(a)?),
+            "db.user.set" => self.db_user_set(args(a)?),
+            "db.user.drop" => self.db_user_drop(args(a)?),
+            "db.suspend" => self.db_suspend(args(a)?),
+            "db.release" => self.db_release(args(a)?),
+            "db.sizes" => self.db_sizes(args(a)?),
             "ftp.user.set" => self.ftp_user_set(args(a)?),
             "ftp.user.remove" => self.ftp_user_remove(args(a)?),
             "mail.dkim" => self.mail_dkim(args(a)?),
