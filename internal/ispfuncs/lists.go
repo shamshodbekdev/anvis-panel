@@ -15,6 +15,10 @@ import (
 type Funcs struct {
 	Store *store.Store
 	PHP   *PHPInventory
+	// Agent is the node's privileged agent; nil = read-only (writes answer an error).
+	Agent NodeAgent
+	// QuotaMount is the file system the account quotas live on (default "/").
+	QuotaMount string
 }
 
 // Register adds the implemented functions to srv.
@@ -31,6 +35,7 @@ func (f *Funcs) Register(srv *ispmgr.Server) {
 	srv.Handle("db", f.dbList)
 	srv.Handle("ftp.user", f.ftpList)
 	srv.Handle("userstat", f.userstat)
+	f.registerAccounts(srv)
 }
 
 var s = ispmgr.S

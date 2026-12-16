@@ -143,6 +143,20 @@ Measured on the production node against the live panel, after an import, with
 | Client: `preset_limits`, `web_domain_owner`, `certificate_state`, `site_certificate`, `issued_certificate`, `list_users` | all | identical return values |
 | Client (mobile): site detail | every site | identical |
 
+### Write functions (milestone 3)
+
+| Function | Behaviour (matches the live panel) |
+|---|---|
+| `user.edit` + `sok=ok`, no `elid` | creates the account: system user through `anvis-agent`, quota from `limit_quota` (and `limit_inodes`), record last — a failed step leaves no record and a retry converges. `exists/user` "User with 'x' already exists", `missed/preset` "Template with  'x' does not exist ", `value/name` |
+| `user.edit` + `sok=ok` + `elid` | `passwd` changes the password (`confirm` is not checked, as in the live API); `preset` takes all of the preset's limits, `limit_*` fields override them; shell and quota follow the limits |
+| `user.suspend` / `user.resume` | locks/unlocks the password (it survives a suspension) and stops the account's processes; repeated calls succeed; group `elid=a, b` is all or nothing; unknown → `missed/elid` |
+| `user.delete` | removes user, home tree and quota; a missing account answers `ok`. An account that still owns sites, mail, databases or zones is refused until those milestones remove them too |
+| `xosting.apply_limits` (extension) | file-count limit from the plan table, the reseller per-GB rule, or the account's own `limit_inodes`; `clear=yes` removes it |
+
+Verified end to end (`make e2e`): the hosting service's own client drives `anvisd` and the Rust
+agent on a real Rocky Linux 9 system through create → sign-in → password → plan change →
+suspend → resume → delete (16 checks).
+
 Rules the shadow diff uncovered (all covered by unit tests in `internal/ispfuncs`):
 
 - a preset's form fills the limits the preset never stored with the panel's defaults;

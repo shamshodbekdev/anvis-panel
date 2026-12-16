@@ -42,3 +42,7 @@ agent-it: agent-build ## integration test: the agent as root in a disposable Roc
 	  -v $(CURDIR)/agent/tests/integration.py:/it.py:ro rockylinux:9 sh -c '\
 	  dnf -q -y install python3 procps-ng util-linux >/dev/null 2>&1; groupadd -r anvisweb; useradd -r apache; \
 	  mkdir -p /run/anvis /var/www; (/usr/sbin/anvis-agent --max-in-flight 64 2>/tmp/agent.log &); sleep 0.5; python3 /it.py'
+
+e2e: agent-build ## end-to-end: hosting-service client → anvisd → anvis-agent (Rocky Linux 9 container)
+	docker run --rm -v $(CURDIR):/src -w /src -e CGO_ENABLED=0 golang:1.27 go build -trimpath -o .bin/anvisd ./cmd/anvisd
+	deploy/e2e/run.sh

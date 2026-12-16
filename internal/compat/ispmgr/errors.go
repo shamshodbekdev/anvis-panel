@@ -67,6 +67,21 @@ func ErrMissed(object, value string) *Error {
 		Msg: fmt.Sprintf("%s with '%s' does not exist", object, value)}
 }
 
+// ErrExistsAs is ErrExists worded as the panel words it for a named kind of object:
+// ErrExistsAs("user", "User", "uxs1") → "User with 'uxs1' already exists".
+func ErrExistsAs(object, label, value string) *Error {
+	return &Error{Type: TypeExists, Object: object, Value: value,
+		Msg: fmt.Sprintf("%s with '%s' already exists", label, value)}
+}
+
+// ErrMissedAs is ErrMissed worded as the panel words it (two spaces and a trailing space
+// included): ErrMissedAs("preset", "Template", "x") → "Template with  'x' does not exist ".
+// An empty label gives the panel's answer for an unknown elid of a group action.
+func ErrMissedAs(object, label, value string) *Error {
+	return &Error{Type: TypeMissed, Object: object, Value: value,
+		Msg: fmt.Sprintf("%s with  '%s' does not exist ", label, value)}
+}
+
 // ErrNoFunc: the function is not implemented.
 func ErrNoFunc(name string) *Error {
 	return &Error{Type: TypeMissed, Object: "function", Value: name,

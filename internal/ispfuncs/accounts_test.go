@@ -1,0 +1,478 @@
+package ispfuncs
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/url"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/shamshodbekdev/anvis-panel/internal/agent"
+	"github.com/shamshodbekdev/anvis-panel/internal/compat/ispmgr"
+	"github.com/shamshodbekdev/anvis-panel/internal/store"
+)
+
+// fakeAgent keeps the "system" in memory and records every call.
+type fakeAgent struct {
+	mu       sync.Mutex
+	users    map[string]*fakeUser
+	calls    []string
+	nextUID  int
+	failNext string // operation that fails once with an agent error code ("op:code")
+}
+
+type fakeUser struct {
+	password string
+	legacy   bool
+	shell    string
+	locked   bool
+	blockKB  uint64
+	inodes   uint64
+}
+
+func newFakeAgent() *fakeAgent { return &fakeAgent{users: map[string]*fakeUser{}, nextUID: 1001} }
+
+func (f *fakeAgent) note(op, name string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, op+" "+name)
+	if op2, code, ok := strings.Cut(f.failNext, ":"); ok && op2 == op {
+		f.failNext = ""
+		if code == "unavailable" {
+			return agent.ErrUnavailable
+		}
+		return &agent.Error{Op: op, Code: code, Message: "fake"}
+	}
+	return nil
+}
+
+func (f *fakeAgent) EnsureAccount(_ context.Context, name, shell, password string) (agent.Account, error) {
+	if err := f.note("ensure", name); err != nil {
+		return agent.Account{}, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	u, ok := f.users[name]
+	if !ok {
+		u = &fakeUser{}
+		f.users[name] = u
+		f.nextUID++
+	}
+	u.shell = shell
+	if password != "" {
+		u.password = password
+	}
+	return agent.Account{Name: name, UID: f.nextUID - 1, GID: f.nextUID - 1, Home: "/var/www/" + name + "/data"}, nil
+}
+
+func (f *fakeAgent) SetPassword(_ context.Context, name, password string) error {
+	if err := f.note("set_password", name); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.users[name].password, f.users[name].legacy = password, false
+	return nil
+}
+
+func (f *fakeAgent) VerifyPassword(_ context.Context, name, password string) (bool, bool, error) {
+	if err := f.note("verify", name); err != nil {
+		return false, false, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	u, ok := f.users[name]
+	if !ok || u.locked {
+		return false, false, nil
+	}
+	return u.password == password, u.legacy && u.password == password, nil
+}
+
+func (f *fakeAgent) Lock(_ context.Context, name string) error {
+	if err := f.note("lock", name); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.users[name].locked = true
+	return nil
+}
+
+func (f *fakeAgent) Unlock(_ context.Context, name string) error {
+	if err := f.note("unlock", name); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.users[name].locked = false
+	return nil
+}
+
+func (f *fakeAgent) DeleteAccount(_ context.Context, name, _ string) error {
+	if err := f.note("delete", name); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.users, name)
+	return nil
+}
+
+func (f *fakeAgent) SetQuota(_ context.Context, name, _ string, blockKB, inodes uint64) error {
+	if err := f.note("quota", name); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.users[name].blockKB, f.users[name].inodes = blockKB, inodes
+	return nil
+}
+
+func (f *fakeAgent) GetQuota(_ context.Context, name, _ string) (agent.Quota, error) {
+	if err := f.note("quota.get", name); err != nil {
+		return agent.Quota{}, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	u := f.users[name]
+	return agent.Quota{BlockHardKB: u.blockKB, InodeHard: u.inodes}, nil
+}
+
+func (f *fakeAgent) user(name string) *fakeUser {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.users[name]
+}
+
+func (f *fakeAgent) callCount(prefix string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, c := range f.calls {
+		if strings.HasPrefix(c, prefix) {
+			n++
+		}
+	}
+	return n
+}
+
+type writeEnv struct {
+	srv   *ispmgr.Server
+	st    *store.Store
+	agent *fakeAgent
+}
+
+func newWriteEnv(t *testing.T) *writeEnv {
+	t.Helper()
+	ctx := context.Background()
+	st, err := store.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	if err := st.ReplaceSnapshot(ctx, snapshot()); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetStaff(ctx, "billing", ispmgr.LevelAdmin, staffPW); err != nil {
+		t.Fatal(err)
+	}
+	fa := newFakeAgent()
+	// the snapshot's accounts exist on the "system" too
+	for _, n := range []string{"uxs1", "uxs2", "custom", "res1"} {
+		fa.users[n] = &fakeUser{password: n + " pw", shell: "/bin/bash"}
+	}
+	srv := ispmgr.NewServer(&Auth{Store: st, Accounts: &AgentPasswords{Agent: fa}},
+		slog.New(slog.NewTextHandler(io.Discard, nil)))
+	(&Funcs{Store: st, PHP: NewPHPInventory(), Agent: fa}).Register(srv)
+	return &writeEnv{srv: srv, st: st, agent: fa}
+}
+
+func (e *writeEnv) call(t *testing.T, auth, fn string, form url.Values) doc {
+	t.Helper()
+	return call(t, e.srv, auth, fn, form)
+}
+
+func errOf(d doc) string {
+	if d.Error == nil {
+		return ""
+	}
+	return d.Error.Type + "/" + d.Error.Object
+}
+
+func TestCreateAccount(t *testing.T) {
+	e := newWriteEnv(t)
+	ctx := context.Background()
+	d := e.call(t, admin(), "user.edit", url.Values{"sok": {"ok"}, "name": {"uxs9"}, "passwd": {"New pw 1"},
+		"confirm": {"New pw 1"}, "preset": {"nano"}, "limit_webdomains": {"3"}})
+	if d.Error != nil {
+		t.Fatalf("%+v", d.Error)
+	}
+	if v := formValue(d, "elid"); v != "uxs9" {
+		t.Errorf("elid %q", v)
+	}
+	if _, ok := d.raw["ok"]; !ok {
+		t.Error("no ok")
+	}
+	a, err := e.st.Account(ctx, "uxs9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Preset != "nano" || a.Limits["limit_quota"] != "2048" || a.Limits["limit_webdomains"] != "3" ||
+		a.UID == 0 || a.Home != "/var/www/uxs9/data" || !a.Active || a.Level != ispmgr.LevelUser || a.Owner != "" {
+		t.Errorf("stored %+v", a)
+	}
+	u := e.agent.user("uxs9")
+	if u.password != "New pw 1" || u.blockKB != 2048*1024 || u.shell != "/bin/bash" {
+		t.Errorf("system %+v", u)
+	}
+	// the new account signs in
+	if d := e.call(t, "uxs9:New pw 1", "webdomain", nil); d.Error != nil {
+		t.Errorf("sign-in: %+v", d.Error)
+	}
+	// audited, without the password
+	log, _ := e.st.AuditLog(ctx, 5)
+	if len(log) == 0 || log[0].Action != "user.create" || log[0].Target != "uxs9" || log[0].Result != "ok" {
+		t.Fatalf("audit %+v", log)
+	}
+	for _, l := range log {
+		for _, v := range l.Params {
+			if strings.Contains(v, "New pw 1") {
+				t.Fatal("password in the audit log")
+			}
+		}
+	}
+}
+
+func TestCreateAccountErrors(t *testing.T) {
+	e := newWriteEnv(t)
+	for _, tc := range []struct {
+		form url.Values
+		want string
+		msg  string
+	}{
+		{url.Values{"name": {"uxs1"}, "passwd": {"x"}, "preset": {"nano"}}, "exists/user", "User with 'uxs1' already exists"},
+		{url.Values{"name": {"uxs9"}, "passwd": {"x"}, "preset": {"nosuch"}}, "missed/preset", "Template with  'nosuch' does not exist "},
+		{url.Values{"name": {"Bad Name"}, "passwd": {"x"}, "preset": {"nano"}}, "value/name", ""},
+		{url.Values{"name": {"uxs9"}, "preset": {"nano"}}, "value/passwd", ""},
+	} {
+		tc.form.Set("sok", "ok")
+		d := e.call(t, admin(), "user.edit", tc.form)
+		if errOf(d) != tc.want {
+			t.Errorf("%v: got %s want %s", tc.form, errOf(d), tc.want)
+		}
+		if tc.msg != "" {
+			var m struct {
+				Msg struct {
+					V string `json:"$"`
+				} `json:"msg"`
+			}
+			_ = jsonUnmarshal(d.raw["error"], &m)
+			if m.Msg.V != tc.msg {
+				t.Errorf("message %q want %q", m.Msg.V, tc.msg)
+			}
+		}
+	}
+	if n := e.agent.callCount("ensure"); n != 0 {
+		t.Errorf("the system was touched %d times for refused requests", n)
+	}
+	// a hosting account cannot create accounts
+	d := e.call(t, "uxs1:uxs1 pw", "user.edit", url.Values{"sok": {"ok"}, "name": {"uxs9"}, "passwd": {"x"}})
+	if errOf(d) != "access/user" {
+		t.Errorf("account created an account: %s", errOf(d))
+	}
+}
+
+func TestCreateFailureLeavesNoRecordAndRetryConverges(t *testing.T) {
+	e := newWriteEnv(t)
+	form := url.Values{"sok": {"ok"}, "name": {"uxs9"}, "passwd": {"pw"}, "preset": {"nano"}}
+	e.agent.failNext = "quota:failed"
+	if d := e.call(t, admin(), "user.edit", form); d.Error == nil {
+		t.Fatal("a failed quota must fail the creation")
+	}
+	if _, err := e.st.Account(context.Background(), "uxs9"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatal("a half-created account was recorded")
+	}
+	if d := e.call(t, admin(), "user.edit", form); d.Error != nil { // the billing system retries
+		t.Fatalf("retry: %+v", d.Error)
+	}
+	if u := e.agent.user("uxs9"); u.blockKB != 2048*1024 {
+		t.Errorf("after retry %+v", u)
+	}
+	e.agent.failNext = "ensure:refused" // a system user of that name that is not ours
+	d := e.call(t, admin(), "user.edit", url.Values{"sok": {"ok"}, "name": {"mysql"}, "passwd": {"pw"}})
+	if errOf(d) != "exists/name" {
+		t.Errorf("refused name: %s", errOf(d))
+	}
+}
+
+func TestResellerCreatesItsOwnClients(t *testing.T) {
+	e := newWriteEnv(t)
+	d := e.call(t, "res1:res1 pw", "user.edit", url.Values{"sok": {"ok"}, "name": {"rc1"}, "passwd": {"pw"}, "preset": {"nano"}})
+	if d.Error != nil {
+		t.Fatalf("%+v", d.Error)
+	}
+	a, _ := e.st.Account(context.Background(), "rc1")
+	if a.Owner != "res1" {
+		t.Fatalf("owner %q", a.Owner)
+	}
+	// and may not touch the provider's accounts
+	if d := e.call(t, "res1:res1 pw", "user.suspend", url.Values{"elid": {"uxs1"}}); errOf(d) != "missed/elid" {
+		t.Errorf("reseller suspended a provider account: %s", errOf(d))
+	}
+	if d := e.call(t, "res1:res1 pw", "user.suspend", url.Values{"elid": {"rc1"}}); d.Error != nil {
+		t.Errorf("reseller suspends its client: %+v", d.Error)
+	}
+}
+
+func TestPasswordAndPresetChange(t *testing.T) {
+	e := newWriteEnv(t)
+	// the hosting service's set_password: passwd + confirm
+	d := e.call(t, admin(), "user.edit", url.Values{"sok": {"ok"}, "elid": {"uxs1"}, "passwd": {"Changed 2"}, "confirm": {"Changed 2"}})
+	if d.Error != nil {
+		t.Fatalf("%+v", d.Error)
+	}
+	if d := e.call(t, "uxs1:Changed 2", "webdomain", nil); d.Error != nil {
+		t.Fatalf("new password: %+v", d.Error)
+	}
+	if d := e.call(t, "uxs1:uxs1 pw", "webdomain", nil); d.Error == nil {
+		t.Fatal("the old password still works")
+	}
+	// change_preset: preset + every limit of the preset (as preset_limits returns them)
+	d = e.call(t, admin(), "user.edit", url.Values{"sok": {"ok"}, "elid": {"uxs1"}, "preset": {"empty"},
+		"limit_quota": {"4096"}, "limit_inodes": {"200000"}})
+	if d.Error != nil {
+		t.Fatalf("%+v", d.Error)
+	}
+	a, _ := e.st.Account(context.Background(), "uxs1")
+	if a.Preset != "empty" || a.Limits["limit_quota"] != "4096" || a.Limits["limit_webdomains"] != "" {
+		t.Errorf("after preset change %+v", a)
+	}
+	if u := e.agent.user("uxs1"); u.blockKB != 4096*1024 || u.inodes != 200000 {
+		t.Errorf("quota %+v", u)
+	}
+	// shell off → nologin
+	e.call(t, admin(), "user.edit", url.Values{"sok": {"ok"}, "elid": {"uxs1"}, "limit_shell": {"off"}})
+	if u := e.agent.user("uxs1"); u.shell != "/sbin/nologin" {
+		t.Errorf("shell %q", u.shell)
+	}
+	if d := e.call(t, admin(), "user.edit", url.Values{"sok": {"ok"}, "elid": {"ghost"}, "passwd": {"x"}}); errOf(d) != "value/elid" {
+		t.Errorf("unknown account: %s", errOf(d))
+	}
+	if d := e.call(t, admin(), "user.edit", url.Values{"sok": {"ok"}, "elid": {"uxs1"}, "preset": {"nosuch"}}); errOf(d) != "missed/preset" {
+		t.Errorf("unknown preset: %s", errOf(d))
+	}
+}
+
+func TestSuspendResume(t *testing.T) {
+	e := newWriteEnv(t)
+	ctx := context.Background()
+	if d := e.call(t, admin(), "user.suspend", url.Values{"elid": {"uxs1"}}); d.Error != nil {
+		t.Fatalf("%+v", d.Error)
+	}
+	if a, _ := e.st.Account(ctx, "uxs1"); a.Active {
+		t.Error("still active")
+	}
+	if !e.agent.user("uxs1").locked {
+		t.Error("not locked on the system")
+	}
+	if d := e.call(t, "uxs1:uxs1 pw", "webdomain", nil); d.Error == nil {
+		t.Error("a suspended account signed in")
+	}
+	// suspending twice is fine, like the panel
+	if d := e.call(t, admin(), "user.suspend", url.Values{"elid": {"uxs1"}}); d.Error != nil {
+		t.Errorf("twice: %+v", d.Error)
+	}
+	if d := e.call(t, admin(), "user.resume", url.Values{"elid": {"uxs1"}}); d.Error != nil {
+		t.Fatalf("%+v", d.Error)
+	}
+	if d := e.call(t, "uxs1:uxs1 pw", "webdomain", nil); d.Error != nil {
+		t.Errorf("resumed account cannot sign in: %+v", d.Error)
+	}
+	// group action, all or nothing
+	d := e.call(t, admin(), "user.suspend", url.Values{"elid": {"uxs1, ghost"}})
+	if errOf(d) != "missed/elid" {
+		t.Errorf("group with unknown: %s", errOf(d))
+	}
+	if a, _ := e.st.Account(ctx, "uxs1"); !a.Active {
+		t.Error("partial group action")
+	}
+	if d := e.call(t, admin(), "user.suspend", url.Values{"elid": {"uxs1, custom"}}); d.Error != nil {
+		t.Errorf("group: %+v", d.Error)
+	}
+}
+
+func TestDelete(t *testing.T) {
+	e := newWriteEnv(t)
+	ctx := context.Background()
+	e.call(t, admin(), "user.edit", url.Values{"sok": {"ok"}, "name": {"uxs9"}, "passwd": {"pw"}, "preset": {"nano"}})
+	if d := e.call(t, admin(), "user.delete", url.Values{"elid": {"uxs9"}}); d.Error != nil {
+		t.Fatalf("%+v", d.Error)
+	}
+	if _, err := e.st.Account(ctx, "uxs9"); !errors.Is(err, store.ErrNotFound) {
+		t.Error("record left")
+	}
+	if e.agent.user("uxs9") != nil {
+		t.Error("system user left")
+	}
+	// missing: ok, like the panel
+	if d := e.call(t, admin(), "user.delete", url.Values{"elid": {"uxs9"}}); d.Error != nil {
+		t.Errorf("missing: %+v", d.Error)
+	}
+	// an account that still has sites is not removed half-way
+	d := e.call(t, admin(), "user.delete", url.Values{"elid": {"uxs1"}})
+	if errOf(d) != "error/user" {
+		t.Errorf("account with sites: %s", errOf(d))
+	}
+	if e.agent.user("uxs1") == nil {
+		t.Error("the system user of an account with sites was removed")
+	}
+}
+
+func TestAgentUnavailableIsAnInternalError(t *testing.T) {
+	e := newWriteEnv(t)
+	e.agent.failNext = "lock:unavailable"
+	d := e.call(t, admin(), "user.suspend", url.Values{"elid": {"uxs1"}})
+	if errOf(d) != "error/internal" {
+		t.Errorf("got %s", errOf(d))
+	}
+	if a, _ := e.st.Account(context.Background(), "uxs1"); !a.Active {
+		t.Error("recorded as suspended although the system was not changed")
+	}
+}
+
+func TestLegacyPasswordRehash(t *testing.T) {
+	fa := newFakeAgent()
+	fa.users["uxs1"] = &fakeUser{password: "old", legacy: true}
+	p := &AgentPasswords{Agent: fa}
+	if !p.Verify(context.Background(), "uxs1", "old") {
+		t.Fatal("verify")
+	}
+	if fa.callCount("set_password") != 0 {
+		t.Fatal("re-hashed without Rehash")
+	}
+	p.Rehash = true
+	p.Verify(context.Background(), "uxs1", "old")
+	for i := 0; i < 200 && fa.callCount("set_password") == 0; i++ {
+		waitABit()
+	}
+	if fa.callCount("set_password") != 1 {
+		t.Fatal("legacy hash not re-hashed")
+	}
+}
+
+func TestReadOnlyWithoutAgent(t *testing.T) {
+	srv := newServer(t) // no agent
+	d := call(t, srv, admin(), "user.suspend", url.Values{"elid": {"uxs1"}})
+	if errOf(d) != "error/agent" {
+		t.Fatalf("got %s", errOf(d))
+	}
+}
+
+func jsonUnmarshal(b []byte, v any) error { return json.Unmarshal(b, v) }
+
+func waitABit() { time.Sleep(5 * time.Millisecond) }

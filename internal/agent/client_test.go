@@ -1,0 +1,154 @@
+package agent
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"net"
+	"path/filepath"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// fakeAgent answers like anvis-agent; handler gets (op, args) and returns result or error.
+type fakeAgent struct {
+	path    string
+	conns   atomic.Int32
+	handler func(op string, args map[string]any) (any, *Error)
+}
+
+func startFake(t *testing.T, h func(op string, args map[string]any) (any, *Error)) *fakeAgent {
+	t.Helper()
+	f := &fakeAgent{path: filepath.Join(t.TempDir(), "agent.sock"), handler: h}
+	ln, err := net.Listen("unix", f.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			f.conns.Add(1)
+			go f.serve(c)
+		}
+	}()
+	return f
+}
+
+func (f *fakeAgent) serve(c net.Conn) {
+	defer c.Close()
+	r := bufio.NewReader(c)
+	for {
+		line, err := r.ReadBytes('\n')
+		if err != nil {
+			return
+		}
+		var req struct {
+			ID   string         `json:"id"`
+			Node string         `json:"node"`
+			Op   string         `json:"op"`
+			Args map[string]any `json:"args"`
+		}
+		_ = json.Unmarshal(line, &req)
+		res, e := f.handler(req.Op, req.Args)
+		resp := map[string]any{"id": req.ID, "ok": e == nil}
+		if e != nil {
+			resp["error"] = e
+		} else {
+			resp["result"] = res
+		}
+		b, _ := json.Marshal(resp)
+		if _, err := c.Write(append(b, '\n')); err != nil {
+			return
+		}
+	}
+}
+
+func TestCallsAndPooling(t *testing.T) {
+	f := startFake(t, func(op string, a map[string]any) (any, *Error) {
+		switch op {
+		case "account.ensure":
+			return map[string]any{"name": a["name"], "uid": 1001, "gid": 1001, "home": "/var/www/x/data"}, nil
+		case "account.verify_password":
+			return map[string]any{"ok": a["password"] == "right", "legacy": true}, nil
+		case "account.lock":
+			if a["kill_processes"] != true {
+				return nil, &Error{Code: CodeInvalid, Message: "kill_processes missing"}
+			}
+			return map[string]any{}, nil
+		}
+		return nil, &Error{Code: CodeUnsupported, Message: "unknown"}
+	})
+	c := &Client{Socket: f.path, MaxIdle: 4}
+	defer c.Close()
+	ctx := context.Background()
+
+	acc, err := c.EnsureAccount(ctx, "uxs1", "", "pw")
+	if err != nil || acc.UID != 1001 || acc.Home != "/var/www/x/data" {
+		t.Fatalf("%+v %v", acc, err)
+	}
+	ok, legacy, err := c.VerifyPassword(ctx, "uxs1", "right")
+	if err != nil || !ok || !legacy {
+		t.Fatalf("verify %v %v %v", ok, legacy, err)
+	}
+	if err := c.Lock(ctx, "uxs1"); err != nil {
+		t.Fatal(err)
+	}
+	err = c.Call(ctx, "exec", nil, nil)
+	if !IsCode(err, CodeUnsupported) {
+		t.Fatalf("error mapping: %v", err)
+	}
+	if got := f.conns.Load(); got != 1 {
+		t.Fatalf("sequential calls used %d connections, want 1 (pooled)", got)
+	}
+
+	// concurrency: many callers, bounded idle pool, every answer matched to its request
+	var wg sync.WaitGroup
+	var bad atomic.Int32
+	for i := 0; i < 64; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			pw := "wrong"
+			if i%2 == 0 {
+				pw = "right"
+			}
+			ok, _, err := c.VerifyPassword(ctx, "uxs1", pw)
+			if err != nil || ok != (i%2 == 0) {
+				bad.Add(1)
+			}
+		}(i)
+	}
+	wg.Wait()
+	if bad.Load() != 0 {
+		t.Fatalf("%d mismatched answers", bad.Load())
+	}
+	c.mu.Lock()
+	idle := len(c.idle)
+	c.mu.Unlock()
+	if idle > 4 {
+		t.Fatalf("idle pool %d > MaxIdle", idle)
+	}
+}
+
+func TestUnavailableAndTimeout(t *testing.T) {
+	c := &Client{Socket: filepath.Join(t.TempDir(), "missing.sock")}
+	if err := c.Call(context.Background(), "ping", nil, nil); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("missing socket: %v", err)
+	}
+	block := make(chan struct{})
+	t.Cleanup(func() { close(block) })
+	f := startFake(t, func(string, map[string]any) (any, *Error) { <-block; return nil, nil })
+	c = &Client{Socket: f.path, Timeout: 100 * time.Millisecond}
+	start := time.Now()
+	err := c.Call(context.Background(), "ping", nil, nil)
+	if !errors.Is(err, ErrUnavailable) || time.Since(start) > 2*time.Second {
+		t.Fatalf("timeout: %v after %v", err, time.Since(start))
+	}
+}

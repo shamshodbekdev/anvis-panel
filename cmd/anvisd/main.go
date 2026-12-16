@@ -16,7 +16,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/shamshodbekdev/anvis-panel/internal/agent"
 	"github.com/shamshodbekdev/anvis-panel/internal/compat/ispmgr"
+	"github.com/shamshodbekdev/anvis-panel/internal/ext/xosting"
 	"github.com/shamshodbekdev/anvis-panel/internal/ispfuncs"
 	"github.com/shamshodbekdev/anvis-panel/internal/store"
 )
@@ -28,10 +30,19 @@ type config struct {
 	listen   string
 	db       string
 	logLevel slog.Level
+	// the node agent (anvis-agent); "" = none, the panel is read-only
+	agentSocket string
+	quotaMount  string
+	rehash      bool // re-hash legacy md5-crypt passwords at sign-in (after cut-over only)
+	// xosting.net extension: enabled when plansFile is set
+	xostingPlans, xostingResellers string
 }
 
 func loadConfig() (config, error) {
-	c := config{listen: env("ANVIS_LISTEN", "127.0.0.1:1600"), db: env("ANVIS_DB", defaultDB)}
+	c := config{listen: env("ANVIS_LISTEN", "127.0.0.1:1600"), db: env("ANVIS_DB", defaultDB),
+		agentSocket: os.Getenv("ANVIS_AGENT_SOCKET"), quotaMount: env("ANVIS_QUOTA_MOUNT", "/"),
+		rehash:       os.Getenv("ANVIS_REHASH_LEGACY_PASSWORDS") == "1",
+		xostingPlans: os.Getenv("ANVIS_XOSTING_PLANS"), xostingResellers: os.Getenv("ANVIS_XOSTING_RESELLERS")}
 	if err := c.logLevel.UnmarshalText([]byte(env("ANVIS_LOG_LEVEL", "info"))); err != nil {
 		return c, fmt.Errorf("ANVIS_LOG_LEVEL: %w", err)
 	}
@@ -53,9 +64,23 @@ func env(key, def string) string {
 	return def
 }
 
-func newMux(log *slog.Logger, st *store.Store, php *ispfuncs.PHPInventory) *http.ServeMux {
-	compat := ispmgr.NewServer(&ispfuncs.Auth{Store: st}, log.With("component", "ispmgr"))
-	(&ispfuncs.Funcs{Store: st, PHP: php}).Register(compat)
+func newMux(log *slog.Logger, st *store.Store, php *ispfuncs.PHPInventory, opts ...muxOption) *http.ServeMux {
+	var o muxOptions
+	for _, f := range opts {
+		f(&o)
+	}
+	auth := &ispfuncs.Auth{Store: st}
+	funcs := &ispfuncs.Funcs{Store: st, PHP: php, QuotaMount: o.quotaMount}
+	if o.agent != nil {
+		funcs.Agent = o.agent
+		auth.Accounts = &ispfuncs.AgentPasswords{Agent: o.agent, Rehash: o.rehash}
+	}
+	compat := ispmgr.NewServer(auth, log.With("component", "ispmgr"))
+	funcs.Register(compat)
+	if o.xosting != nil {
+		o.xosting.Store, o.xosting.Agent, o.xosting.QuotaMount = st, funcs.Agent, o.quotaMount
+		o.xosting.Register(compat)
+	}
 
 	mux := http.NewServeMux()
 	mux.Handle("/ispmgr", compat)
@@ -65,6 +90,44 @@ func newMux(log *slog.Logger, st *store.Store, php *ispfuncs.PHPInventory) *http
 		fmt.Fprintf(w, `{"status":"ok","version":%q}`+"\n", version)
 	})
 	return mux
+}
+
+type muxOptions struct {
+	agent      ispfuncs.NodeAgent
+	quotaMount string
+	rehash     bool
+	xosting    *xosting.Ext
+}
+
+type muxOption func(*muxOptions)
+
+func withAgent(a ispfuncs.NodeAgent, quotaMount string, rehash bool) muxOption {
+	return func(o *muxOptions) { o.agent, o.quotaMount, o.rehash = a, quotaMount, rehash }
+}
+
+func withXosting(x *xosting.Ext) muxOption { return func(o *muxOptions) { o.xosting = x } }
+
+// options turns the configuration into mux options (the agent client, extensions).
+func (c config) options() ([]muxOption, func(), error) {
+	var opts []muxOption
+	cleanup := func() {}
+	if c.agentSocket != "" {
+		cl := &agent.Client{Socket: c.agentSocket}
+		opts = append(opts, withAgent(cl, c.quotaMount, c.rehash))
+		cleanup = cl.Close
+	}
+	if c.xostingPlans != "" {
+		plans, err := xosting.LoadTSVFile(c.xostingPlans)
+		if err != nil {
+			return nil, cleanup, fmt.Errorf("xosting plans: %w", err)
+		}
+		per, err := xosting.LoadTSVFile(c.xostingResellers)
+		if err != nil {
+			return nil, cleanup, fmt.Errorf("xosting resellers: %w", err)
+		}
+		opts = append(opts, withXosting(&xosting.Ext{Inodes: plans, PerGB: per}))
+	}
+	return opts, cleanup, nil
 }
 
 func main() {
@@ -106,10 +169,17 @@ func main() {
 	defer st.Close()
 	php := ispfuncs.DiscoverPHP(context.Background())
 	log.Info("php builds", "count", len(php.List()))
+	opts, cleanup, err := cfg.options()
+	if err != nil {
+		log.Error("configuration", "err", err)
+		os.Exit(2)
+	}
+	defer cleanup()
+	log.Info("node agent", "socket", cfg.agentSocket, "xosting_extension", cfg.xostingPlans != "")
 
 	srv := &http.Server{
 		Addr:              cfg.listen,
-		Handler:           newMux(log, st, php),
+		Handler:           newMux(log, st, php, opts...),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       60 * time.Second,
 		WriteTimeout:      120 * time.Second,

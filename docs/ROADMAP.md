@@ -9,9 +9,9 @@ its functions pass the compatibility tests against the shapes of the live panel.
 
 | Day | Date | Milestone | Deliverables |
 |---|---|---|---|
-| 1 | Dec 15–16 | **Foundation** | Architecture, repository, CI. `anvisd` skeleton, config, logging, health. `/ispmgr` wire layer: request parsing (`func`, `authinfo`, `out=json`, `su`, `sok`, `elid`), document encoder, error model, golden-shape tests |
-| 2 | Dec 16–17 | **Store + importer** | SQLite schema + migrations. Importer from the previous panel's MySQL state (accounts, presets, sites, aliases, certificates, mail, databases, FTP). Read functions: `user`, `preset`, `preset.edit`, `webdomain`, `domain`, `emaildomain`, `email`, `db`, `ftp.user`, `sslcert`. Shadow diff tool |
-| 3 | Dec 17–18 | **Accounts** | `anvis-agent` + typed RPC. `user.edit` (create, password, preset with limits), `user.suspend/resume/delete`, XFS quotas incl. inodes (`xosting.apply_limits`), `xosting.release_mysql`, resellers |
+| 1 ✅ | Dec 15–16 | **Foundation** | Architecture, repository, CI. `anvisd` skeleton, config, logging, health. `/ispmgr` wire layer: request parsing (`func`, `authinfo`, `out=json`, `su`, `sok`, `elid`), document encoder, error model, golden-shape tests |
+| 2 ✅ | Dec 16–17 | **Store + importer** | SQLite schema + migrations. Importer from the previous panel's MySQL state (accounts, presets, sites, aliases, certificates, mail, databases, FTP). Read functions: `user`, `preset`, `preset.edit`, `webdomain`, `domain`, `emaildomain`, `email`, `db`, `ftp.user`, `sslcert`. Shadow diff tool |
+| 3 ✅ | Dec 17–18 | **Accounts** | `anvis-agent` + typed RPC. `user.edit` (create, password, preset with limits), `user.suspend/resume/delete`, XFS quotas incl. inodes (`xosting.apply_limits`), `xosting.release_mysql`, resellers |
 | 4 | Dec 18–19 | **Web + SSL** | Vhost renderer (nginx + Apache, existing layout), `webdomain.edit/suspend/resume/delete`, ACME client, `letsencrypt.generate`, `sslcert`, `sslcert.setcrt`, `sslcert.delete`, job states |
 | 5 | Dec 19–20 | **Mail · DB · FTP** | exim/dovecot maps, `emaildomain.*`, `email.*`; MySQL `db.*`, `db.users*`, phpMyAdmin SSO; proftpd `ftp.user*` |
 | 6 | Dec 20–21 | **Files · cron · sessions** | UID-dropped file agent: `file`, `file.download/upload/save/rename/mkdir/copy/chmod/delete/zip/extract`; `cron*`; `su`, `session.newkey`, `auth` key login |
@@ -27,7 +27,7 @@ installs on any server, not only xosting.net.
 
 | When | Deliverable |
 |---|---|
-| Day 3 | Platform-specific functions moved behind an extension (`internal/ext/xosting`); core has no company-specific names |
+| Day 3 ✅ | Platform-specific functions moved behind an extension (`internal/ext/xosting`); core has no company-specific names; servers without disk quotas supported (`ANVIS_QUOTA_MOUNT=off`) |
 | Day 4 | `deploy/install.sh`: system checks, stack install, binaries, units; tested in a clean AlmaLinux 9 container/VM |
 | Day 5 | Load-test tool + benchmarks; first published numbers ([SCALING.md](SCALING.md)) |
 | Day 7–8 | Setup wizard in the UI (admin, TOTP, server name, name servers, first plan) |
