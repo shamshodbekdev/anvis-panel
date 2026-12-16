@@ -204,16 +204,17 @@ func (w *Worker) run(ctx context.Context, o store.CertOrder) {
 		w.retryOrFail(ctx, log, o, now, old, fmt.Errorf("install: %w", err))
 		return
 	}
+	// on the site before it shows as issued: a client that sees "issued" finds it served
+	if o.Site != "" && w.UseOnSite != nil {
+		if err := w.UseOnSite(ctx, o.Account, o.Site, o.Name); err != nil {
+			log.Error("put on site", "site", o.Site, "err", err) // issued all the same
+		}
+	}
 	if err := w.Store.FinishCertOrder(ctx, o, o.Names, c.NotAfter); err != nil {
 		log.Error("record", "err", err)
 		return
 	}
 	log.Info("certificate issued", "names", o.Names, "not_after", c.NotAfter.Format("2006-01-02"))
-	if o.Site != "" && w.UseOnSite != nil {
-		if err := w.UseOnSite(ctx, o.Account, o.Site, o.Name); err != nil {
-			log.Error("put on site", "site", o.Site, "err", err)
-		}
-	}
 }
 
 func (w *Worker) retryOrFail(ctx context.Context, log *slog.Logger, o store.CertOrder, now time.Time, old bool, err error) {

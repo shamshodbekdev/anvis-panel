@@ -79,7 +79,10 @@ func newEnv(t *testing.T) *env {
 			}
 			return nil
 		},
-		UseOnSite: func(_ context.Context, account, site, cert string) error {
+		UseOnSite: func(ctx context.Context, account, site, cert string) error {
+			if c := e.cert(cert); c.LEState == "issued" && c.Kind == "ssl_existing" && len(e.used) == 0 {
+				return errors.New("shown as issued before it was put on the site")
+			}
 			e.used = append(e.used, account+"/"+site+"="+cert)
 			return nil
 		},
@@ -124,6 +127,9 @@ func TestIssueInstallAndUse(t *testing.T) {
 	}
 	if len(e.used) != 1 || e.used[0] != "u1/a.uz=a.uz_le1" {
 		t.Fatalf("%v", e.used)
+	}
+	if c := e.cert("a.uz_le1"); c.LEState != "issued" {
+		t.Fatalf("%+v", c)
 	}
 	e.w.Tick(context.Background())
 	if len(e.ca.orders) != 1 {

@@ -134,13 +134,12 @@ func (f *Funcs) UseCertificate(ctx context.Context, account, site, cert string) 
 	if old.Account != account {
 		return fmt.Errorf("site %s is not %s's", site, account)
 	}
-	st, err := f.Store.UpdateSite(ctx, site, func(x *store.Site) error { x.Secure, x.SSLCert = true, cert; return nil })
-	if err != nil {
-		return err
-	}
+	// the node first: whoever reads the site's certificate from the panel finds it served
+	st := old
+	st.Secure, st.SSLCert = true, cert
 	if err := f.applySite(ctx, sa, st); err != nil {
-		_, _ = f.Store.UpdateSite(ctx, site, func(x *store.Site) error { *x = old; return nil })
 		return err
 	}
-	return nil
+	_, err = f.Store.UpdateSite(ctx, site, func(x *store.Site) error { x.Secure, x.SSLCert = true, cert; return nil })
+	return err
 }
