@@ -224,7 +224,7 @@ func (f *Funcs) dbDelete(ctx context.Context, c *ispmgr.Call) (*ispmgr.Doc, erro
 		}
 		for _, u := range orphans {
 			if err == nil {
-				err = da.DropDBUser(ctx, acc.Name, u)
+				err = dropDBUser(ctx, da, acc.Name, u)
 			}
 			if err == nil {
 				err = f.Store.DeleteDBUser(ctx, mysqlServer, u)
@@ -327,6 +327,16 @@ func (f *Funcs) dbUsersEdit(ctx context.Context, c *ispmgr.Call) (doc *ispmgr.Do
 	return ispmgr.Done("db.users.edit").Set("elid", s(user)), nil
 }
 
+// dropDBUser drops a user; one already gone is fine (a user the previous panel named
+// without the prefix goes with its last database on the node).
+func dropDBUser(ctx context.Context, da DBAgent, account, name string) error {
+	err := da.DropDBUser(ctx, account, name)
+	if ae := new(agent.Error); errors.As(err, &ae) && ae.Code == agent.CodeNotFound {
+		return nil
+	}
+	return err
+}
+
 // suspendAccountDBs follows an account's suspension or resumption.
 func (f *Funcs) suspendAccountDBs(ctx context.Context, acc store.Account) error {
 	n, err := f.Store.CountDBUsers(ctx, acc.Name)
@@ -369,7 +379,7 @@ func (f *Funcs) removeAccountDBs(ctx context.Context, acc store.Account) error {
 		}
 	}
 	for _, u := range users {
-		if err := da.DropDBUser(ctx, acc.Name, u.Name); err != nil {
+		if err := dropDBUser(ctx, da, acc.Name, u.Name); err != nil {
 			return err
 		}
 		if err := f.Store.DeleteDBUser(ctx, u.Server, u.Name); err != nil {

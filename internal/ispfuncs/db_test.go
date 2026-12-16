@@ -89,6 +89,16 @@ func TestDatabasesAsTheMobilePanelCallsThem(t *testing.T) {
 	if n, _ := e.st.CountDBUsers(ctx, "uxs1"); n != 0 {
 		t.Errorf("store users %d", n)
 	}
+	// a user the node already dropped with its last database (named without the
+	// prefix by the previous panel) still leaves the store
+	_ = e.st.CreateDatabase(ctx, store.Database{Server: "MySQL", Name: "uxs1_old", Account: "uxs1"})
+	_ = e.st.PutDBUser(ctx, store.DBUser{Server: "MySQL", Name: "olduser", Account: "uxs1"}, "uxs1_old")
+	if d := su("db.delete", url.Values{"elid": {"uxs1_old->MySQL"}}); d.Error != nil {
+		t.Fatalf("legacy user gone on the node: %+v", d.Error)
+	}
+	if _, err := e.st.DBUserOwner(ctx, "MySQL", "olduser"); err == nil {
+		t.Error("legacy user left in the store")
+	}
 }
 
 func TestDatabaseChecks(t *testing.T) {

@@ -245,6 +245,9 @@ func (f *fakeAgent) DropDBUser(_ context.Context, account, name string) error {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if _, ok := f.dbHosts[name]; !ok {
+		return &agent.Error{Op: "db.user.drop", Code: agent.CodeNotFound, Message: "no database user"}
+	}
 	delete(f.dbUsers, name)
 	delete(f.dbHosts, name)
 	return nil
