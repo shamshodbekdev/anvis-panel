@@ -42,4 +42,5 @@ else
     rockylinux:9 bash /node.sh >/dev/null
 fi
 for _ in $(seq 240); do docker exec "$NODE" test -f /var/lib/anvis/.ready 2>/dev/null && break; sleep 1; done
+for _ in $(seq 60); do curl -fsS "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1 && break; sleep 0.5; done
 curl -fsS "http://127.0.0.1:$PORT/healthz" >/dev/null && echo "preview up on 127.0.0.1:$PORT (accounts in $CREDS)"
