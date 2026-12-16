@@ -236,6 +236,7 @@ func (f *Funcs) userUpdate(ctx context.Context, c *ispmgr.Call) (doc *ispmgr.Doc
 		if err := f.Agent.SetPassword(ctx, name, pw); err != nil {
 			return nil, agentError(err, "passwd", "")
 		}
+		f.Creds.Forget("account", name)
 	}
 
 	limits := store.Limits{}
@@ -381,6 +382,7 @@ func (f *Funcs) userDelete(ctx context.Context, c *ispmgr.Call) (*ispmgr.Doc, er
 		err = f.Agent.DeleteAccount(ctx, n, f.quotaMount())
 		if err == nil {
 			_, err = f.Store.DeleteAccount(ctx, n)
+			f.Creds.Forget("account", n)
 		}
 		f.audit(ctx, c, "user.delete", n, nil, err)
 		if err != nil {

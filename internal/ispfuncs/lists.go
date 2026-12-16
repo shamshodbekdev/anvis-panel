@@ -17,8 +17,10 @@ type Funcs struct {
 	PHP   *PHPInventory
 	// Agent is the node's privileged agent; nil = read-only (writes answer an error).
 	Agent NodeAgent
-	// QuotaMount is the file system the account quotas live on (default "/").
+	// QuotaMount is the file system the account quotas live on (default "/"; "off" = none).
 	QuotaMount string
+	// Creds is the login cache shared with Auth; a password change forgets the old one.
+	Creds *CredCache
 }
 
 // Register adds the implemented functions to srv.
@@ -216,19 +218,19 @@ func (f *Funcs) webdomainList(ctx context.Context, c *ispmgr.Call) (*ispmgr.Doc,
 			dataDir = strings.TrimRight(acc.Home, "/") // the panel's home is …/<account>/data
 		}
 	}
+	// every certificate the listed sites can use, in one query (not one per account)
 	certs := map[string]map[string]store.Certificate{} // account -> name -> cert
-	certsOf := func(acc string) map[string]store.Certificate {
-		if m, ok := certs[acc]; ok {
-			return m
-		}
-		m := map[string]store.Certificate{}
-		list, _ := f.Store.Certificates(ctx, acc)
-		for _, cert := range list {
-			m[cert.Name] = cert
-		}
-		certs[acc] = m
-		return m
+	all, err := f.Store.Certificates(ctx, account)
+	if err != nil {
+		return nil, err
 	}
+	for _, cert := range all {
+		if certs[cert.Account] == nil {
+			certs[cert.Account] = map[string]store.Certificate{}
+		}
+		certs[cert.Account][cert.Name] = cert
+	}
+	certsOf := func(acc string) map[string]store.Certificate { return certs[acc] }
 
 	rows := make([]ispmgr.Elem, 0, len(sites))
 	for _, st := range sites {

@@ -78,3 +78,30 @@ different product. Moving up a size is an online migration (`anvisd store migrat
 `deploy/tools/loadtest` drives the real HTTP endpoint with a configurable mix of functions and
 concurrency and prints throughput and latency percentiles; results are recorded in the release
 notes. Go benchmarks cover the hot paths (request parsing, document encoding, store queries).
+
+## 4. Measured
+
+`anvis-loadtest` against `anvisd` limited to **2 CPUs** (`GOMAXPROCS=2`), a production-sized
+store, staff credentials sent with every request (as the billing system does), keep-alive.
+
+| Run | Before (day 3 morning) | After |
+|---|---|---|
+| 20–50 clients, admin lists (`user`, `preset`, `webdomain`) | 25 req/s, p99 2.3 s, **2.6 GB RSS** | **1 244 req/s**, p99 200 ms |
+| 200 clients, admin lists | — | 1 226 req/s, 0 errors |
+| 100 clients, account views (`webdomain`, `sslcert`, `userstat`, `webdomain.edit`) | — | **1 596 req/s**, p99 255 ms |
+| 1 000 concurrent clients | — | 1 098 req/s, **0 errors**, 146 MB RSS |
+
+What changed, found with the CPU profile (`ANVIS_PPROF=127.0.0.1:6060`):
+
+1. **Verified-login cache** (`ispfuncs.CredCache`): Argon2id (64 MiB, ~50 ms) ran on every
+   request. Now a verified pair is remembered for a minute under an HMAC with a per-process
+   key, keyed on the stored hash too (a password changed anywhere takes effect at once);
+   identical concurrent checks share one computation and at most NumCPU checks run at once —
+   memory stays bounded under any burst. Suspension is checked on every request.
+2. **Document encoder**: strings are escaped by hand, byte-identical to `encoding/json`
+   (property-tested on 2 000+ inputs): 1 011 allocations per 200-row list → 1.
+3. **No N+1 queries**: the site list loads every certificate in one query.
+4. **Limit documents** are decoded once per distinct plan, not once per row.
+
+Next targets: response caching of list documents per store generation, and HTTP/2 between
+nginx and anvisd.

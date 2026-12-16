@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/pprof"
 	"os"
 	"os/signal"
 	"syscall"
@@ -69,8 +70,9 @@ func newMux(log *slog.Logger, st *store.Store, php *ispfuncs.PHPInventory, opts 
 	for _, f := range opts {
 		f(&o)
 	}
-	auth := &ispfuncs.Auth{Store: st}
-	funcs := &ispfuncs.Funcs{Store: st, PHP: php, QuotaMount: o.quotaMount}
+	creds := ispfuncs.NewCredCache(time.Minute, 0)
+	auth := &ispfuncs.Auth{Store: st, Creds: creds}
+	funcs := &ispfuncs.Funcs{Store: st, PHP: php, QuotaMount: o.quotaMount, Creds: creds}
 	if o.agent != nil {
 		funcs.Agent = o.agent
 		auth.Accounts = &ispfuncs.AgentPasswords{Agent: o.agent, Rehash: o.rehash}
@@ -90,6 +92,22 @@ func newMux(log *slog.Logger, st *store.Store, php *ispfuncs.PHPInventory, opts 
 		fmt.Fprintf(w, `{"status":"ok","version":%q}`+"\n", version)
 	})
 	return mux
+}
+
+// servePprof exposes the Go profiler, on a loopback address only.
+func servePprof(log *slog.Logger, addr string) {
+	host, _, err := net.SplitHostPort(addr)
+	if ip := net.ParseIP(host); err != nil || ip == nil || !ip.IsLoopback() {
+		log.Error("ANVIS_PPROF must be a loopback address", "addr", addr)
+		return
+	}
+	m := http.NewServeMux()
+	m.HandleFunc("/debug/pprof/", pprof.Index)
+	m.HandleFunc("/debug/pprof/profile", pprof.Profile)
+	m.HandleFunc("/debug/pprof/symbol", pprof.Symbol)
+	m.HandleFunc("/debug/pprof/trace", pprof.Trace)
+	srv := &http.Server{Addr: addr, Handler: m, ReadHeaderTimeout: 5 * time.Second}
+	log.Info("pprof", "addr", addr, "err", srv.ListenAndServe())
 }
 
 type muxOptions struct {
@@ -176,6 +194,9 @@ func main() {
 	}
 	defer cleanup()
 	log.Info("node agent", "socket", cfg.agentSocket, "xosting_extension", cfg.xostingPlans != "")
+	if addr := os.Getenv("ANVIS_PPROF"); addr != "" {
+		go servePprof(log, addr)
+	}
 
 	srv := &http.Server{
 		Addr:              cfg.listen,

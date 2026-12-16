@@ -21,25 +21,37 @@ type AccountPasswords interface {
 type Auth struct {
 	Store    *store.Store
 	Accounts AccountPasswords
+	// Creds remembers verified logins for a short time (nil: every request is checked).
+	Creds *CredCache
 }
 
 var errDenied = errors.New("denied")
 
 // Password implements ispmgr.Auth.
 func (a *Auth) Password(ctx context.Context, user, password string) (ispmgr.Principal, error) {
-	st, err := a.Store.AuthenticateStaff(ctx, user, password)
-	if err == nil {
+	st, hash, err := a.Store.StaffRecord(ctx, user)
+	switch {
+	case err == nil:
+		// the stored hash is part of the cache key: a password changed anywhere takes effect at once
+		ok := a.Creds.Check(ctx, "staff\x00"+hash, user, password, func() bool {
+			return store.VerifyPassword(hash, password)
+		})
+		if !ok {
+			return ispmgr.Principal{}, errDenied
+		}
 		return ispmgr.Principal{Name: st.Name, Level: st.Level}, nil
-	}
-	if !errors.Is(err, store.ErrBadCredentials) {
+	case !errors.Is(err, store.ErrNotFound):
 		return ispmgr.Principal{}, err
 	}
 	if a.Accounts == nil {
+		_, _ = a.Store.AuthenticateStaff(ctx, user, password) // same cost as a real check
 		return ispmgr.Principal{}, errDenied
 	}
 	acc, err := a.Store.Account(ctx, user)
 	// a suspended account cannot sign in; the check runs anyway so timing is uniform
-	ok := a.Accounts.Verify(ctx, user, password)
+	ok := a.Creds.Check(ctx, "account", user, password, func() bool {
+		return a.Accounts.Verify(ctx, user, password)
+	})
 	if err != nil || !ok || !acc.Active {
 		return ispmgr.Principal{}, errDenied
 	}

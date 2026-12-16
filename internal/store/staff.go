@@ -124,3 +124,17 @@ func (s *Store) AuthenticateStaff(ctx context.Context, name, password string) (S
 	}
 	return st, nil
 }
+
+// StaffRecord returns a staff login and its stored hash, without checking a password
+// (callers that cache verified logins key the cache on the hash, so a password changed
+// by another process invalidates them at once).
+func (s *Store) StaffRecord(ctx context.Context, name string) (Staff, string, error) {
+	var st Staff
+	var hash string
+	err := s.db.QueryRowContext(ctx, `SELECT name, level, password_hash FROM staff WHERE name = ?`, name).
+		Scan(&st.Name, &st.Level, &hash)
+	if errors.Is(err, sql.ErrNoRows) {
+		return st, "", ErrNotFound
+	}
+	return st, hash, err
+}

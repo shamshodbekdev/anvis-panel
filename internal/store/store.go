@@ -13,9 +13,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	_ "modernc.org/sqlite" // pure-Go driver: the binary stays static (no CGO)
@@ -119,9 +121,19 @@ func (l Limits) encode() string {
 	return string(b)
 }
 
+// decodedLimits remembers parsed limit documents: accounts of one plan share the same
+// JSON text, and lists decode it for every row. Callers get their own copy.
+var decodedLimits sync.Map // string -> Limits (never mutated)
+
 func decodeLimits(s string) Limits {
+	if v, ok := decodedLimits.Load(s); ok {
+		return maps.Clone(v.(Limits))
+	}
 	l := Limits{}
 	_ = json.Unmarshal([]byte(s), &l)
+	if len(s) <= 8192 {
+		decodedLimits.Store(s, maps.Clone(l))
+	}
 	return l
 }
 

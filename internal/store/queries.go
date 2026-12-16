@@ -175,9 +175,16 @@ func (s *Store) SiteOwner(ctx context.Context, name string) (string, error) {
 // ---- certificates -------------------------------------------------------------
 
 // Certificates lists the certificates of an account.
+//
+// account "" lists every account's certificates (by account, then name).
 func (s *Store) Certificates(ctx context.Context, account string) ([]Certificate, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT account, name, kind, names, not_after, letsencrypt, le_state
-		FROM certificates WHERE account = ? ORDER BY name`, account)
+	q := `SELECT account, name, kind, names, not_after, letsencrypt, le_state FROM certificates`
+	var args []any
+	if account != "" {
+		q += ` WHERE account = ?`
+		args = append(args, account)
+	}
+	rows, err := s.db.QueryContext(ctx, q+` ORDER BY account, name`, args...)
 	if err != nil {
 		return nil, err
 	}

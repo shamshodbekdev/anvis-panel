@@ -6,6 +6,7 @@ package ispmgr
 import (
 	"bytes"
 	"encoding/json"
+	"unicode/utf8"
 )
 
 // Scalar is one value of a document. The protocol wraps every value in an object:
@@ -32,20 +33,26 @@ func On(b bool) Scalar {
 
 // MarshalJSON writes the wrapped form.
 func (s Scalar) MarshalJSON() ([]byte, error) {
-	if s.Text == "" && s.Orig == "" {
-		return []byte("{}"), nil
-	}
 	var b bytes.Buffer
+	writeScalar(&b, s)
+	return b.Bytes(), nil
+}
+
+// writeScalar appends a scalar straight to the document (no buffer per value).
+func writeScalar(b *bytes.Buffer, s Scalar) {
+	if s.Text == "" && s.Orig == "" {
+		b.WriteString("{}")
+		return
+	}
 	b.WriteByte('{')
 	if s.Orig != "" {
 		b.WriteString(`"$orig":`)
-		writeString(&b, s.Orig)
+		writeString(b, s.Orig)
 		b.WriteByte(',')
 	}
 	b.WriteString(`"$":`)
-	writeString(&b, s.Text)
+	writeString(b, s.Text)
 	b.WriteByte('}')
-	return b.Bytes(), nil
 }
 
 // Field is one key of an element or a form. Order is kept: the protocol is read by
@@ -123,6 +130,7 @@ const Lang = "en"
 // MarshalJSON writes {"doc": {...}}.
 func (d *Doc) MarshalJSON() ([]byte, error) {
 	var b bytes.Buffer
+	b.Grow(256 + 64*len(d.Fields) + 320*len(d.Elems))
 	b.WriteString(`{"doc":{`)
 	b.WriteString(`"$lang":`)
 	writeString(&b, Lang)
@@ -159,11 +167,7 @@ func (d *Doc) MarshalJSON() ([]byte, error) {
 				}
 				writeString(&b, f.Key)
 				b.WriteByte(':')
-				raw, err := f.Val.MarshalJSON()
-				if err != nil {
-					return nil, err
-				}
-				b.Write(raw)
+				writeScalar(&b, f.Val)
 			}
 			b.WriteByte('}')
 		}
@@ -203,17 +207,68 @@ func writeField(b *bytes.Buffer, f Field) error {
 	b.WriteByte(',')
 	writeString(b, f.Key)
 	b.WriteByte(':')
-	raw, err := f.Val.MarshalJSON()
-	if err != nil {
-		return err
-	}
-	b.Write(raw)
+	writeScalar(b, f.Val)
 	return nil
 }
 
 // writeString writes s as a JSON string. encoding/json escapes <, > and & for HTML
 // safety; the protocol does not need that, but it is harmless and keeps one encoder.
+// writeString writes s as a JSON string, escaped exactly like encoding/json (HTML
+// characters and U+2028/U+2029 included, invalid UTF-8 replaced), without its overhead:
+// documents are mostly strings, and this is the hottest path of every answer.
 func writeString(b *bytes.Buffer, s string) {
-	raw, _ := json.Marshal(s) // a string always marshals
-	b.Write(raw)
+	const hex = "0123456789abcdef"
+	b.WriteByte('"')
+	start := 0
+	for i := 0; i < len(s); {
+		c := s[i]
+		if c < utf8.RuneSelf {
+			if c >= 0x20 && c != '"' && c != '\\' && c != '<' && c != '>' && c != '&' {
+				i++
+				continue
+			}
+			b.WriteString(s[start:i])
+			switch c {
+			case '"', '\\':
+				b.WriteByte('\\')
+				b.WriteByte(c)
+			case '\n':
+				b.WriteString(`\n`)
+			case '\r':
+				b.WriteString(`\r`)
+			case '\t':
+				b.WriteString(`\t`)
+			case '\b':
+				b.WriteString(`\b`)
+			case '\f':
+				b.WriteString(`\f`)
+			default:
+				b.WriteString(`\u00`)
+				b.WriteByte(hex[c>>4])
+				b.WriteByte(hex[c&0xF])
+			}
+			i++
+			start = i
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if r == utf8.RuneError && size == 1 {
+			b.WriteString(s[start:i])
+			b.WriteString("\ufffd") // encoding/json writes the replacement character itself
+			i += size
+			start = i
+			continue
+		}
+		if r == '\u2028' || r == '\u2029' {
+			b.WriteString(s[start:i])
+			b.WriteString(`\u202`)
+			b.WriteByte(hex[r&0xF])
+			i += size
+			start = i
+			continue
+		}
+		i += size
+	}
+	b.WriteString(s[start:])
+	b.WriteByte('"')
 }

@@ -1,9 +1,11 @@
 package ispmgr
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -229,5 +231,42 @@ func TestAsErrorHidesInternalDetails(t *testing.T) {
 	pe, known = AsError(ErrValue("name", "bad name", ""))
 	if !known || pe.Object != "name" {
 		t.Fatalf("protocol error lost: %+v", pe)
+	}
+}
+
+// writeString must produce exactly what encoding/json produces, for every input.
+func TestWriteStringMatchesEncodingJSON(t *testing.T) {
+	cases := []string{"", "plain", `quote " and \ backslash`, "<b>&amp;</b>", "tab\tnl\nCR\r", "\x00\x01\x1f\x7f",
+		"uzbek oʻzbek ünïcödé 日本語 🚀", "  ", "bad \xff utf8 \xc3", "/var/www/uxs1/data/www/a.uz"}
+	for i := 0; i < 2000; i++ { // pseudo-random bytes
+		b := make([]byte, i%40)
+		for j := range b {
+			b[j] = byte((i*131 + j*17) % 256)
+		}
+		cases = append(cases, string(b))
+	}
+	for _, c := range cases {
+		var buf bytes.Buffer
+		writeString(&buf, c)
+		want, _ := json.Marshal(c)
+		if buf.String() != string(want) {
+			t.Fatalf("%q: got %s want %s", c, buf.String(), want)
+		}
+	}
+}
+
+func BenchmarkListDocument(b *testing.B) {
+	rows := make([]Elem, 200)
+	for i := range rows {
+		rows[i] = Elem{{Key: "name", Val: S("site" + strconv.Itoa(i) + ".example.uz")}, {Key: "owner", Val: S("uxs1")},
+			{Key: "docroot", Val: S("/var/www/uxs1/data/www/site.example.uz")}, {Key: "active", Val: On(true)},
+			{Key: "php_version", Val: L("8.4.28 (alt)", "8.4")}}
+	}
+	d := List("webdomain", rows)
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		if _, err := d.MarshalJSON(); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
