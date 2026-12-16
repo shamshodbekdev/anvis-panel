@@ -2,6 +2,10 @@
 //! administrator's option file. Every name must carry the account's prefix
 //! (`<account>_…`), so no operation reaches another account's data or a system schema.
 //! Only `mysql_native_password` hashes reach the agent, never passwords.
+//! The one exception are users the previous panel made without the prefix: such a
+//! "legacy" user counts as the account's while every privilege it has is on the
+//! account's databases (and it has no global one); it can be changed, suspended and
+//! dropped, never created.
 //! Layout as the previous panel left it (docs/ISPMGR-COMPAT.md): users at 'localhost',
 //! renamed to 'dsbl_localhost' while their account is suspended.
 
@@ -103,6 +107,15 @@ fn valid_native_hash(h: &str) -> bool {
             .all(|c| c.is_ascii_digit() || (b'A'..=b'F').contains(&c))
 }
 
+/// A plain user name the previous panel may have made without the account's prefix.
+fn valid_legacy_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 32
+        && name
+            .bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
+}
+
 /// A database name in a GRANT is a pattern: '_' and '%' are escaped to mean themselves.
 fn grant_pattern(db: &str) -> String {
     db.replace('_', "\\_").replace('%', "\\%")
@@ -138,6 +151,56 @@ impl<S: Sys> Ops<S> {
             )));
         }
         Ok(())
+    }
+
+    /// The account's legacy users (name, host): no prefix, every database privilege on
+    /// the account's databases, no global privilege.
+    fn legacy_users(&self, account: &str) -> Result<Vec<(String, String)>, OpError> {
+        let rows = self.sql(&format!(
+            "SELECT d.user, d.host, d.db, \
+             IF(u.select_priv = 'N' AND u.insert_priv = 'N' AND u.update_priv = 'N' AND u.delete_priv = 'N' \
+             AND u.create_priv = 'N' AND u.drop_priv = 'N' AND u.super_priv = 'N' AND u.grant_priv = 'N' \
+             AND u.create_user_priv = 'N' AND u.file_priv = 'N', 'local', 'global') \
+             FROM mysql.db d JOIN mysql.user u ON u.user = d.user AND u.host = d.host \
+             WHERE d.host IN ('{ACTIVE_HOST}', '{SUSPENDED_HOST}') AND d.user NOT LIKE '{}\\_%';",
+            account.replace('_', "\\_")
+        ))?;
+        // per user and host: does every row belong to the account?
+        let mut seen: std::collections::BTreeMap<(String, String), bool> = Default::default();
+        for r in rows {
+            if r.len() != 4 {
+                continue;
+            }
+            let db = r[2].replace("\\_", "_");
+            let ours = valid_legacy_name(&r[0])
+                && !valid_db_name(account, &r[0], 32)
+                && valid_db_name(account, &db, 64)
+                && r[3] == "local";
+            let e = seen.entry((r[0].clone(), r[1].clone())).or_insert(true);
+            *e = *e && ours;
+        }
+        // a name is the account's only if it is at no host held by another
+        let mut out: Vec<(String, String)> = Vec::new();
+        for ((user, host), ours) in &seen {
+            let all = seen.iter().filter(|((u, _), _)| u == user).all(|(_, o)| *o);
+            if *ours && all {
+                out.push((user.clone(), host.clone()));
+            }
+        }
+        Ok(out)
+    }
+
+    fn is_legacy(&self, account: &str, name: &str) -> Result<bool, OpError> {
+        Ok(self.legacy_users(account)?.iter().any(|(u, _)| u == name))
+    }
+
+    /// A user name the operation may touch: prefixed, or one of the account's legacy users.
+    fn check_user(&self, account: &str, name: &str) -> Result<(), OpError> {
+        self.must(account)?;
+        if valid_db_name(account, name, 32) || self.is_legacy(account, name)? {
+            return Ok(());
+        }
+        self.check_db(account, name, 32)
     }
 
     /// The host a user of the account is at ('localhost' or, suspended, 'dsbl_localhost').
@@ -181,11 +244,32 @@ impl<S: Sys> Ops<S> {
             "SELECT user, host FROM mysql.db WHERE db = '{}';",
             pattern.replace('\\', "\\\\")
         ))?;
+        let legacy = self.legacy_users(&a.account)?;
         let mut sql = format!("DROP DATABASE IF EXISTS `{}`;\n", a.name);
         for h in holders {
+            if h.len() != 2 {
+                continue;
+            }
+            // a legacy user cannot be told apart once it has no database left: it goes
+            // with its last one (as the panel drops a user left without databases)
+            if legacy.contains(&(h[0].clone(), h[1].clone())) {
+                let others = self.sql(&format!(
+                    "SELECT COUNT(*) FROM mysql.db WHERE user = '{}' AND db <> '{}';",
+                    h[0],
+                    pattern.replace('\\', "\\\\")
+                ))?;
+                if others
+                    .first()
+                    .and_then(|r| r.first())
+                    .is_some_and(|n| n == "0")
+                {
+                    sql += &format!("DROP USER IF EXISTS '{}'@'{}';\n", h[0], h[1]);
+                    continue;
+                }
+            }
             // only the account's users; anything else is left to the administrator
-            if h.len() == 2
-                && valid_db_name(&a.account, &h[0], 32)
+            if (valid_db_name(&a.account, &h[0], 32)
+                || legacy.contains(&(h[0].clone(), h[1].clone())))
                 && [ACTIVE_HOST, SUSPENDED_HOST].contains(&h[1].as_str())
             {
                 for what in ["ALL PRIVILEGES", "GRANT OPTION"] {
@@ -202,7 +286,7 @@ impl<S: Sys> Ops<S> {
 
     /// Creates the user or changes its password, and grants it the given databases.
     pub(crate) fn db_user_set(&self, a: UserArgs) -> OpResult {
-        self.check_db(&a.account, &a.name, 32)?;
+        self.check_user(&a.account, &a.name)?;
         if let Some(h) = &a.hash
             && !valid_native_hash(h)
         {
@@ -248,7 +332,18 @@ impl<S: Sys> Ops<S> {
     }
 
     pub(crate) fn db_user_drop(&self, a: NameArgs) -> OpResult {
-        self.check_db(&a.account, &a.name, 32)?;
+        self.must(&a.account)?;
+        if !valid_db_name(&a.account, &a.name, 32)
+            && valid_legacy_name(&a.name)
+            && self.user_host(&a.name)?.is_none()
+        {
+            // a legacy user goes with its last database: the caller learns it is gone
+            return Err(OpError::new(
+                Code::NotFound,
+                format!("no database user {}", a.name),
+            ));
+        }
+        self.check_user(&a.account, &a.name)?;
         self.sql(&format!(
             "DROP USER IF EXISTS '{0}'@'{ACTIVE_HOST}', '{0}'@'{SUSPENDED_HOST}';",
             a.name
@@ -262,11 +357,13 @@ impl<S: Sys> Ops<S> {
             "SELECT user, host FROM mysql.user WHERE user LIKE '{}\\_%' AND host IN ('{ACTIVE_HOST}', '{SUSPENDED_HOST}');",
             account.replace('_', "\\_")
         ))?;
-        Ok(rows
+        let mut users: Vec<(String, String)> = rows
             .into_iter()
             .filter(|r| r.len() == 2 && valid_db_name(account, &r[0], 32))
             .map(|r| (r[0].clone(), r[1].clone()))
-            .collect())
+            .collect();
+        users.extend(self.legacy_users(account)?);
+        Ok(users)
     }
 
     /// Suspending moves every user of the account to 'dsbl_localhost' (no sign-in is
@@ -300,14 +397,21 @@ impl<S: Sys> Ops<S> {
     }
 
     fn kill_connections(&self, account: &str) -> Result<usize, OpError> {
+        let legacy: Vec<String> = self
+            .legacy_users(account)?
+            .into_iter()
+            .map(|(u, _)| u)
+            .collect();
+        let mut names = vec![format!("user LIKE '{}\\_%'", account.replace('_', "\\_"))];
+        names.extend(legacy.iter().map(|u| format!("user = '{u}'")));
         let rows = self.sql(&format!(
-            "SELECT id, user FROM information_schema.processlist WHERE user LIKE '{}\\_%';",
-            account.replace('_', "\\_")
+            "SELECT id, user FROM information_schema.processlist WHERE {};",
+            names.join(" OR ")
         ))?;
         let mut killed = 0;
         for r in rows {
             if r.len() == 2
-                && valid_db_name(account, &r[1], 32)
+                && (valid_db_name(account, &r[1], 32) || legacy.contains(&r[1]))
                 && r[0].bytes().all(|c| c.is_ascii_digit())
                 // a connection that ended meanwhile is not an error
                 && self.sql(&format!("KILL CONNECTION {};", r[0])).is_ok()

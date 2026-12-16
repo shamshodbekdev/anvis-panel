@@ -1754,8 +1754,9 @@ fn dropping_a_database_takes_back_its_grants() {
         sql[0],
         "SELECT user, host FROM mysql.db WHERE db = 'u1\\\\_shop';"
     );
+    assert!(sql[1].contains("NOT LIKE 'u1\\_%'"), "{}", sql[1]);
     assert_eq!(
-        sql[1],
+        sql[2],
         "DROP DATABASE IF EXISTS `u1_shop`;\n\
         REVOKE ALL PRIVILEGES ON `u1\\_shop`.* FROM 'u1_a'@'localhost';\n\
         REVOKE GRANT OPTION ON `u1\\_shop`.* FROM 'u1_a'@'localhost';\n\
@@ -1818,9 +1819,15 @@ fn database_names_stay_inside_the_account() {
             Err(Code::Invalid),
             "{name}"
         );
+        // a plain name that is no user at all is simply not found (legacy users)
+        let want = if ["mysql", "u2_x", "u1", "u1_"].contains(&name) {
+            Code::NotFound
+        } else {
+            Code::Invalid
+        };
         assert_eq!(
             c("db.user.drop", json!({"account": "u1", "name": name})),
-            Err(Code::Invalid),
+            Err(want),
             "{name}"
         );
     }
@@ -1880,4 +1887,80 @@ fn database_names_stay_inside_the_account() {
         .call("db.suspend", json!({"account": "u1", "suspended": true}))
         .unwrap();
     assert_eq!(r, json!({"users": [], "killed": 0}));
+}
+
+#[test]
+fn legacy_users_without_the_prefix_follow_their_account() {
+    let t = mail_setup();
+    t.call("account.ensure", json!({"name": "u2"})).unwrap();
+    // bob: only on u1's databases; eve: also on u2's; adm: a global privilege
+    t.sql_reply(
+        "d.user NOT LIKE",
+        "bob\tlocalhost\tu1\\_shop\tlocal\n\
+         eve\tlocalhost\tu1\\_shop\tlocal\neve\tlocalhost\tu2\\_x\tlocal\n\
+         adm\tlocalhost\tu1\\_shop\tglobal\n",
+    );
+    t.sql_reply(
+        "SELECT host FROM mysql.user WHERE user = 'bob'",
+        "localhost\n",
+    );
+    t.sql_reply(
+        "SELECT host FROM mysql.user WHERE user = 'eve'",
+        "localhost\n",
+    );
+    t.sql_reply("information_schema.processlist", "7\tbob\n8\teve\n");
+
+    let r = t
+        .call("db.suspend", json!({"account": "u1", "suspended": true}))
+        .unwrap();
+    assert_eq!(r["users"], json!(["bob"]));
+    assert_eq!(r["killed"], 1);
+    let sql = t.sql();
+    assert!(sql.contains(&"RENAME USER 'bob'@'localhost' TO 'bob'@'dsbl_localhost';".to_string()));
+    assert!(
+        sql.iter()
+            .any(|q| q.contains("user = 'bob'") && q.contains("processlist"))
+    );
+    assert!(!sql.contains(&"KILL CONNECTION 8;".to_string()));
+
+    // the password of its own legacy user changes; another's or a global one's does not
+    let hash = format!("*{}", "A".repeat(40));
+    t.call(
+        "db.user.set",
+        json!({"account": "u1", "name": "bob", "hash": hash}),
+    )
+    .unwrap();
+    for name in ["eve", "adm"] {
+        assert_eq!(
+            t.call(
+                "db.user.set",
+                json!({"account": "u1", "name": name, "hash": hash})
+            )
+            .map(|_| ())
+            .map_err(|e| e.code),
+            Err(Code::Invalid),
+            "{name}"
+        );
+    }
+    // and none is ever made: a new user must carry the prefix
+    assert_eq!(
+        t.call(
+            "db.user.set",
+            json!({"account": "u1", "name": "carol", "hash": hash})
+        )
+        .map(|_| ())
+        .map_err(|e| e.code),
+        Err(Code::Invalid)
+    );
+    // the database's last legacy user goes with it
+    t.sql();
+    t.sql_reply("FROM mysql.db WHERE db =", "bob\tlocalhost\n");
+    t.sql_reply("SELECT COUNT(*) FROM mysql.db WHERE user = 'bob'", "0\n");
+    t.call("db.drop", json!({"account": "u1", "name": "u1_shop"}))
+        .unwrap();
+    assert!(
+        t.sql()
+            .iter()
+            .any(|q| q.contains("DROP USER IF EXISTS 'bob'@'localhost';"))
+    );
 }

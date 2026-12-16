@@ -194,6 +194,26 @@ check("db.user.drop", ok(call("db.user.drop", account="u1", name="u1_shop")))
 check("user gone", sh("mysql", "-NBe", "SELECT COUNT(*) FROM mysql.user WHERE user='u1_shop'").stdout.strip() == "0")
 check("other account's name refused", call("db.create", account="u1", name="u2_x").get("error", {}).get("code") == "invalid")
 
+# users the previous panel made without the prefix ("legacy")
+call("db.create", account="u1", name="u1_legacy")
+call("db.create", account="u2", name="u2_x")
+sh("mysql", "-e", f"CREATE USER 'bob'@'localhost' IDENTIFIED WITH mysql_native_password AS '{native}'; "
+   "GRANT ALL PRIVILEGES ON `u1\\_legacy`.* TO 'bob'@'localhost' WITH GRANT OPTION; "
+   f"CREATE USER 'eve'@'localhost' IDENTIFIED WITH mysql_native_password AS '{native}'; "
+   "GRANT ALL PRIVILEGES ON `u1\\_legacy`.* TO 'eve'@'localhost'; GRANT SELECT ON `u2\\_x`.* TO 'eve'@'localhost';")
+r = call("db.suspend", account="u1", suspended=True)
+check("legacy user suspended with its account", ok(r) and "bob" in r["result"]["users"] and "eve" not in r["result"]["users"], r)
+check("suspended legacy user cannot sign in", mysql_as("bob", "u1_legacy", "SELECT 1").returncode != 0)
+check("another account's user left alone", mysql_as("eve", "u1_legacy", "SELECT 1").returncode == 0)
+call("db.suspend", account="u1", suspended=False)
+check("legacy user resumed", mysql_as("bob", "u1_legacy", "SELECT 1").returncode == 0)
+check("legacy password change", ok(call("db.user.set", account="u1", name="bob", hash=native)))
+check("mixed legacy user refused", call("db.user.set", account="u1", name="eve", hash=native).get("error", {}).get("code") == "invalid")
+check("legacy user goes with its last database", ok(call("db.drop", account="u1", name="u1_legacy")) and
+      sh("mysql", "-NBe", "SELECT COUNT(*) FROM mysql.user WHERE user='bob'").stdout.strip() == "0")
+check("then reported gone", call("db.user.drop", account="u1", name="bob").get("error", {}).get("code") == "not_found")
+check("eve kept", sh("mysql", "-NBe", "SELECT COUNT(*) FROM mysql.user WHERE user='eve'").stdout.strip() == "1")
+
 # ---- mail ----------------------------------------------------------------------------
 cram = sh("doveadm", "pw", "-s", "CRAM-MD5", "-p", PW).stdout.strip()
 check("domain", ok(call("mail.domain.set", account="u1", name="x.uz", catchall="/dev/null")))
