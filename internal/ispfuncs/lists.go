@@ -45,6 +45,7 @@ func (f *Funcs) Register(srv *ispmgr.Server) {
 	srv.Handle("userstat", f.userstat)
 	f.registerAccounts(srv)
 	f.registerMail(srv)
+	f.registerFTP(srv)
 }
 
 var s = ispmgr.S

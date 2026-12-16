@@ -171,6 +171,31 @@ func (f *fakeAgent) MailDKIM(_ context.Context, domain string, bits int) (agent.
 	return agent.DKIM{Selector: "dkim", TXT: "v=DKIM1; k=rsa; s=email; p=KEY" + domain}, nil
 }
 
+func (f *fakeAgent) SetFTPUser(_ context.Context, u agent.FTPUser) error {
+	if err := f.note("ftp.user.set", u.Name); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if old, ok := f.ftp[u.Name]; ok && old.Account != u.Account {
+		return &agent.Error{Op: "ftp.user.set", Code: "refused", Message: "another account's user"}
+	}
+	f.ftp[u.Name] = u
+	return nil
+}
+
+func (f *fakeAgent) RemoveFTPUser(_ context.Context, account, name string) error {
+	if err := f.note("ftp.user.remove", name); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.ftp[name].Account == account {
+		delete(f.ftp, name)
+	}
+	return nil
+}
+
 func (f *fakeAgent) note(op, name string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
