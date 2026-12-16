@@ -238,6 +238,7 @@ type DBUser struct {
 type FTPUser struct {
 	Name, Account, Home string
 	Active              bool
+	Hash                string // crypt(3), written back when a suspension ends
 }
 
 // DNSDomain is a DNS zone.
