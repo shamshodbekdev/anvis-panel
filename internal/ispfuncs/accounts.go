@@ -40,6 +40,7 @@ func (f *Funcs) registerAccounts(srv *ispmgr.Server) {
 	srv.Handle("webdomain.suspend", f.setSitesActive(false))
 	srv.Handle("webdomain.resume", f.setSitesActive(true))
 	srv.Handle("webdomain.delete", f.webdomainDelete)
+	srv.Handle("letsencrypt.generate", f.letsencryptGenerate)
 }
 
 // mayManage: staff manage every account, a reseller its own clients.

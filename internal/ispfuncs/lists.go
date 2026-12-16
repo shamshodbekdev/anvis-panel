@@ -21,6 +21,8 @@ type Funcs struct {
 	QuotaMount string
 	// Creds is the login cache shared with Auth; a password change forgets the old one.
 	Creds *CredCache
+	// Certs runs Let's Encrypt orders (nil: orders wait for a worker elsewhere).
+	Certs interface{ Wake() }
 	// SiteIP is the address new sites listen on ("" = the node's default).
 	SiteIP string
 	// HomeBase is the parent of the account directories (default /var/www).

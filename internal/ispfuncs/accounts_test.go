@@ -79,6 +79,16 @@ func (f *fakeAgent) SelfSignedCert(_ context.Context, account, name string, name
 	return true, nil
 }
 
+func (f *fakeAgent) InstallCert(_ context.Context, account, name string, cert, chain, key []byte) (bool, error) {
+	if err := f.note("cert.install", name); err != nil {
+		return false, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.certs[account+"/"+name] = []string{string(cert)}
+	return true, nil
+}
+
 func (f *fakeAgent) site(name string) (web.Site, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -214,6 +224,7 @@ type writeEnv struct {
 	srv   *ispmgr.Server
 	st    *store.Store
 	agent *fakeAgent
+	funcs *Funcs
 }
 
 func newWriteEnv(t *testing.T) *writeEnv {
@@ -237,8 +248,9 @@ func newWriteEnv(t *testing.T) *writeEnv {
 	}
 	srv := ispmgr.NewServer(&Auth{Store: st, Accounts: &AgentPasswords{Agent: fa}},
 		slog.New(slog.NewTextHandler(io.Discard, nil)))
-	(&Funcs{Store: st, PHP: testPHP(), Agent: fa, SiteIP: "203.0.113.7"}).Register(srv)
-	return &writeEnv{srv: srv, st: st, agent: fa}
+	funcs := &Funcs{Store: st, PHP: testPHP(), Agent: fa, SiteIP: "203.0.113.7"}
+	funcs.Register(srv)
+	return &writeEnv{srv: srv, st: st, agent: fa, funcs: funcs}
 }
 
 func testPHP() *PHPInventory {
