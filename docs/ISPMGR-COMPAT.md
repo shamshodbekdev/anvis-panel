@@ -166,10 +166,21 @@ included):
 | … `ssl_cert=selfsigned` while a certificate named after the site exists | `value/ssl_cert` "The 'SSL certificate ' field has invalid value. " — checked **before** the name, so a repeated create of an HTTPS site answers this |
 | … invalid name | `value/name` "The 'Name' field has invalid value. Invalid domain name  'x'. Enter a second-level domain or higher. It must contain no more than 63 characters on each level and be no more than 255 characters long" |
 | … unknown `owner` | `value/owner` "The 'Owner' field has invalid value. " |
+| … the owner's site limit reached | `limit/limit_webdomains` "You have exceeded the limit for user <owner> on the maximum number of websites. (limit: N)" |
 | `webdomain.edit` update (`elid` + changed fields) | `ok`, `elid`, `docroot`; fields not sent keep their values; `redirect_http=on` on a site without TLS is ignored; an unknown `ssl_cert` is `value/ssl_cert`; unknown `elid` is `value/elid` |
 | `webdomain.suspend` | `ok`; again → `ok`; unknown → `missed/elid` " with  'x' does not exist " |
 | `webdomain.resume` | `ok` |
 | `webdomain.delete` | `ok`; unknown → `ok`; removes the hosts and the site's logs, keeps the files and the certificate |
+
+AnvisPanel answers every row above the same way (`internal/ispfuncs/webdomain_write_test.go`), in
+the same order of checks; the site limit is checked after the name clashes, so a retried create
+still learns that its site exists. Differences kept on purpose:
+
+- the default `index.html` is not written: an empty document root answers 403 until the customer
+  uploads, instead of a page that advertises the panel;
+- the DNS zone the panel creates with the site comes with the DNS milestone (5);
+- `user.delete` removes the account's sites (configuration, records, node logs) and its
+  certificate directory; an account with mail, databases or zones is still refused untouched.
 
 Verified end to end (`make e2e`): the hosting service's own client drives `anvisd` and the Rust
 agent on a real Rocky Linux 9 system through create → sign-in → password → plan change →
