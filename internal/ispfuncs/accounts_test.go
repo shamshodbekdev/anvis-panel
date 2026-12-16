@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -194,6 +195,87 @@ func (f *fakeAgent) RemoveFTPUser(_ context.Context, account, name string) error
 		delete(f.ftp, name)
 	}
 	return nil
+}
+
+func (f *fakeAgent) CreateDB(_ context.Context, account, name, charset string) error {
+	if err := f.note("db.create", name); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := f.dbs[name]; ok {
+		return &agent.Error{Op: "db.create", Code: agent.CodeExists, Message: "exists"}
+	}
+	f.dbs[name] = account
+	return nil
+}
+
+func (f *fakeAgent) DropDB(_ context.Context, account, name string) error {
+	if err := f.note("db.drop", name); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.dbs, name)
+	for u, g := range f.dbUsers {
+		f.dbUsers[u] = slices.DeleteFunc(g, func(d string) bool { return d == name })
+	}
+	return nil
+}
+
+func (f *fakeAgent) SetDBUser(_ context.Context, account, name, hash string, grant []string) error {
+	if err := f.note("db.user.set", name+" "+hash); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := f.dbHosts[name]; !ok {
+		if hash == "" {
+			return &agent.Error{Op: "db.user.set", Code: "invalid", Message: "hash required"}
+		}
+		f.dbHosts[name] = "localhost"
+	}
+	f.dbUsers[name] = append(f.dbUsers[name], grant...)
+	return nil
+}
+
+func (f *fakeAgent) DropDBUser(_ context.Context, account, name string) error {
+	if err := f.note("db.user.drop", name); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.dbUsers, name)
+	delete(f.dbHosts, name)
+	return nil
+}
+
+func (f *fakeAgent) SuspendDBs(_ context.Context, account string, suspended bool) error {
+	if err := f.note("db.suspend", account); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for u := range f.dbHosts {
+		if strings.HasPrefix(u, account+"_") {
+			f.dbHosts[u] = map[bool]string{true: "dsbl_localhost", false: "localhost"}[suspended]
+		}
+	}
+	return nil
+}
+
+func (f *fakeAgent) ReleaseDBs(_ context.Context, account string) (agent.DBRelease, error) {
+	if err := f.note("db.release", account); err != nil {
+		return agent.DBRelease{}, err
+	}
+	return agent.DBRelease{Users: []string{account + "_x"}, Killed: 3}, nil
+}
+
+func (f *fakeAgent) DBSizes(_ context.Context, account string) (map[string]uint64, error) {
+	if err := f.note("db.sizes", account); err != nil {
+		return nil, err
+	}
+	return map[string]uint64{account + "_wp": 5 << 20}, nil
 }
 
 func (f *fakeAgent) note(op, name string) error {
@@ -691,3 +773,9 @@ func TestReadOnlyWithoutAgent(t *testing.T) {
 func jsonUnmarshal(b []byte, v any) error { return json.Unmarshal(b, v) }
 
 func waitABit() { time.Sleep(5 * time.Millisecond) }
+
+func (f *fakeAgent) called(call string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Contains(f.calls, call)
+}
