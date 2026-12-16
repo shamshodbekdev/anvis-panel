@@ -10,7 +10,7 @@ use serde::Deserialize;
 use serde_json::json;
 use std::fs;
 use std::io::Write;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex};
 use std::time::Duration;
@@ -131,6 +131,7 @@ impl<S: Sys> Ops<S> {
         }
         self.resolve_certificate(&mut site)?;
         self.ensure_docroot(&site)?;
+        self.ensure_logs(&site)?;
 
         let cfg = self.wcfg();
         let mut files: Vec<(PathBuf, Option<String>)> = vec![(
@@ -308,6 +309,63 @@ impl<S: Sys> Ops<S> {
                 t.cert
             )));
         };
+        Ok(())
+    }
+
+    /// Creates the site's log files (log_dir 0711 root; files 0660 web user:account group)
+    /// and links them into the account's data/logs, as the account itself, so the
+    /// customer reads their logs without reaching the node's log directory.
+    fn ensure_logs(&self, site: &Site) -> Result<(), OpError> {
+        let dir = Path::new(&self.cfg.web.log_dir);
+        if !dir.is_dir() {
+            fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o711)
+                .create(dir)
+                .map_err(|e| failed(format!("mkdir {}: {e}", dir.display())))?;
+        }
+        let user = self
+            .sys
+            .user(&site.account)
+            .ok_or_else(|| not_found(format!("no account {}", site.account)))?;
+        let web_uid = self.sys.uid_of(&self.cfg.web_user).unwrap_or(0);
+        let logs = self.cfg.home_base.join(&site.account).join("data/logs");
+        for kind in ["access", "error"] {
+            let name = format!("{}.{kind}.log", site.name);
+            let path = dir.join(&name);
+            if fs::symlink_metadata(&path).is_err() {
+                let f = fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .mode(0o660)
+                    .open(&path)
+                    .map_err(|e| failed(format!("create {}: {e}", path.display())))?;
+                // exactly 0660, whatever the umask
+                f.set_permissions(fs::Permissions::from_mode(0o660))
+                    .map_err(|e| failed(format!("chmod {}: {e}", path.display())))?;
+                self.sys.lchown(&path, web_uid, user.gid)?;
+            }
+            if logs.is_dir() && fs::symlink_metadata(logs.join(&name)).is_err() {
+                let (from, to) = (
+                    path.display().to_string(),
+                    logs.join(&name).display().to_string(),
+                );
+                // a link the account cannot make is not worth failing the site for
+                let _ = self.sys.run(
+                    &[
+                        &self.cfg.web.runuser,
+                        "-u",
+                        &site.account,
+                        "--",
+                        "/usr/bin/ln",
+                        "--",
+                        &from,
+                        &to,
+                    ],
+                    None,
+                );
+            }
+        }
         Ok(())
     }
 

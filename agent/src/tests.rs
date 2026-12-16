@@ -112,10 +112,13 @@ impl Sys for Fake {
             }
             "/usr/bin/pkill" => return Err(failed("pkill exited with exit status: 1")),
             "/usr/sbin/nginx" | "/usr/sbin/httpd" => {}
-            "/usr/sbin/runuser" => {
+            "/usr/sbin/runuser" => match argv[4] {
                 // runuser -u <account> -- /usr/bin/mkdir -p -- <dir>
-                std::fs::create_dir_all(&last).unwrap();
-            }
+                "/usr/bin/mkdir" => std::fs::create_dir_all(&last).unwrap(),
+                // runuser -u <account> -- /usr/bin/ln -- <file> <link>
+                "/usr/bin/ln" => std::fs::hard_link(argv[6], argv[7]).unwrap(),
+                other => panic!("unexpected runuser {other}"),
+            },
             other => panic!("unexpected command {other}"),
         }
         Ok(String::new())
@@ -693,7 +696,7 @@ fn web_setup() -> T {
         .st()
         .users
         .insert("u1".into(), user("u1", 1001, 1001, "/x"));
-    std::fs::create_dir_all(base.join("u1/data")).unwrap();
+    std::fs::create_dir_all(base.join("u1/data/logs")).unwrap();
     std::fs::create_dir_all(base.join("httpd-cert/u1")).unwrap();
     for ext in ["crtca", "crt", "key"] {
         std::fs::write(
@@ -751,6 +754,23 @@ fn web_apply_writes_checks_and_reloads_once() {
     assert_eq!(
         t.count("/usr/sbin/runuser -u u1 -- /usr/bin/mkdir -p -- "),
         1
+    );
+    // log files: 0660, owned by the web user and the account's group, linked into data/logs
+    assert_eq!(t.mode("logs/example.uz.access.log"), 0o660);
+    assert_eq!(t.mode("logs"), 0o711);
+    assert!(
+        t.ops
+            .sys
+            .st()
+            .chowns
+            .iter()
+            .any(|(p, u, g)| p.ends_with("logs/example.uz.error.log") && *u == 48 && *g == 1001)
+    );
+    assert!(
+        t.dir
+            .path()
+            .join("u1/data/logs/example.uz.access.log")
+            .exists()
     );
     assert_eq!(t.count("/usr/sbin/nginx -t -q"), 1);
     assert_eq!(t.count("/usr/sbin/httpd -t"), 1);
