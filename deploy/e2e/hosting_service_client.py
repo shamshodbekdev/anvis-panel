@@ -2,15 +2,52 @@
 
 Runs inside the hosting-service image (deploy/e2e/run.sh); every step is what the billing
 system does with a hosting order: create, sign in, password, plan change, suspend, resume,
-delete — against anvisd + anvis-agent on a real (container) system.
+the order's site (HTTPS from the start, redirect, certificate), delete — against anvisd +
+anvis-agent with real nginx and Apache on a (container) system.
 """
-import asyncio, os, logging, subprocess
+import asyncio, os, logging, subprocess, ssl, http.client
 logging.disable(logging.CRITICAL)
 from app.ispmanager import ISPManagerClient, ISPManagerError
 fails = 0
 def check(name, cond):
     global fails
     print(("PASS " if cond else "FAIL ") + name); fails += 0 if cond else 1
+def fetch(host, https=False):
+    """status and Location of GET / on the node for a site name"""
+    if https:
+        ctx = ssl.create_default_context(); ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE
+        conn = http.client.HTTPSConnection("anvis", 443, timeout=5, context=ctx)
+    else:
+        conn = http.client.HTTPConnection("anvis", 80, timeout=5)
+    try:
+        conn.request("GET", "/", headers={"Host": host})
+        r = conn.getresponse()
+        return r.status, r.getheader("Location") or ""
+    except OSError as e:
+        return 0, str(e)
+    finally:
+        conn.close()
+async def site_steps(c, u):
+    d = "e2e-site.uz"
+    await c.create_web_domain(d, u, "webmaster@" + d)
+    check("create_web_domain", await c.web_domain_owner(d) == u)
+    check("site_certificate: self-signed stand-in", await c.site_certificate(u, d) == d)
+    st, _ = fetch(d, https=True)
+    check(f"HTTPS answers from the new host ({st})", st in (200, 403))
+    st, _ = fetch("www." + d)
+    check(f"HTTP answers before the redirect ({st})", st in (200, 403))
+    await c.redirect_to_https(u, d)
+    st, loc = fetch(d)
+    check(f"redirect_to_https ({st} {loc})", st == 301 and loc.startswith("https://" + d))
+    try:
+        await c.create_web_domain(d, u, "webmaster@" + d); check("repeated create refused", False)
+    except ISPManagerError as e:
+        check("repeated create -> value/ssl_cert, as the panel answers", (e.code, e.obj) == ("value", "ssl_cert"))
+    try:
+        await c.use_certificate(u, d, "nosuchcert"); check("unknown certificate refused", False)
+    except ISPManagerError as e:
+        check("unknown certificate -> value", e.code == "value")
+    return d
 async def main():
     c = ISPManagerClient("http://anvis:1600", "billing", os.environ["STAFF_PW"])
     u, pw1, pw2 = "uxs9e2e", "First pass 1", "Second pass 2"
@@ -46,10 +83,12 @@ async def main():
         check("suspended cannot sign in", True)
     await c.resume_user(u)
     check("resume_user + sign in", isinstance(await me2.call("webdomain"), dict))
+    d = await site_steps(c, u)
     usage = await c.usage(u)
     check("usage()", "disk_mb" in usage)
     await c.delete_user(u)
     check("delete_user", u not in {x["name"] for x in await c.list_users()})
+    check("the account's site went with it", await c.web_domain_owner(d) is None and fetch(d)[0] != 301)
     await c.delete_user(u)
     check("delete again is ok", True)
     try:
