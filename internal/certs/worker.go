@@ -49,6 +49,8 @@ type Worker struct {
 	GiveUpAfter time.Duration // names that never reach the node (default 3 days)
 	now         func() time.Time
 	installWait time.Duration // between installation attempts (default 2 s)
+	wake        chan struct{}
+	once        sync.Once
 }
 
 // after a refusal of the CA, the next try waits this long; after the last, the order fails
@@ -83,6 +85,19 @@ func (w *Worker) defaults() {
 	}
 }
 
+func (w *Worker) wakeCh() chan struct{} {
+	w.once.Do(func() { w.wake = make(chan struct{}, 1) })
+	return w.wake
+}
+
+// Wake runs the due orders now instead of at the next tick (a new order).
+func (w *Worker) Wake() {
+	select {
+	case w.wakeCh() <- struct{}{}:
+	default: // already woken
+	}
+}
+
 // Run works until ctx ends.
 func (w *Worker) Run(ctx context.Context) {
 	w.defaults()
@@ -94,6 +109,7 @@ func (w *Worker) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+		case <-w.wakeCh():
 		}
 	}
 }
