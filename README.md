@@ -1,15 +1,27 @@
 # AnvisPanel
 
 [![ci](https://github.com/shamshodbekdev/anvis-panel/actions/workflows/ci.yml/badge.svg)](https://github.com/shamshodbekdev/anvis-panel/actions/workflows/ci.yml)
+[![licence: AGPL-3.0](https://img.shields.io/badge/licence-AGPL--3.0-blue.svg)](LICENSE)
 
-**A self-hosted web-hosting control panel** for the [xosting.net](https://xosting.net) platform,
-served at **anvis.xosting.net**. AnvisPanel manages Linux hosting accounts end to end — sites,
-PHP, SSL, mail, DNS, databases, FTP, files and cron — and isolates accounts from each other with
-cgroups v2 instead of a commercial kernel.
+**A free, self-hosted web-hosting control panel for any Linux server.** AnvisPanel manages
+hosting accounts end to end — sites, PHP, SSL, mail, DNS, databases, FTP, files and cron — and
+isolates accounts from each other with cgroups v2 (AnvisGuard) instead of a commercial kernel.
+Install it on a fresh server with one command, the way you would install a commercial panel, and
+pay nothing: no licence keys, no per-account fees, no phone-home.
 
-It replaces a licensed panel **in place**: it speaks the ISPmanager 6 HTTP API on `/ispmgr`, so
-the platform's billing/provisioning service and its mobile panel switch over by changing one URL,
-and it adopts the server's existing layout, so live sites keep serving through the cut-over.
+It grows with the business: one server runs everything in a single binary with an embedded
+database; a fleet of servers is managed from one control plane, with the panel itself running as
+several stateless replicas over PostgreSQL (see [docs/SCALING.md](docs/SCALING.md)).
+
+It can also replace a licensed panel **in place**: it speaks the ISPmanager 6 HTTP API on
+`/ispmgr` and imports the panel's state, so existing billing and provisioning integrations
+switch over by changing one URL, and live sites keep serving through the move. Its first
+production deployment is [xosting.net](https://xosting.net) (anvis.xosting.net).
+
+```sh
+# on a fresh AlmaLinux / Rocky Linux 9 server, as root   (installer: see docs/INSTALL.md)
+curl -fsSL https://raw.githubusercontent.com/shamshodbekdev/anvis-panel/main/deploy/install.sh | sh
+```
 
 | | |
 |---|---|
@@ -111,4 +123,10 @@ docs/                    design documents
 
 ## Licence
 
-Copyright © 2026 Shamshodbek, xosting.net. All rights reserved — see [LICENSE](LICENSE).
+AnvisPanel is free software: **free to install on any server, free to use, free forever.**
+
+Copyright © 2026 Shamshodbek, xosting.net. Licensed under the
+[GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0-or-later): you may use, study,
+modify and share it; if you run a modified version as a service, you share your changes under
+the same licence. The name and logo are covered by the [trademark policy](TRADEMARKS.md);
+see [NOTICE](NOTICE).

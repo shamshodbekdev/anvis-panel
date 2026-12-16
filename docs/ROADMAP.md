@@ -20,6 +20,20 @@ its functions pass the compatibility tests against the shapes of the live panel.
 | 9 | Dec 23–24 | **Shadow run** | Staging copies of `hosting-service` and the mobile panel pointed at AnvisPanel; the platform's e2e suites (mobile 68 checks, reseller, provisioning) run green with temporary test accounts; parity fixes |
 | 10 | Dec 24–25 | **Cut-over** | Rehearsal, then cut-over: freeze, final import, stop the old panel daemon, switch base URLs, e2e suites, monitoring. Rollback ready until Dec 28 |
 
+## Parallel track: a panel for any server
+
+Run alongside the milestones above (agreed 2026-12-16): AnvisPanel is free (AGPL-3.0) and
+installs on any server, not only xosting.net.
+
+| When | Deliverable |
+|---|---|
+| Day 3 | Platform-specific functions moved behind an extension (`internal/ext/xosting`); core has no company-specific names |
+| Day 4 | `deploy/install.sh`: system checks, stack install, binaries, units; tested in a clean AlmaLinux 9 container/VM |
+| Day 5 | Load-test tool + benchmarks; first published numbers ([SCALING.md](SCALING.md)) |
+| Day 7–8 | Setup wizard in the UI (admin, TOTP, server name, name servers, first plan) |
+| Day 9 | `anvisctl update/backup/restore`; signed releases built by CI |
+| After cut-over | PostgreSQL driver + replicas, multi-node agent over mTLS, Ubuntu/Debian support |
+
 ## After cut-over
 
 | When | Step |

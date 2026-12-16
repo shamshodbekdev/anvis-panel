@@ -1,7 +1,7 @@
 # AnvisPanel — Architecture
 
-AnvisPanel is a self-hosted web-hosting control panel built for the xosting.net shared-hosting
-platform. It manages Linux hosting accounts end to end — sites, PHP, SSL, mail, DNS, databases,
+AnvisPanel is a free, self-hosted web-hosting control panel for any Linux server; its first
+production deployment is the xosting.net shared-hosting platform. It manages Linux hosting accounts end to end — sites, PHP, SSL, mail, DNS, databases,
 FTP, files and cron — and isolates accounts from one another with cgroups v2 (AnvisGuard).
 
 It has three faces:
@@ -28,10 +28,14 @@ It has three faces:
 - Least privilege: the API daemon never runs as root.
 - Every mutating action audited; every slow action an observable job.
 - Run on CloudLinux 9 today and on AlmaLinux 9 after the CloudLinux licence is dropped.
+- Install on any supported server with one command; nothing in the core is specific to one
+  hosting company (platform-specific functions live in an extension, `internal/ext/xosting`).
+- Scale from one server to a fleet without a rewrite: see [SCALING.md](SCALING.md).
 
 **Non-goals (for now)**
 
-- Multi-server clusters (one hosting node; the design keeps a `node` column for later).
+- Multi-server clusters in the first release — but every interface is built for them now
+  (node-addressed agent RPC, store interface, idempotent jobs); see [SCALING.md](SCALING.md).
 - Re-implementing panel features the platform does not use (Docker, Git deploy, Node.js apps,
   one-click installers). They can be added behind the same interfaces later.
 
