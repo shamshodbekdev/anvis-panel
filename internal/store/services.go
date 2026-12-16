@@ -130,6 +130,16 @@ func (s *Store) PutDBUser(ctx context.Context, u DBUser, db string) error {
 	return tx.Commit()
 }
 
+// DBUserOwner returns the account of a database user (ErrNotFound if there is none).
+func (s *Store) DBUserOwner(ctx context.Context, server, name string) (string, error) {
+	var a string
+	err := s.db.QueryRowContext(ctx, `SELECT account FROM db_users WHERE server = ? AND name = ?`, server, name).Scan(&a)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return a, err
+}
+
 func (s *Store) DeleteDBUser(ctx context.Context, server, name string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
