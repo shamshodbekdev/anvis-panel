@@ -12,5 +12,5 @@ docker run -d --name "$CA" --network "$NET" --network-alias pebble -e PEBBLE_VA_
   ghcr.io/letsencrypt/pebble:latest >/dev/null
 docker run --rm --network "$NET" --network-alias "$HOST" --network-alias "www.$HOST" \
   -v "$PWD":/src -w /src -e GOCACHE=/tmp/gocache -e GOFLAGS=-buildvcs=false \
-  -e ANVIS_PEBBLE=https://pebble:14000/dir -e ANVIS_PEBBLE_HOST="$HOST" golang:1.27 \
+  -e ANVIS_PEBBLE=https://pebble:14000/dir -e ANVIS_PEBBLE_HOST="$HOST" "${GO_IMAGE:-golang:1.27}" \
   go test -count=1 -v -run TestPebble ./internal/acme

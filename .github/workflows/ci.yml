@@ -8,6 +8,11 @@ on:
 permissions:
   contents: read
 
+# Docker Hub limits anonymous pulls per address and the runners share addresses:
+# take the same official images from Google's mirror of Docker Hub
+env:
+  GO_IMAGE: mirror.gcr.io/library/golang:1.27
+
 jobs:
   go:
     runs-on: ubuntu-latest
@@ -57,26 +62,26 @@ jobs:
         working-directory: .
         run: |
           docker run --rm -v $PWD/agent/target/x86_64-unknown-linux-musl/release/anvis-agent:/usr/sbin/anvis-agent:ro \
-            -v $PWD/agent/tests/integration.py:/it.py:ro rockylinux:9 sh -c '
+            -v $PWD/agent/tests/integration.py:/it.py:ro mirror.gcr.io/library/rockylinux:9 sh -c '
             dnf -q -y install python3 procps-ng util-linux >/dev/null 2>&1; groupadd -r anvisweb; useradd -r apache
             mkdir -p /run/anvis /var/www; (/usr/sbin/anvis-agent --max-in-flight 64 2>/tmp/agent.log &); sleep 0.5; python3 /it.py'
       - name: rendered configuration passes real nginx -t / httpd -t (Rocky Linux 9)
         working-directory: .
         run: |
           docker run --rm -v $PWD/agent/target/x86_64-unknown-linux-musl/release/anvis-agent:/usr/sbin/anvis-agent:ro \
-            -v $PWD/agent/tests/render_check.py:/rc.py:ro rockylinux:9 sh -c '
+            -v $PWD/agent/tests/render_check.py:/rc.py:ro mirror.gcr.io/library/rockylinux:9 sh -c '
             dnf -q -y install python3 nginx httpd openssl >/dev/null 2>&1 && python3 /rc.py'
       - name: web operations with real nginx and Apache (root, Rocky Linux 9)
         working-directory: .
         run: |
           docker run --rm -v $PWD/agent/target/x86_64-unknown-linux-musl/release/anvis-agent:/usr/sbin/anvis-agent:ro \
-            -v $PWD/agent/tests/web_it.py:/wit.py:ro rockylinux:9 sh -c '
+            -v $PWD/agent/tests/web_it.py:/wit.py:ro mirror.gcr.io/library/rockylinux:9 sh -c '
             dnf -q -y install python3 nginx httpd openssl procps-ng util-linux >/dev/null 2>&1 && python3 /wit.py'
       - name: mail, FTP and MySQL with real exim, Dovecot, proftpd and MySQL 8 (root, Rocky Linux 9)
         working-directory: .
         run: |
           docker run --rm -v $PWD/agent/target/x86_64-unknown-linux-musl/release/anvis-agent:/usr/sbin/anvis-agent:ro \
-            -v $PWD/agent/tests/mail_it.py:/mit.py:ro rockylinux:9 sh -c '
+            -v $PWD/agent/tests/mail_it.py:/mit.py:ro mirror.gcr.io/library/rockylinux:9 sh -c '
             dnf -q -y install epel-release dnf-plugins-core >/dev/null 2>&1 && dnf config-manager --set-enabled crb &&
             dnf -q -y install --allowerasing python3 procps-ng util-linux openssl curl mysql-server dovecot exim proftpd libcap >/dev/null 2>&1 &&
             setcap -r /usr/libexec/mysqld && python3 /mit.py'
