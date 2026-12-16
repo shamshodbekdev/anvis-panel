@@ -444,10 +444,16 @@ func (f *Funcs) emailList(ctx context.Context, c *ispmgr.Call) (*ispmgr.Doc, err
 	}
 	rows := make([]ispmgr.Elem, 0, len(boxes))
 	for _, b := range boxes {
+		// the live panel's columns (the mobile panel reads size_used, size_total and
+		// aliases) and the older ones (domain, maxsize, used, note)
 		rows = append(rows, ispmgr.Elem{
-			{Key: "active", Val: onOff(b.Active)}, {Key: "domain", Val: s(b.Domain)},
+			{Key: "active", Val: onOff(b.Active)}, {Key: "aliases", Val: s(strconv.Itoa(len(b.Aliases)))},
+			{Key: "domain", Val: s(b.Domain)}, {Key: "dontsave", Val: onOff(!b.Keep && len(b.Forwards) > 0)},
+			{Key: "forward", Val: s(strings.Join(b.Forwards, ", "))},
 			{Key: "maxsize", Val: num(b.MaxSizeMB)}, {Key: "name", Val: s(b.Name + "@" + b.Domain)},
-			{Key: "note", Val: s(b.Note)}, {Key: "used", Val: num(b.UsedMB)},
+			{Key: "note", Val: s(b.Note)}, {Key: "responder", Val: s("off")},
+			{Key: "size_total", Val: num(b.MaxSizeMB)}, {Key: "size_used", Val: num(b.UsedMB)},
+			{Key: "used", Val: num(b.UsedMB)},
 		})
 	}
 	return ispmgr.List("email", rows), nil

@@ -52,7 +52,8 @@ func TestMailAsTheMobilePanelCallsIt(t *testing.T) {
 		t.Fatalf("%+v", b)
 	}
 	list := su("email", nil)
-	if len(list.Elem) != 1 || !strings.Contains(string(list.Elem[0]["name"]), "info@mail.uz") {
+	if len(list.Elem) != 1 || !strings.Contains(string(list.Elem[0]["name"]), "info@mail.uz") ||
+		!strings.Contains(string(list.Elem[0]["size_total"]), "500") || !strings.Contains(string(list.Elem[0]["size_used"]), "0") {
 		t.Fatalf("%+v", list.Elem)
 	}
 	// mailboxPassword: elid + passwd + confirm, nothing else changes
