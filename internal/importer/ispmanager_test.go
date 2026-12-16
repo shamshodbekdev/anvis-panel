@@ -33,7 +33,7 @@ CREATE TABLE webdomain_ipaddr (id INTEGER, value TEXT, webdomain INTEGER, ipaddr
 CREATE TABLE sslcert (id INTEGER, elid TEXT, name TEXT, users INTEGER, valid_after TEXT, type INTEGER, info TEXT, letsencrypt INTEGER);
 CREATE TABLE letsencrypt_ssl (id INTEGER, processing TEXT, verified TEXT, failed TEXT, has_error TEXT);
 CREATE TABLE emaildomain (id INTEGER, name TEXT, users INTEGER, active TEXT);
-CREATE TABLE email (id INTEGER, name TEXT, domain INTEGER, password TEXT, maxsize INTEGER, used INTEGER, active TEXT, note TEXT);
+CREATE TABLE email (id INTEGER, name TEXT, domain INTEGER, password TEXT, maxsize INTEGER, used INTEGER, active TEXT, note TEXT, dontsave TEXT);
 CREATE TABLE email_alias (id INTEGER, name TEXT, email INTEGER);
 CREATE TABLE email_forward (id INTEGER, name TEXT, email INTEGER);
 CREATE TABLE db_server (id INTEGER, name TEXT, password TEXT);
@@ -63,7 +63,7 @@ INSERT INTO sslcert VALUES
   (2, NULL, 'b.uz_le1', 3, '2026-12-01', 1, 'b.uz', 6),
   (3, NULL, 'a.uz', 2, '2036-01-01', 1, 'a.uz', NULL);
 INSERT INTO emaildomain VALUES (20, 'a.uz', 2, 'on');
-INSERT INTO email VALUES (30, 'info', 20, 'ENCRYPTED-BLOB', 1024, 3, 'on', 'main');
+INSERT INTO email VALUES (30, 'info', 20, 'ENCRYPTED-BLOB', 1024, 3, 'on', 'main', 'on');
 INSERT INTO email_alias VALUES (1, 'hello', 30);
 INSERT INTO email_forward VALUES (1, 'boss@example.com', 30);
 INSERT INTO db_server VALUES (1, 'MySQL', 'SERVER-SECRET'), (2, 'PostgreSQL', 'X');

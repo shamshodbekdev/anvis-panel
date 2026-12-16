@@ -222,10 +222,10 @@ func FromISPmanager(ctx context.Context, db *sql.DB, quotas map[int]Quota) (*sto
 	})
 	boxIdx := map[string]int{}
 	r.each(`SELECT id, name, domain, COALESCE(maxsize, 0), COALESCE(used, 0), COALESCE(active, 'on'),
-		COALESCE(note, '') FROM email`, func(c []string) {
+		COALESCE(note, ''), COALESCE(dontsave, 'off') FROM email`, func(c []string) {
 		boxIdx[c[0]] = len(sn.Mailboxes)
 		sn.Mailboxes = append(sn.Mailboxes, store.Mailbox{Domain: mailDomains[c[2]], Name: c[1],
-			MaxSizeMB: atof(c[3]), UsedMB: atof(c[4]), Active: on(c[5]), Note: c[6]})
+			MaxSizeMB: atof(c[3]), UsedMB: atof(c[4]), Active: on(c[5]), Note: c[6], Keep: !on(c[7])})
 	})
 	r.each(`SELECT email, name FROM email_alias ORDER BY name`, func(c []string) {
 		if i, ok := boxIdx[c[0]]; ok {
