@@ -16,8 +16,9 @@ pub struct Config {
     pub node: String,
     /// Parent of the account directories: <home_base>/<account>/data is the home.
     pub home_base: PathBuf,
-    /// Group the web server reads account data through (the account's data dir is 0705
-    /// <account>:<web_group>).
+    /// Group every hosting account is a member of. An account's data directory is 0705
+    /// <account>:<web_group>: group members get no access, so accounts cannot enter each
+    /// other's data, while the web servers (never members) read it as "other".
     pub web_group: String,
     /// User the web server runs as (owner of the account's mod-tmp).
     pub web_user: String,
