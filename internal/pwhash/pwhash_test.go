@@ -57,3 +57,11 @@ func TestSHA512CryptMatchesOpenSSL(t *testing.T) {
 		t.Error(got)
 	}
 }
+
+// MySQL's documented value for 'password' (and the server's own, checked by
+// agent/tests/mail_it.py signing in with it).
+func TestMySQLNative(t *testing.T) {
+	if got := MySQLNative("password"); got != "*2470C0C06DEE42FD1618BB99005ADCA2EC9D1E19" {
+		t.Error(got)
+	}
+}
