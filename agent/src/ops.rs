@@ -145,6 +145,8 @@ impl<S: Sys> Ops<S> {
             "db.suspend" => self.db_suspend(args(a)?),
             "db.release" => self.db_release(args(a)?),
             "db.sizes" => self.db_sizes(args(a)?),
+            "db.session.open" => self.db_session_open(args(a)?),
+            "db.session.sweep" => self.db_session_sweep(args(a)?),
             "ftp.user.set" => self.ftp_user_set(args(a)?),
             "ftp.user.remove" => self.ftp_user_remove(args(a)?),
             "mail.dkim" => self.mail_dkim(args(a)?),

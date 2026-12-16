@@ -6,6 +6,10 @@
 //! "legacy" user counts as the account's while every privilege it has is on the
 //! account's databases (and it has no global one); it can be changed, suspended and
 //! dropped, never created.
+//! phpMyAdmin is opened with a short-lived "session user", `<account>_S` and twelve
+//! upper-case hex digits (the expiry, Unix seconds, then four random ones): upper case
+//! no customer name can have. It holds one database, is gone when it expires, when its
+//! account is suspended or released, and when its database is dropped.
 //! Layout as the previous panel left it (docs/ISPMGR-COMPAT.md): users at 'localhost',
 //! renamed to 'dsbl_localhost' while their account is suspended.
 
@@ -81,6 +85,27 @@ pub struct AccountArgs {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct SessionArgs {
+    pub account: String,
+    /// `<account>_S` + 12 upper-case hex: the expiry (8) and 4 random digits.
+    pub name: String,
+    /// "*<40 hex>" of the one-time password the panel made.
+    pub hash: String,
+    pub db: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SweepArgs {
+    /// Drop session users that expired before this (Unix seconds).
+    pub before: u64,
+    /// Instead: every session user of this account, expired or not.
+    #[serde(default)]
+    pub account: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SuspendArgs {
     pub account: String,
     pub suspended: bool,
@@ -105,6 +130,30 @@ fn valid_native_hash(h: &str) -> bool {
         && h[1..]
             .bytes()
             .all(|c| c.is_ascii_digit() || (b'A'..=b'F').contains(&c))
+}
+
+/// The expiry of a session user of the account, if `name` is one.
+pub fn session_expiry(account: &str, name: &str) -> Option<u64> {
+    let rest = name.strip_prefix(account)?.strip_prefix("_S")?;
+    if name.len() > 32
+        || rest.len() != 12
+        || !rest
+            .bytes()
+            .all(|c| c.is_ascii_digit() || (b'A'..=b'F').contains(&c))
+    {
+        return None;
+    }
+    u64::from_str_radix(&rest[..8], 16).ok()
+}
+
+/// Any account's session user: (account, expiry).
+fn any_session(name: &str) -> Option<(&str, u64)> {
+    let cut = name.rfind("_S")?;
+    let account = &name[..cut];
+    if account.is_empty() {
+        return None;
+    }
+    session_expiry(account, name).map(|e| (account, e))
 }
 
 /// A plain user name the previous panel may have made without the account's prefix.
@@ -267,6 +316,11 @@ impl<S: Sys> Ops<S> {
                     continue;
                 }
             }
+            // a phpMyAdmin session on the database ends with it
+            if session_expiry(&a.account, &h[0]).is_some() {
+                sql += &format!("DROP USER IF EXISTS '{}'@'{}';\n", h[0], h[1]);
+                continue;
+            }
             // only the account's users; anything else is left to the administrator
             if (valid_db_name(&a.account, &h[0], 32)
                 || legacy.contains(&(h[0].clone(), h[1].clone())))
@@ -370,6 +424,9 @@ impl<S: Sys> Ops<S> {
     /// possible from there) and ends its connections; resuming moves them back.
     pub(crate) fn db_suspend(&self, a: SuspendArgs) -> OpResult {
         self.must(&a.account)?;
+        if a.suspended {
+            self.drop_sessions(Some(&a.account), 0)?;
+        }
         let (from, to) = if a.suspended {
             (ACTIVE_HOST, SUSPENDED_HOST)
         } else {
@@ -411,7 +468,9 @@ impl<S: Sys> Ops<S> {
         let mut killed = 0;
         for r in rows {
             if r.len() == 2
-                && (valid_db_name(account, &r[1], 32) || legacy.contains(&r[1]))
+                && (valid_db_name(account, &r[1], 32)
+                    || legacy.contains(&r[1])
+                    || session_expiry(account, &r[1]).is_some())
                 && r[0].bytes().all(|c| c.is_ascii_digit())
                 // a connection that ended meanwhile is not an error
                 && self.sql(&format!("KILL CONNECTION {};", r[0])).is_ok()
@@ -437,6 +496,7 @@ impl<S: Sys> Ops<S> {
             .into_iter()
             .map(|(u, _)| u)
             .collect();
+        self.drop_sessions(Some(&a.account), 0)?;
         let killed = self.kill_connections(&a.account)?;
         Ok(json!({"mysql_users": users, "killed": killed, "governor": governor}))
     }
@@ -459,5 +519,90 @@ impl<S: Sys> Ops<S> {
             }
         }
         Ok(serde_json::Value::Object(out))
+    }
+
+    /// A phpMyAdmin session user on one database of the account.
+    pub(crate) fn db_session_open(&self, a: SessionArgs) -> OpResult {
+        self.check_db(&a.account, &a.db, 64)?;
+        if session_expiry(&a.account, &a.name).is_none() {
+            return Err(invalid(format!(
+                "{:?}: {}_S and 12 upper-case hex digits",
+                a.name, a.account
+            )));
+        }
+        if !valid_native_hash(&a.hash) {
+            return Err(invalid("hash: *<40 hex> (mysql_native_password)"));
+        }
+        if self
+            .sql(&format!("SHOW DATABASES LIKE '{}';", grant_pattern(&a.db)))?
+            .is_empty()
+        {
+            return Err(OpError::new(
+                Code::NotFound,
+                format!("no database {}", a.db),
+            ));
+        }
+        self.sql(&format!(
+            "CREATE USER '{0}'@'{ACTIVE_HOST}' IDENTIFIED WITH mysql_native_password AS '{1}';\n\
+             GRANT ALL PRIVILEGES ON `{2}`.* TO '{0}'@'{ACTIVE_HOST}';",
+            a.name,
+            a.hash,
+            grant_pattern(&a.db)
+        ))?;
+        Ok(json!({"user": a.name}))
+    }
+
+    /// Drops expired session users (or all of one account's) and ends their connections.
+    pub(crate) fn db_session_sweep(&self, a: SweepArgs) -> OpResult {
+        if let Some(acc) = &a.account {
+            self.must(acc)?;
+        }
+        let dropped = self.drop_sessions(a.account.as_deref(), a.before)?;
+        Ok(json!({"dropped": dropped}))
+    }
+
+    /// With an account: all its session users; without: every one expired before `before`.
+    fn drop_sessions(&self, account: Option<&str>, before: u64) -> Result<Vec<String>, OpError> {
+        let like = match account {
+            Some(acc) => format!("{}\\_S%", acc.replace('_', "\\_")),
+            None => "%\\_S%".to_string(),
+        };
+        let rows = self.sql(&format!(
+            "SELECT user, host FROM mysql.user WHERE BINARY user LIKE BINARY '{like}' AND host IN ('{ACTIVE_HOST}', '{SUSPENDED_HOST}');"
+        ))?;
+        let mut names: Vec<String> = Vec::new();
+        let mut sql = String::new();
+        for r in rows {
+            if r.len() != 2 {
+                continue;
+            }
+            let gone = match account {
+                Some(acc) => session_expiry(acc, &r[0]).is_some(),
+                None => any_session(&r[0]).is_some_and(|(_, exp)| exp < before),
+            };
+            if gone {
+                sql += &format!("DROP USER IF EXISTS '{}'@'{}';\n", r[0], r[1]);
+                names.push(r[0].clone());
+            }
+        }
+        if sql.is_empty() {
+            return Ok(names);
+        }
+        // their connections first: a dropped user's open connection would stay
+        let ids = self.sql(&format!(
+            "SELECT id, user FROM information_schema.processlist WHERE user IN ({});",
+            names
+                .iter()
+                .map(|n| format!("'{n}'"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ))?;
+        for r in ids {
+            if r.len() == 2 && names.contains(&r[1]) && r[0].bytes().all(|c| c.is_ascii_digit()) {
+                let _ = self.sql(&format!("KILL CONNECTION {};", r[0]));
+            }
+        }
+        self.sql(&sql)?;
+        Ok(names)
     }
 }

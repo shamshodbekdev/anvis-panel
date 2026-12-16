@@ -1964,3 +1964,79 @@ fn legacy_users_without_the_prefix_follow_their_account() {
             .any(|q| q.contains("DROP USER IF EXISTS 'bob'@'localhost';"))
     );
 }
+
+#[test]
+fn phpmyadmin_session_users_hold_one_database_and_expire() {
+    let t = mail_setup();
+    t.call("account.ensure", json!({"name": "u2"})).unwrap();
+    let hash = format!("*{}", "B".repeat(40));
+    t.sql_reply("SHOW DATABASES LIKE 'u1\\_shop'", "u1_shop\n");
+    let open = |name: &str, db: &str| {
+        t.call(
+            "db.session.open",
+            json!({"account": "u1", "name": name, "hash": hash, "db": db}),
+        )
+        .map(|_| ())
+        .map_err(|e| e.code)
+    };
+    open("u1_S65A0B1C2D3E4", "u1_shop").unwrap();
+    let sql = t.sql();
+    assert_eq!(
+        sql.last().unwrap(),
+        &format!(
+            "CREATE USER 'u1_S65A0B1C2D3E4'@'localhost' IDENTIFIED WITH mysql_native_password AS '{hash}';\n\
+             GRANT ALL PRIVILEGES ON `u1\\_shop`.* TO 'u1_S65A0B1C2D3E4'@'localhost';"
+        )
+    );
+    // names a customer could have, another account's, another database, a missing one
+    for (name, db, want) in [
+        ("u1_s65a0b1c2d3e4", "u1_shop", Code::Invalid),
+        ("u1_S65A0B1C2D3E", "u1_shop", Code::Invalid),
+        ("u2_S65A0B1C2D3E4", "u1_shop", Code::Invalid),
+        ("u1_S65A0B1C2D3E4", "u2_x", Code::Invalid),
+        ("u1_S65A0B1C2D3E4", "u1_none", Code::NotFound),
+    ] {
+        assert_eq!(open(name, db), Err(want), "{name} {db}");
+    }
+    assert_eq!(
+        super::db::session_expiry("u1", "u1_S65A0B1C2D3E4"),
+        Some(0x65A0B1C2)
+    );
+
+    // the sweep drops what expired, of any account, and nothing else
+    t.sql();
+    t.sql_reply(
+        "BINARY user LIKE BINARY '%\\_S%'",
+        "u1_S00000010AAAA\tlocalhost\nu2_S00000030BBBB\tlocalhost\nu1_shop\tlocalhost\nx_Sxx\tlocalhost\n",
+    );
+    t.sql_reply("processlist WHERE user IN", "41\tu1_S00000010AAAA\n");
+    let r = t.call("db.session.sweep", json!({"before": 0x20})).unwrap();
+    assert_eq!(r["dropped"], json!(["u1_S00000010AAAA"]));
+    let sql = t.sql();
+    assert!(sql.contains(&"KILL CONNECTION 41;".to_string()));
+    assert_eq!(
+        sql.last().unwrap(),
+        "DROP USER IF EXISTS 'u1_S00000010AAAA'@'localhost';\n"
+    );
+
+    // suspending the account ends its sessions whatever their expiry
+    t.sql_reply(
+        "BINARY user LIKE BINARY 'u1\\_S%'",
+        "u1_SFFFFFFFF0000\tlocalhost\n",
+    );
+    t.call("db.suspend", json!({"account": "u1", "suspended": true}))
+        .unwrap();
+    assert!(
+        t.sql()
+            .contains(&"DROP USER IF EXISTS 'u1_SFFFFFFFF0000'@'localhost';\n".to_string())
+    );
+    // and dropping the database ends a session on it
+    t.sql_reply("FROM mysql.db WHERE db =", "u1_SFFFFFFFF0000\tlocalhost\n");
+    t.call("db.drop", json!({"account": "u1", "name": "u1_shop"}))
+        .unwrap();
+    assert!(
+        t.sql()
+            .iter()
+            .any(|q| q.contains("DROP USER IF EXISTS 'u1_SFFFFFFFF0000'@'localhost';"))
+    );
+}

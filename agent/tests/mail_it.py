@@ -194,6 +194,28 @@ check("db.user.drop", ok(call("db.user.drop", account="u1", name="u1_shop")))
 check("user gone", sh("mysql", "-NBe", "SELECT COUNT(*) FROM mysql.user WHERE user='u1_shop'").stdout.strip() == "0")
 check("other account's name refused", call("db.create", account="u1", name="u2_x").get("error", {}).get("code") == "invalid")
 
+# phpMyAdmin session users: one database, gone when swept, suspended or dropped
+sess = "u1_S7FFFFFFF0A0B"
+check("db.session.open", ok(call("db.session.open", account="u1", name=sess, hash=native, db="u1_shop")))
+check("session user signs in to its database", mysql_as(sess, "u1_shop", "SELECT 1").returncode == 0)
+check("session user has no other database", mysql_as(sess, "u1_other", "SELECT 1").returncode != 0)
+check("session user cannot grant", mysql_as(sess, "u1_shop", "GRANT SELECT ON u1_shop.* TO 'u1_shop'@'localhost'").returncode != 0)
+r = call("db.session.sweep", before=0x7FFFFFFF)
+check("not swept before it expires", ok(r) and r["result"]["dropped"] == [], r)
+r = call("db.session.sweep", before=0x80000000)
+check("swept once expired", ok(r) and r["result"]["dropped"] == [sess], r)
+check("swept session cannot sign in", mysql_as(sess, "u1_shop", "SELECT 1").returncode != 0)
+call("db.session.open", account="u1", name=sess, hash=native, db="u1_shop")
+call("db.suspend", account="u1", suspended=True)
+check("account suspension ends sessions",
+      sh("mysql", "-NBe", f"SELECT COUNT(*) FROM mysql.user WHERE user='{sess}'").stdout.strip() == "0")
+call("db.suspend", account="u1", suspended=False)
+call("db.session.open", account="u1", name=sess, hash=native, db="u1_shop")
+call("db.drop", account="u1", name="u1_shop")
+check("dropping the database ends its sessions",
+      sh("mysql", "-NBe", f"SELECT COUNT(*) FROM mysql.user WHERE user='{sess}'").stdout.strip() == "0")
+call("db.create", account="u1", name="u1_shop")
+
 # users the previous panel made without the prefix ("legacy")
 call("db.create", account="u1", name="u1_legacy")
 call("db.create", account="u2", name="u2_x")
