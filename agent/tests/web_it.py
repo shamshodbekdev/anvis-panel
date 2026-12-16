@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+"""Integration test of the agent's web operations with real nginx and Apache, as root, in
+a disposable Rocky Linux 9 container (make agent-web-it, CI). Never run on a live server.
+
+The agent creates an account, then sites are applied, changed, broken, rolled back and
+removed over its socket while curl checks what the servers really answer.
+"""
+import json, os, socket, subprocess, sys, time
+import concurrent.futures as cf
+
+SOCK = "/run/anvis/agent.sock"
+failed = 0
+
+
+def call(op, **a):
+    s = socket.socket(socket.AF_UNIX)
+    s.connect(SOCK)
+    s.sendall((json.dumps({"id": op, "op": op, "args": a}) + "\n").encode())
+    r = json.loads(s.makefile().readline())
+    s.close()
+    return r
+
+
+def check(name, cond, detail=""):
+    global failed
+    print(("PASS " if cond else "FAIL ") + name + ("" if cond else f"  [{detail}]"))
+    failed += 0 if cond else 1
+
+
+def sh(*argv, **kw):
+    return subprocess.run(argv, capture_output=True, text=True, **kw)
+
+
+def curl(host, path="/", https=False):
+    port = 443 if https else 80
+    r = sh("curl", "-sk", "-m", "5", "-o", "/tmp/body", "-w", "%{http_code} %{redirect_url}",
+           "--resolve", f"{host}:{port}:127.0.0.1", f"{'https' if https else 'http'}://{host}{path}")
+    body = open("/tmp/body").read() if os.path.exists("/tmp/body") else ""
+    if not r.stdout:
+        return f"curl exit {r.returncode}: {r.stderr.strip()}", body
+    return r.stdout, body
+
+
+def site(name, **kw):
+    s = {"account": "u1", "name": name, "aliases": ["www." + name], "docroot": "www/" + name,
+         "ips": ["127.0.0.1"], "email": "webmaster@" + name, "active": True,
+         "backend": {"kind": "php", "version": "74", "handler": "lsapi"},
+         "gzip_level": 5, "expires": "7d", "static_ext": ["css", "png"]}
+    s.update(kw)
+    return s
+
+
+# ---- node set-up (what the installer does) ----
+os.makedirs("/etc/nginx/vhosts-includes", exist_ok=True)
+os.makedirs("/usr/share/anvis/disabled", exist_ok=True)
+open("/usr/share/anvis/disabled/index.html", "w").write("site disabled")
+open("/etc/nginx/vhosts-includes/disabled.conf", "w").write(
+    "location /disabled/ {\n\talias /usr/share/anvis/disabled/;\n}\n")
+conf = open("/etc/nginx/nginx.conf").read()
+conf = conf.replace("include /etc/nginx/conf.d/*.conf;",
+                    "include /etc/nginx/conf.d/*.conf;\n    include /etc/nginx/vhosts/*/*.conf;")
+open("/etc/nginx/nginx.conf", "w").write(conf)
+sh("sed", "-i", "s/^Listen 80$/Listen 127.0.0.1:8080/", "/etc/httpd/conf/httpd.conf")
+open("/etc/httpd/conf.d/zz-anvis.conf", "w").write("IncludeOptional conf/vhosts/*/*.conf\n")
+# hosting accounts join this group and so cannot enter each other's data (0705
+# <account>:anvisweb); the web servers must NOT be members: they read data as "other"
+sh("groupadd", "-r", "anvisweb")
+check("nginx starts", sh("nginx").returncode == 0)
+check("httpd starts", sh("httpd").returncode == 0)
+os.makedirs("/run/anvis", exist_ok=True)
+subprocess.Popen(["/usr/sbin/anvis-agent", "--backend-ip", "127.0.0.1", "--default-ip", "127.0.0.1",
+                  "--max-in-flight", "64"], stderr=open("/tmp/agent.log", "w"))
+for _ in range(50):
+    if os.path.exists(SOCK):
+        break
+    time.sleep(0.1)
+check("account", call("account.ensure", name="u1", password="pw for u1 1")["ok"])
+check("second account", call("account.ensure", name="u2", password="pw for u2 2")["ok"])
+
+# ---- a PHP site over plain HTTP ----
+r = call("web.apply", site=site("a.example.uz"))
+check("apply", r.get("ok") and r["result"]["changed"], r)
+root = "/var/www/u1/data/www/a.example.uz"
+st = os.stat(root)
+check("document root owned by the account", st.st_uid == int(sh("id", "-u", "u1").stdout))
+lg = os.stat("/var/www/httpd-logs/a.example.uz.access.log")
+check("log file 0660 apache:u1", oct(lg.st_mode & 0o777) == "0o660" and lg.st_gid == int(sh("id", "-g", "u1").stdout))
+check("log linked into the account's logs",
+      os.stat("/var/www/u1/data/logs/a.example.uz.access.log").st_ino == lg.st_ino)
+sh("runuser", "-u", "u1", "--", "sh", "-c", f"echo hello from a > {root}/index.html; echo x > {root}/s.css")
+code, body = curl("a.example.uz", "/index.html")
+check("served through nginx and Apache", code.startswith("200") and "hello from a" in body, code)
+code, _ = curl("www.a.example.uz", "/index.html")
+check("alias", code.startswith("200"), code)
+h = sh("curl", "-sI", "--resolve", "a.example.uz:80:127.0.0.1", "http://a.example.uz/s.css").stdout.lower()
+check("static file with cache time", "expires:" in h and "cache-control: max-age=604800" in h, h)
+check("apply again is a no-op", call("web.apply", site=site("a.example.uz"))["result"]["changed"] is False)
+
+r = sh("runuser", "-u", "u2", "--", "cat", root + "/index.html")
+check("another account cannot read the site's files", r.returncode != 0, r.stdout)
+
+# ---- suspend and resume ----
+call("web.apply", site=site("a.example.uz", active=False))
+code, body = curl("a.example.uz", "/index.html")
+check("disabled page", code.startswith("403") and "site disabled" in body, code + body[:60])
+r = call("web.apply", site=site("a.example.uz"))
+got = curl("a.example.uz", "/index.html")
+check("resumed", got[0].startswith("200"), f"{r} {got[0]} {got[1][:80]}")
+
+# ---- TLS ----
+os.makedirs("/var/www/httpd-cert/u1", exist_ok=True)
+sh("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=a.example.uz",
+   "-keyout", "/var/www/httpd-cert/u1/a.example.uz.key", "-out", "/var/www/httpd-cert/u1/a.example.uz.crt")
+r = call("web.apply", site=site("a.example.uz", tls={"cert": "a.example.uz", "chain": True},
+                                https_redirect=True, hsts=True))
+check("apply with TLS (.crt chosen: no chain file)", r.get("ok"), r)
+code, body = curl("a.example.uz", "/index.html", https=True)
+check("https", code.startswith("200") and "hello from a" in body, code)
+check("http redirects", curl("a.example.uz", "/x")[0].startswith("301 https://a.example.uz"))
+h = sh("curl", "-skI", "--resolve", "a.example.uz:443:127.0.0.1", "https://a.example.uz/").stdout.lower()
+check("hsts header", "strict-transport-security" in h)
+r = call("web.apply", site=site("a.example.uz", tls={"cert": "missing", "chain": True}))
+check("missing certificate refused", r["error"]["code"] == "not_found", r)
+
+# ---- a configuration the servers refuse is rolled back ----
+os.makedirs("/etc/nginx/vhosts-resources/a.example.uz", exist_ok=True)
+before = open("/etc/nginx/vhosts/u1/a.example.uz.conf").read()
+open("/etc/nginx/vhosts-resources/a.example.uz/broken.conf", "w").write("this is not nginx;\n")
+r = call("web.apply", site=site("a.example.uz", expires="1d"))
+check("refused by nginx -t", r["error"]["code"] == "failed" and "nginx" in r["error"]["message"], r)
+check("previous file restored", open("/etc/nginx/vhosts/u1/a.example.uz.conf").read() == before)
+check("site still served", curl("a.example.uz", "/index.html", https=True)[0].startswith("200"))
+os.remove("/etc/nginx/vhosts-resources/a.example.uz/broken.conf")
+
+# ---- an application and a static site ----
+r = call("web.apply", site=site("app.example.uz", backend={"kind": "app", "socket": 0}, rate_limit=25))
+check("app site", r.get("ok") and not os.path.exists("/etc/httpd/conf/vhosts/u1/app.example.uz.conf"), r)
+check("rate zones written", "anvis_r25" in open("/etc/nginx/conf.d/anvis-limits.conf").read())
+got = curl("app.example.uz")
+check("app without its process: 502", got[0].startswith("502"), got[0])
+call("web.apply", site=site("st.example.uz", backend={"kind": "static"}))
+sh("runuser", "-u", "u1", "--", "sh", "-c", "echo static > /var/www/u1/data/www/st.example.uz/index.html")
+got = curl("st.example.uz", "/index.html")
+check("static site", got[1].strip() == "static", got)
+
+# ---- many sites at once ----
+t = time.time()
+with cf.ThreadPoolExecutor(30) as ex:
+    res = list(ex.map(lambda i: call("web.apply", site=site(f"m{i}.example.uz", aliases=[]))["ok"], range(30)))
+dt = time.time() - t
+check(f"30 concurrent sites applied ({dt:.1f}s)", all(res))
+check("all of them served", all(curl(f"m{i}.example.uz")[0][:3] in ("200", "403", "404")
+                                 for i in range(30)))
+
+# ---- refusals ----
+check("system account refused", call("web.apply", site=site("r.example.uz", account="root"))["error"]["code"] == "refused")
+check("injection refused", call("web.apply", site=site("x.example.uz; deny all"))["error"]["code"] == "invalid")
+
+# ---- removal ----
+r = call("web.remove", account="u1", name="a.example.uz")
+check("remove", r.get("ok") and r["result"]["changed"], r)
+check("files gone", not os.path.exists("/etc/nginx/vhosts/u1/a.example.uz.conf")
+      and not os.path.exists("/etc/httpd/conf/vhosts/u1/a.example.uz.conf"))
+check("content kept", os.path.exists(root + "/index.html"))
+check("no longer served", "hello from a" not in curl("a.example.uz", "/index.html")[1])
+check("servers still healthy", sh("nginx", "-t").returncode == 0 and sh("httpd", "-t").returncode == 0)
+
+print(f"\nweb integration: {'OK' if not failed else str(failed) + ' FAILED'}")
+sys.exit(1 if failed else 0)

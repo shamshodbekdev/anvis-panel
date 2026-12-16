@@ -2,7 +2,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X main.version=$(VERSION)
 GO_IMAGE := golang:1.27
 
-.PHONY: agent-render-check test build run fmt docker-test clean
+.PHONY: agent-render-check agent-web-it test build run fmt docker-test clean
 
 test:
 	@test -z "$$(gofmt -l .)" || { echo "gofmt needed:"; gofmt -l .; exit 1; }
@@ -41,6 +41,11 @@ agent-render-check: agent-build ## render every kind of site and check it with r
 	docker run --rm -v $(CURDIR)/$(AGENT_BIN):/usr/sbin/anvis-agent:ro \
 	  -v $(CURDIR)/agent/tests/render_check.py:/rc.py:ro rockylinux:9 sh -c '\
 	  dnf -q -y install python3 nginx httpd openssl >/dev/null 2>&1 && python3 /rc.py'
+
+agent-web-it: agent-build ## web operations with real nginx + Apache, as root, in a Rocky Linux 9 container
+	docker run --rm -v $(CURDIR)/$(AGENT_BIN):/usr/sbin/anvis-agent:ro \
+	  -v $(CURDIR)/agent/tests/web_it.py:/wit.py:ro rockylinux:9 sh -c '\
+	  dnf -q -y install python3 nginx httpd openssl procps-ng util-linux >/dev/null 2>&1 && python3 /wit.py'
 
 agent-it: agent-build ## integration test: the agent as root in a disposable Rocky Linux 9 container
 	docker run --rm -v $(CURDIR)/$(AGENT_BIN):/usr/sbin/anvis-agent:ro \

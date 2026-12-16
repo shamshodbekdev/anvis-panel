@@ -64,3 +64,9 @@ jobs:
           docker run --rm -v $PWD/agent/target/x86_64-unknown-linux-musl/release/anvis-agent:/usr/sbin/anvis-agent:ro \
             -v $PWD/agent/tests/render_check.py:/rc.py:ro rockylinux:9 sh -c '
             dnf -q -y install python3 nginx httpd openssl >/dev/null 2>&1 && python3 /rc.py'
+      - name: web operations with real nginx and Apache (root, Rocky Linux 9)
+        working-directory: .
+        run: |
+          docker run --rm -v $PWD/agent/target/x86_64-unknown-linux-musl/release/anvis-agent:/usr/sbin/anvis-agent:ro \
+            -v $PWD/agent/tests/web_it.py:/wit.py:ro rockylinux:9 sh -c '
+            dnf -q -y install python3 nginx httpd openssl procps-ng util-linux >/dev/null 2>&1 && python3 /wit.py'
