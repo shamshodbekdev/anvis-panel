@@ -181,8 +181,21 @@ struct T {
 
 fn setup() -> T {
     let dir = tempfile::tempdir().unwrap();
+    let p = |s: &str| dir.path().join(s).display().to_string();
+    // nothing a test does may reach the real web server directories
     let cfg = Config {
         home_base: dir.path().to_path_buf(),
+        web: crate::web::WebConfig {
+            home_base: dir.path().display().to_string(),
+            nginx_vhosts: p("nginx/vhosts"),
+            apache_vhosts: p("httpd/vhosts"),
+            nginx_etc: p("nginx"),
+            apache_etc: p("httpd"),
+            cert_dir: p("httpd-cert"),
+            log_dir: p("logs"),
+            reload_delay_ms: 0,
+            ..Default::default()
+        },
         ..Config::default()
     };
     T {
@@ -707,20 +720,8 @@ fn socket_round_trip_and_peer_check() {
 // ---- web sites -------------------------------------------------------------------------
 
 fn web_setup() -> T {
-    let mut t = setup();
+    let t = setup();
     let base = t.dir.path().to_path_buf();
-    let p = |s: &str| base.join(s).display().to_string();
-    t.ops.cfg.web = crate::web::WebConfig {
-        home_base: base.display().to_string(),
-        nginx_vhosts: p("nginx/vhosts"),
-        apache_vhosts: p("httpd/vhosts"),
-        nginx_etc: p("nginx"),
-        apache_etc: p("httpd"),
-        cert_dir: p("httpd-cert"),
-        log_dir: p("logs"),
-        reload_delay_ms: 0,
-        ..Default::default()
-    };
     t.ops
         .sys
         .st()
@@ -1091,3 +1092,4 @@ fn cert_selfsigned() {
         Code::Refused
     );
 }
+
