@@ -36,11 +36,13 @@ func sample() *Snapshot {
 		Certificates: []Certificate{{Account: "uxs1", Name: "a.uz_le1", Kind: "ssl_existing",
 			Names: "a.uz www.a.uz", NotAfter: "2027-03-01", LetsEncrypt: true, LEState: "issued"}},
 		MailDomains: []MailDomain{{Name: "a.uz", Account: "uxs1", Active: true}},
-		Mailboxes:   []Mailbox{{Domain: "a.uz", Name: "info", MaxSizeMB: 500, Active: true, Aliases: []string{"hi"}}},
-		Databases:   []Database{{"MySQL", "uxs1_wp", "uxs1"}},
-		DBUsers:     []DBUser{{"MySQL", "uxs1_wp", "uxs1"}},
-		FTPUsers:    []FTPUser{{Name: "uxs1_ftp", Account: "uxs1", Home: "/var/www/uxs1/data", Active: true}},
-		DNSDomains:  []DNSDomain{{"a.uz", "uxs1", "master"}},
+		Mailboxes: []Mailbox{{Domain: "a.uz", Name: "info", MaxSizeMB: 500, Active: true, Aliases: []string{"hi"},
+			Hash: "{CRAM-MD5}ab", Keep: true}},
+		Databases:  []Database{{"MySQL", "uxs1_wp", "uxs1"}},
+		DBUsers:    []DBUser{{"MySQL", "uxs1_wp", "uxs1"}},
+		DBGrants:   []DBGrant{{"MySQL", "uxs1_wp", "uxs1_wp"}},
+		FTPUsers:   []FTPUser{{Name: "uxs1_ftp", Account: "uxs1", Home: "/var/www/uxs1/data", Active: true, Hash: "$1$x$y"}},
+		DNSDomains: []DNSDomain{{"a.uz", "uxs1", "master"}},
 	}
 }
 
@@ -113,6 +115,13 @@ func TestSnapshotRoundTrip(t *testing.T) {
 	md, _ := s.MailDomains(ctx, "uxs1")
 	if len(dbs) != 1 || len(dus) != 1 || len(ftp) != 1 || len(dns) != 1 || len(md) != 1 {
 		t.Fatalf("dbs %v dbusers %v ftp %v dns %v mail %v", dbs, dus, ftp, dns, md)
+	}
+	// the kept hashes and grants (the agent rewrites the node's files from them)
+	if boxes[0].Hash != "{CRAM-MD5}ab" || !boxes[0].Keep || ftp[0].Hash != "$1$x$y" {
+		t.Fatalf("hashes: %+v %+v", boxes[0], ftp[0])
+	}
+	if g, _ := s.DBGrants(ctx, "MySQL", "uxs1"); len(g["uxs1_wp"]) != 1 {
+		t.Fatalf("grants %v", g)
 	}
 	if p, err := s.Preset(ctx, "nano"); err != nil || p.Limits["limit_quota"] != "1024" {
 		t.Fatalf("preset %+v %v", p, err)

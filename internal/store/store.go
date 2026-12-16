@@ -234,6 +234,11 @@ type DBUser struct {
 	Server, Name, Account string
 }
 
+// DBGrant: a database user may use a database.
+type DBGrant struct {
+	Server, DB, User string
+}
+
 // FTPUser is an FTP account.
 type FTPUser struct {
 	Name, Account, Home string
@@ -256,6 +261,7 @@ type Snapshot struct {
 	Mailboxes    []Mailbox
 	Databases    []Database
 	DBUsers      []DBUser
+	DBGrants     []DBGrant
 	FTPUsers     []FTPUser
 	DNSDomains   []DNSDomain
 	Source       string // where it came from, e.g. "ispmanager"
@@ -267,14 +273,14 @@ func (sn *Snapshot) Counts() map[string]int {
 		"presets": len(sn.Presets), "accounts": len(sn.Accounts), "sites": len(sn.Sites),
 		"certificates": len(sn.Certificates), "mail_domains": len(sn.MailDomains),
 		"mailboxes": len(sn.Mailboxes), "databases": len(sn.Databases), "db_users": len(sn.DBUsers),
-		"ftp_users": len(sn.FTPUsers), "dns_domains": len(sn.DNSDomains),
+		"db_grants": len(sn.DBGrants), "ftp_users": len(sn.FTPUsers), "dns_domains": len(sn.DNSDomains),
 	}
 }
 
 // hosting tables a snapshot replaces (staff and audit log are the panel's own)
 var snapshotTables = []string{
 	"site_aliases", "sites", "certificates", "mailboxes", "mail_domains",
-	"databases", "db_users", "ftp_users", "dns_domains", "accounts", "presets",
+	"db_grants", "databases", "db_users", "ftp_users", "dns_domains", "accounts", "presets",
 }
 
 // ReplaceSnapshot replaces the whole hosting state in one transaction: readers see
@@ -329,9 +335,9 @@ func (s *Store) ReplaceSnapshot(ctx context.Context, sn *Snapshot) error {
 	for _, m := range sn.Mailboxes {
 		al, _ := json.Marshal(nonNilList(m.Aliases))
 		fw, _ := json.Marshal(nonNilList(m.Forwards))
-		exec(`INSERT INTO mailboxes(domain, name, maxsize_mb, used_mb, active, note, aliases, forwards)
-			VALUES (?,?,?,?,?,?,?,?)`, m.Domain, m.Name, m.MaxSizeMB, m.UsedMB, b2i(m.Active), m.Note,
-			string(al), string(fw))
+		exec(`INSERT INTO mailboxes(domain, name, maxsize_mb, used_mb, active, note, aliases, forwards,
+			password_hash, keep) VALUES (?,?,?,?,?,?,?,?,?,?)`, m.Domain, m.Name, m.MaxSizeMB, m.UsedMB,
+			b2i(m.Active), m.Note, string(al), string(fw), m.Hash, b2i(m.Keep))
 	}
 	for _, d := range sn.Databases {
 		exec(`INSERT INTO databases(server, name, account) VALUES (?,?,?)`, d.Server, d.Name, d.Account)
@@ -339,9 +345,12 @@ func (s *Store) ReplaceSnapshot(ctx context.Context, sn *Snapshot) error {
 	for _, d := range sn.DBUsers {
 		exec(`INSERT INTO db_users(server, name, account) VALUES (?,?,?)`, d.Server, d.Name, d.Account)
 	}
+	for _, g := range sn.DBGrants {
+		exec(`INSERT OR IGNORE INTO db_grants(server, db, user) VALUES (?,?,?)`, g.Server, g.DB, g.User)
+	}
 	for _, f := range sn.FTPUsers {
-		exec(`INSERT INTO ftp_users(name, account, home, active) VALUES (?,?,?,?)`,
-			f.Name, f.Account, f.Home, b2i(f.Active))
+		exec(`INSERT INTO ftp_users(name, account, home, active, password_hash) VALUES (?,?,?,?,?)`,
+			f.Name, f.Account, f.Home, b2i(f.Active), f.Hash)
 	}
 	for _, d := range sn.DNSDomains {
 		exec(`INSERT INTO dns_domains(name, account, dtype) VALUES (?,?,?)`, d.Name, d.Account, d.DType)
