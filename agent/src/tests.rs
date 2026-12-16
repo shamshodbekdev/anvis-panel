@@ -949,6 +949,7 @@ fn web_apply_switches_backends_and_cleans_up() {
 fn web_remove() {
     let t = web_setup();
     t.call("web.apply", json!({ "site": site_json() })).unwrap();
+    assert!(t.read("logs/example.uz.access.log").is_some());
     let r = t
         .call("web.remove", json!({"account": "u1", "name": "example.uz"}))
         .unwrap();
@@ -958,6 +959,15 @@ fn web_remove() {
     assert!(
         t.dir.path().join("u1/data/www/example.uz").is_dir(),
         "site files are kept"
+    );
+    assert!(
+        t.read("logs/example.uz.access.log").is_none()
+            && t.read("logs/example.uz.error.log").is_none(),
+        "the node's logs go with the site"
+    );
+    assert!(
+        t.read("httpd-cert/u1/example.uz_le1.key").is_some(),
+        "certificates are kept"
     );
     let r = t
         .call("web.remove", json!({"account": "u1", "name": "example.uz"}))

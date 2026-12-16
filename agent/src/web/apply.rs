@@ -182,6 +182,14 @@ impl<S: Sys> Ops<S> {
         if changed {
             self.reload()?;
         }
+        // the node's copy of the logs goes with the site (as in the panel); the link in
+        // the account's data/logs is the customer's, like the site files
+        for kind in ["access", "error"] {
+            let path = Path::new(&cfg.log_dir).join(format!("{}.{kind}.log", a.name));
+            if fs::symlink_metadata(&path).is_ok_and(|m| m.is_file()) {
+                remove_opt(&path)?;
+            }
+        }
         Ok(json!({"changed": changed}))
     }
 
