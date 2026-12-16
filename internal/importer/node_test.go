@@ -1,0 +1,53 @@
+package importer
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/shamshodbekdev/anvis-panel/internal/store"
+)
+
+func nodeSnapshot() *store.Snapshot {
+	return &store.Snapshot{
+		Mailboxes: []store.Mailbox{{Domain: "a.uz", Name: "info"}, {Domain: "a.uz", Name: "off"}},
+		FTPUsers:  []store.FTPUser{{Name: "deploy", Account: "u1"}, {Name: "gone", Account: "u1"}},
+		Databases: []store.Database{{Server: "MySQL", Name: "u1_wp", Account: "u1"},
+			{Server: "MySQL", Name: "u2_shop", Account: "u2"}},
+		DBUsers: []store.DBUser{{Server: "MySQL", Name: "u1_wp", Account: "u1"},
+			{Server: "MySQL", Name: "u2_shop", Account: "u2"}},
+	}
+}
+
+// The files' layouts as recorded from the live panel (docs/ISPMGR-COMPAT.md).
+func TestNodeHashes(t *testing.T) {
+	sn := nodeSnapshot()
+	dovecot := "# managed\nInfo@A.uz:{CRAM-MD5}cd3b:1001:1001::/var/www/u1/data/email/a.uz/info:::maildir:~/.maildir userdb_quota_rule=*:bytes=500M\n" +
+		"other@b.uz:{CRAM-MD5}ff:1002:1002::/x:::\nbroken line\n"
+	if n, err := ApplyDovecotHashes(sn, strings.NewReader(dovecot)); err != nil || n != 1 {
+		t.Fatalf("%d %v", n, err)
+	}
+	if sn.Mailboxes[0].Hash != "{CRAM-MD5}cd3b" || sn.Mailboxes[1].Hash != "" {
+		t.Errorf("%+v", sn.Mailboxes)
+	}
+	ftp := "deploy:$1$salt$hash:1001:1001::/var/www/u1/data/www:/bin/false\nx:*:1:1::/:/bin/false\n"
+	if n, err := ApplyFTPHashes(sn, strings.NewReader(ftp)); err != nil || n != 1 {
+		t.Fatalf("%d %v", n, err)
+	}
+	if sn.FTPUsers[0].Hash != "$1$salt$hash" || sn.FTPUsers[1].Hash != "" {
+		t.Errorf("%+v", sn.FTPUsers)
+	}
+}
+
+func TestMySQLGrants(t *testing.T) {
+	sn := nodeSnapshot()
+	grants := "u1\\_wp\tu1_wp\nu1\\_wp\tu1_wp\nu2\\_shop\tu1_wp\nu2\\_shop\tu2_shop\nmysql\troot\nnoline\n"
+	if n, err := ApplyMySQLGrants(sn, strings.NewReader(grants)); err != nil || n != 2 {
+		t.Fatalf("%d %v %v", n, err, sn.DBGrants)
+	}
+	want := []store.DBGrant{{Server: "MySQL", DB: "u1_wp", User: "u1_wp"}, {Server: "MySQL", DB: "u2_shop", User: "u2_shop"}}
+	for i, g := range want {
+		if sn.DBGrants[i] != g {
+			t.Errorf("%v", sn.DBGrants)
+		}
+	}
+}
