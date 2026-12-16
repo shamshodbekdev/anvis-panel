@@ -162,8 +162,10 @@ func main() {
 			err = runImport(args[1:], os.Stdout)
 		case "staff":
 			err = runStaff(args[1:], os.Stdin, os.Stdout)
+		case "web-spec":
+			err = runWebSpec(args[1:], os.Stdout)
 		default:
-			err = fmt.Errorf("unknown command %q (commands: import, staff)", args[0])
+			err = fmt.Errorf("unknown command %q (commands: import, staff, web-spec)", args[0])
 		}
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "anvisd:", err)

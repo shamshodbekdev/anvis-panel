@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	"github.com/shamshodbekdev/anvis-panel/internal/compat/ispmgr"
 	"github.com/shamshodbekdev/anvis-panel/internal/importer"
 	"github.com/shamshodbekdev/anvis-panel/internal/store"
+	"github.com/shamshodbekdev/anvis-panel/internal/web"
 )
 
 const defaultDB = "/var/lib/anvis/anvis.db"
@@ -129,4 +131,56 @@ func runStaff(args []string, stdin io.Reader, out io.Writer) error {
 		return fmt.Errorf("unknown staff command %q", verb)
 	}
 	return nil
+}
+
+// runWebSpec prints the agent's description of sites (all, or those named) as a JSON
+// array, the input of `anvis-agent render`. Sites that cannot be described are reported
+// in the "skipped" map instead of failing the whole run.
+func runWebSpec(args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("web-spec", flag.ContinueOnError)
+	dbPath := fs.String("db", env("ANVIS_DB", defaultDB), "AnvisPanel database")
+	home := fs.String("home-base", "/var/www", "parent of the account directories")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	ctx := context.Background()
+	st, err := store.Open(ctx, *dbPath)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	sites, err := st.Sites(ctx, "")
+	if err != nil {
+		return err
+	}
+	certs, err := st.Certificates(ctx, "")
+	if err != nil {
+		return err
+	}
+	byName := map[string]*store.Certificate{}
+	for i := range certs {
+		byName[certs[i].Account+"/"+certs[i].Name] = &certs[i]
+	}
+	want := map[string]bool{}
+	for _, n := range fs.Args() {
+		want[n] = true
+	}
+	result := struct {
+		Sites   []web.Site        `json:"sites"`
+		Skipped map[string]string `json:"skipped"`
+	}{Sites: []web.Site{}, Skipped: map[string]string{}}
+	for _, s := range sites {
+		if len(want) > 0 && !want[s.Name] {
+			continue
+		}
+		sp, err := web.SpecFor(s, byName[s.Account+"/"+s.SSLCert], web.Node{HomeBase: *home})
+		if err != nil {
+			result.Skipped[s.Name] = err.Error()
+			continue
+		}
+		result.Sites = append(result.Sites, sp)
+	}
+	enc := json.NewEncoder(out)
+	enc.SetIndent("", " ")
+	return enc.Encode(result)
 }
