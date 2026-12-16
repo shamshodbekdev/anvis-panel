@@ -243,6 +243,7 @@ func (f *Funcs) userUpdate(ctx context.Context, c *ispmgr.Call) (doc *ispmgr.Doc
 			return nil, agentError(err, "passwd", "")
 		}
 		f.Creds.Forget("account", name)
+		_ = f.Store.DeleteSessionsOf(ctx, name) // signed in elsewhere with the old password
 	}
 
 	limits := store.Limits{}
@@ -398,6 +399,7 @@ func (f *Funcs) userDelete(ctx context.Context, c *ispmgr.Call) (*ispmgr.Doc, er
 		if err == nil {
 			_, err = f.Store.DeleteAccount(ctx, n)
 			f.Creds.Forget("account", n)
+			_ = f.Store.DeleteSessionsOf(ctx, n)
 		}
 		f.audit(ctx, c, "user.delete", n, nil, err)
 		if err != nil {

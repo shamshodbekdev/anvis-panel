@@ -6,6 +6,7 @@ package ispfuncs
 import (
 	"context"
 	"errors"
+	"strconv"
 
 	"github.com/shamshodbekdev/anvis-panel/internal/compat/ispmgr"
 	"github.com/shamshodbekdev/anvis-panel/internal/store"
@@ -58,9 +59,59 @@ func (a *Auth) Password(ctx context.Context, user, password string) (ispmgr.Prin
 	return principalOf(acc), nil
 }
 
-// Session implements ispmgr.Auth. Sessions arrive with the panel UI (milestone 6).
-func (a *Auth) Session(context.Context, string) (ispmgr.Principal, error) {
-	return ispmgr.Principal{}, errDenied
+// Session implements ispmgr.Auth: who the session is, read afresh (a suspended
+// account's sessions stop working at once).
+func (a *Auth) Session(ctx context.Context, id string) (ispmgr.Principal, error) {
+	name, kind, err := a.Store.Session(ctx, id)
+	if err != nil {
+		return ispmgr.Principal{}, errDenied
+	}
+	if kind == "staff" {
+		st, _, err := a.Store.StaffRecord(ctx, name)
+		if err != nil {
+			return ispmgr.Principal{}, errDenied
+		}
+		return ispmgr.Principal{Name: st.Name, Level: st.Level}, nil
+	}
+	acc, err := a.Store.Account(ctx, name)
+	if err != nil || !acc.Active {
+		return ispmgr.Principal{}, errDenied
+	}
+	return principalOf(acc), nil
+}
+
+// SignIn is func=auth with username and password: a session id for auth=<id>. The
+// answer for a wrong password, an unknown user and a suspended account is the same.
+func (a *Auth) SignIn(ctx context.Context, c *ispmgr.Call) (*ispmgr.Doc, error) {
+	p := c.Req.Params
+	user, password := p.Get("username"), p.Get("password")
+	if user == "" || password == "" || len(user) > 64 || len(password) > 1024 {
+		return nil, ispmgr.ErrAuth()
+	}
+	who, err := a.Password(ctx, user, password)
+	if err != nil {
+		return nil, ispmgr.ErrAuth()
+	}
+	kind := "account"
+	if _, _, err := a.Store.StaffRecord(ctx, who.Name); err == nil {
+		kind = "staff"
+	}
+	id, err := a.Store.CreateSession(ctx, who.Name, kind)
+	if err != nil {
+		return nil, err
+	}
+	return ispmgr.Done("auth").Set("auth", ispmgr.S(id)).Set("user", ispmgr.S(who.Name)).
+		Set("level", ispmgr.S(strconv.Itoa(who.Level))), nil
+}
+
+// SignOut is func=logout: the session ends.
+func (a *Auth) SignOut(ctx context.Context, c *ispmgr.Call) (*ispmgr.Doc, error) {
+	if c.Req.Session != "" {
+		if err := a.Store.DeleteSession(ctx, c.Req.Session); err != nil {
+			return nil, err
+		}
+	}
+	return ispmgr.Done("logout"), nil
 }
 
 // Account implements ispmgr.Auth.
@@ -74,4 +125,10 @@ func (a *Auth) Account(ctx context.Context, name string) (ispmgr.Principal, erro
 
 func principalOf(a store.Account) ispmgr.Principal {
 	return ispmgr.Principal{Name: a.Name, Level: a.Level, Owner: a.Owner}
+}
+
+// Register adds func=auth (no credentials needed: it checks its own) and func=logout.
+func (a *Auth) Register(srv *ispmgr.Server) {
+	srv.HandlePublic("auth", a.SignIn)
+	srv.Handle("logout", a.SignOut)
 }

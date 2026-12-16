@@ -110,6 +110,7 @@ func newMux(log *slog.Logger, st *store.Store, php *ispfuncs.PHPInventory, opts 
 	}
 	compat := ispmgr.NewServer(auth, log.With("component", "ispmgr"))
 	funcs.Register(compat)
+	auth.Register(compat)
 	if o.certs != nil {
 		o.certs.Store, o.certs.UseOnSite, o.certs.Log = st, funcs.UseCertificate, log.With("component", "certs")
 		funcs.Certs = o.certs

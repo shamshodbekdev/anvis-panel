@@ -257,8 +257,9 @@ func newWriteEnv(t *testing.T) *writeEnv {
 	for _, n := range []string{"uxs1", "uxs2", "custom", "res1"} {
 		fa.users[n] = &fakeUser{password: n + " pw", shell: "/bin/bash"}
 	}
-	srv := ispmgr.NewServer(&Auth{Store: st, Accounts: &AgentPasswords{Agent: fa}},
-		slog.New(slog.NewTextHandler(io.Discard, nil)))
+	auth := &Auth{Store: st, Accounts: &AgentPasswords{Agent: fa}}
+	srv := ispmgr.NewServer(auth, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	auth.Register(srv)
 	funcs := &Funcs{Store: st, PHP: testPHP(), Agent: fa, SiteIP: "203.0.113.7"}
 	funcs.Register(srv)
 	return &writeEnv{srv: srv, st: st, agent: fa, funcs: funcs}
