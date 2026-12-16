@@ -58,9 +58,11 @@ impl Sys for Fake {
     fn run(&self, argv: &[&str], stdin: Option<&[u8]>) -> Result<String, OpError> {
         let mut s = self.st();
         s.commands.push(argv.join(" "));
-        if let Some(prog) = s.fail_next.take()
+        // the next run of the named program fails
+        if let Some(prog) = s.fail_next.clone()
             && argv[0].ends_with(&prog)
         {
+            s.fail_next = None;
             return Err(failed(format!("{prog} exited with exit status: 9")));
         }
         let last = argv.last().unwrap().to_string();
@@ -109,6 +111,11 @@ impl Sys for Fake {
                 return Ok(out);
             }
             "/usr/bin/pkill" => return Err(failed("pkill exited with exit status: 1")),
+            "/usr/sbin/nginx" | "/usr/sbin/httpd" => {}
+            "/usr/sbin/runuser" => {
+                // runuser -u <account> -- /usr/bin/mkdir -p -- <dir>
+                std::fs::create_dir_all(&last).unwrap();
+            }
             other => panic!("unexpected command {other}"),
         }
         Ok(String::new())
@@ -149,6 +156,7 @@ fn setup() -> T {
         ops: Ops {
             cfg,
             sys: Fake::new(),
+            web_state: Default::default(),
         },
         dir,
     }
@@ -623,6 +631,7 @@ fn socket_round_trip_and_peer_check() {
         Ops {
             cfg: t.ops.cfg.clone(),
             sys: Fake::new(),
+            web_state: Default::default(),
         },
         vec![me],
         4,
@@ -649,6 +658,7 @@ fn socket_round_trip_and_peer_check() {
         Ops {
             cfg: t.ops.cfg.clone(),
             sys: Fake::new(),
+            web_state: Default::default(),
         },
         vec![me + 1],
         4,
@@ -659,4 +669,299 @@ fn socket_round_trip_and_peer_check() {
     let mut line = String::new();
     let n = BufReader::new(c).read_line(&mut line).unwrap_or(0);
     assert_eq!(n, 0, "answered a refused peer: {line}");
+}
+
+// ---- web sites -------------------------------------------------------------------------
+
+fn web_setup() -> T {
+    let mut t = setup();
+    let base = t.dir.path().to_path_buf();
+    let p = |s: &str| base.join(s).display().to_string();
+    t.ops.cfg.web = crate::web::WebConfig {
+        home_base: base.display().to_string(),
+        nginx_vhosts: p("nginx/vhosts"),
+        apache_vhosts: p("httpd/vhosts"),
+        nginx_etc: p("nginx"),
+        apache_etc: p("httpd"),
+        cert_dir: p("httpd-cert"),
+        log_dir: p("logs"),
+        reload_delay_ms: 0,
+        ..Default::default()
+    };
+    t.ops
+        .sys
+        .st()
+        .users
+        .insert("u1".into(), user("u1", 1001, 1001, "/x"));
+    std::fs::create_dir_all(base.join("u1/data")).unwrap();
+    std::fs::create_dir_all(base.join("httpd-cert/u1")).unwrap();
+    for ext in ["crtca", "crt", "key"] {
+        std::fs::write(
+            base.join(format!("httpd-cert/u1/example.uz_le1.{ext}")),
+            "x",
+        )
+        .unwrap();
+    }
+    t
+}
+
+fn site_json() -> Value {
+    json!({
+        "account": "u1", "name": "example.uz", "aliases": ["www.example.uz"],
+        "docroot": "www/example.uz", "ips": ["192.0.2.10"], "email": "webmaster@example.uz",
+        "active": true, "backend": {"kind": "php", "version": "74", "handler": "lsapi"},
+        "tls": {"cert": "example.uz_le1", "chain": false}, "https_redirect": true,
+        "gzip_level": 5, "expires": "7d", "static_ext": ["jpg", "css"]
+    })
+}
+
+impl T {
+    fn read(&self, rel: &str) -> Option<String> {
+        std::fs::read_to_string(self.dir.path().join(rel)).ok()
+    }
+    fn count(&self, prefix: &str) -> usize {
+        self.ops
+            .sys
+            .st()
+            .commands
+            .iter()
+            .filter(|c| c.starts_with(prefix))
+            .count()
+    }
+}
+
+#[test]
+fn web_apply_writes_checks_and_reloads_once() {
+    let t = web_setup();
+    let r = t.call("web.apply", json!({ "site": site_json() })).unwrap();
+    assert_eq!(r["changed"], true);
+    let ngx = t.read("nginx/vhosts/u1/example.uz.conf").unwrap();
+    assert!(ngx.contains("server_name example.uz www.example.uz ;"));
+    // the chain file exists, so it is used whatever the request said
+    assert!(ngx.contains("example.uz_le1.crtca\";"));
+    assert!(
+        t.read("httpd/vhosts/u1/example.uz.conf")
+            .unwrap()
+            .contains("SetHandler application/x-lsphp74")
+    );
+    assert!(
+        t.dir.path().join("u1/data/www/example.uz").is_dir(),
+        "document root created"
+    );
+    assert_eq!(
+        t.count("/usr/sbin/runuser -u u1 -- /usr/bin/mkdir -p -- "),
+        1
+    );
+    assert_eq!(t.count("/usr/sbin/nginx -t -q"), 1);
+    assert_eq!(t.count("/usr/sbin/httpd -t"), 1);
+    assert_eq!(t.count("/usr/sbin/nginx -s reload"), 1);
+    assert_eq!(t.count("/usr/sbin/httpd -k graceful"), 1);
+
+    // the same site again: nothing to do, nothing reloaded
+    let r = t.call("web.apply", json!({ "site": site_json() })).unwrap();
+    assert_eq!(r["changed"], false);
+    assert_eq!(t.count("/usr/sbin/nginx -s reload"), 1);
+    // no temporary files left behind
+    let names: Vec<_> = std::fs::read_dir(t.dir.path().join("nginx/vhosts/u1"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    assert_eq!(names, ["example.uz.conf"]);
+}
+
+#[test]
+fn web_apply_rolls_back_what_the_server_refuses() {
+    let t = web_setup();
+    t.call("web.apply", json!({ "site": site_json() })).unwrap();
+    let before = t.read("nginx/vhosts/u1/example.uz.conf").unwrap();
+
+    let mut changed = site_json();
+    changed["active"] = json!(false);
+    t.ops.sys.st().fail_next = Some("nginx".into());
+    let e = t.call("web.apply", json!({ "site": changed })).unwrap_err();
+    assert_eq!(e.code, Code::Failed);
+    assert_eq!(
+        t.read("nginx/vhosts/u1/example.uz.conf").unwrap(),
+        before,
+        "old file restored"
+    );
+    assert!(
+        t.read("httpd/vhosts/u1/example.uz.conf")
+            .unwrap()
+            .contains("SetHandler")
+    );
+    assert_eq!(t.count("/usr/sbin/nginx -s reload"), 1, "nothing reloaded");
+
+    // a new site that is refused leaves no file at all
+    let mut other = site_json();
+    other["name"] = json!("other.uz");
+    other["aliases"] = json!([]);
+    other["tls"] = Value::Null;
+    other["https_redirect"] = json!(false);
+    t.ops.sys.st().fail_next = Some("httpd".into());
+    t.call("web.apply", json!({ "site": other })).unwrap_err();
+    assert!(t.read("nginx/vhosts/u1/other.uz.conf").is_none());
+    assert!(t.read("httpd/vhosts/u1/other.uz.conf").is_none());
+
+    // the change applies once the configuration is accepted
+    assert_eq!(
+        t.call("web.apply", json!({ "site": changed })).unwrap()["changed"],
+        true
+    );
+    assert!(
+        t.read("nginx/vhosts/u1/example.uz.conf")
+            .unwrap()
+            .contains("/disabled/index.html")
+    );
+}
+
+#[test]
+fn web_apply_certificate_files() {
+    let t = web_setup();
+    let dir = t.dir.path().join("httpd-cert/u1");
+    std::fs::remove_file(dir.join("example.uz_le1.crtca")).unwrap();
+    t.call("web.apply", json!({ "site": site_json() })).unwrap();
+    assert!(
+        t.read("nginx/vhosts/u1/example.uz.conf")
+            .unwrap()
+            .contains("example.uz_le1.crt\";")
+    );
+
+    std::fs::remove_file(dir.join("example.uz_le1.key")).unwrap();
+    assert_eq!(
+        t.code("web.apply", json!({ "site": site_json() })),
+        Code::NotFound
+    );
+    // a symlink is not a certificate file
+    std::os::unix::fs::symlink("/etc/shadow", dir.join("example.uz_le1.key")).unwrap();
+    assert_eq!(
+        t.code("web.apply", json!({ "site": site_json() })),
+        Code::NotFound
+    );
+}
+
+#[test]
+fn web_apply_owner_rules() {
+    let t = web_setup();
+    let mut s = site_json();
+    s["account"] = json!("nobody2");
+    assert_eq!(t.code("web.apply", json!({ "site": s })), Code::NotFound);
+    s["account"] = json!("legacy"); // exists, but uid 1500 has no data directory here
+    assert_eq!(t.code("web.apply", json!({ "site": s })), Code::NotFound);
+    s["account"] = json!("apache");
+    assert_eq!(t.code("web.apply", json!({ "site": s })), Code::Refused);
+    s["account"] = json!("u1");
+    s["docroot"] = json!("../../etc");
+    assert_eq!(t.code("web.apply", json!({ "site": s })), Code::Invalid);
+    assert_eq!(t.count("/usr/sbin/nginx"), 0, "nothing reached the servers");
+}
+
+#[test]
+fn web_apply_switches_backends_and_cleans_up() {
+    let t = web_setup();
+    let legacy = t
+        .dir
+        .path()
+        .join("nginx/vhosts-resources/example.uz/dynamic");
+    std::fs::create_dir_all(&legacy).unwrap();
+    std::fs::write(
+        legacy.join("reqlimit.conf"),
+        "limit_req zone=example.uz burst=100;",
+    )
+    .unwrap();
+    t.call("web.apply", json!({ "site": site_json() })).unwrap();
+    assert!(
+        !legacy.join("reqlimit.conf").exists(),
+        "previous panel's limit file removed"
+    );
+
+    let mut app = site_json();
+    app["backend"] = json!({"kind": "app", "socket": 0});
+    app["rate_limit"] = json!(25);
+    t.call("web.apply", json!({ "site": app })).unwrap();
+    assert!(
+        t.read("httpd/vhosts/u1/example.uz.conf").is_none(),
+        "no Apache host for an app"
+    );
+    assert!(
+        t.read("nginx/vhosts/u1/example.uz.conf")
+            .unwrap()
+            .contains("python/0.sock")
+    );
+    assert!(
+        t.read("nginx/conf.d/anvis-limits.conf")
+            .unwrap()
+            .contains("zone=anvis_r25")
+    );
+}
+
+#[test]
+fn web_remove() {
+    let t = web_setup();
+    t.call("web.apply", json!({ "site": site_json() })).unwrap();
+    let r = t
+        .call("web.remove", json!({"account": "u1", "name": "example.uz"}))
+        .unwrap();
+    assert_eq!(r["changed"], true);
+    assert!(t.read("nginx/vhosts/u1/example.uz.conf").is_none());
+    assert!(t.read("httpd/vhosts/u1/example.uz.conf").is_none());
+    assert!(
+        t.dir.path().join("u1/data/www/example.uz").is_dir(),
+        "site files are kept"
+    );
+    let r = t
+        .call("web.remove", json!({"account": "u1", "name": "example.uz"}))
+        .unwrap();
+    assert_eq!(r["changed"], false);
+    assert_eq!(
+        t.code("web.remove", json!({"account": "u1", "name": "../x"})),
+        Code::Invalid
+    );
+}
+
+#[test]
+fn web_node_without_apache() {
+    let mut t = web_setup();
+    t.ops.cfg.web.apache = None;
+    assert_eq!(
+        t.code("web.apply", json!({ "site": site_json() })),
+        Code::Refused
+    );
+    let mut s = site_json();
+    s["backend"] = json!({"kind": "static"});
+    t.call("web.apply", json!({ "site": s })).unwrap();
+    assert_eq!(t.count("/usr/sbin/httpd"), 0);
+}
+
+#[test]
+fn web_changes_share_reloads() {
+    let mut t = web_setup();
+    t.ops.cfg.web.reload_delay_ms = 50;
+    let t = std::sync::Arc::new(t);
+    let threads: Vec<_> = (0..20)
+        .map(|i| {
+            let t = t.clone();
+            std::thread::spawn(move || {
+                let mut s = site_json();
+                s["name"] = json!(format!("s{i}.example.uz"));
+                s["aliases"] = json!([]);
+                s["tls"] = Value::Null;
+                s["https_redirect"] = json!(false);
+                t.call("web.apply", json!({ "site": s })).unwrap();
+            })
+        })
+        .collect();
+    for th in threads {
+        th.join().unwrap();
+    }
+    let reloads = t.count("/usr/sbin/nginx -s reload");
+    assert!(
+        (1..=5).contains(&reloads),
+        "{reloads} reloads for 20 changes"
+    );
+    assert_eq!(
+        t.count("/usr/sbin/nginx -t"),
+        20,
+        "every change was checked"
+    );
 }

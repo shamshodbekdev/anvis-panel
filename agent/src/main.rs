@@ -9,7 +9,6 @@ mod ops;
 mod proto;
 mod server;
 mod sys;
-#[allow(dead_code)] // the web ops that use it follow
 mod web;
 
 use std::os::unix::fs::PermissionsExt;
@@ -18,7 +17,7 @@ use std::sync::Arc;
 const USAGE: &str =
     "usage: anvis-agent [render] [--socket PATH] [--socket-gid GID] [--allow-uid UID]... \
 [--node NAME] [--home-base DIR] [--web-group NAME] [--web-user NAME] [--max-in-flight N] \
-[--default-ip IP] [--backend-ip IP] [--backend-port N] [--dhparam FILE]
+[--default-ip IP] [--backend-ip IP] [--backend-port N] [--dhparam FILE] [--no-apache]
 
 anvis-agent render reads sites (a JSON array) on stdin and prints their nginx and Apache
 configuration as JSON, without root and without touching the system.";
@@ -51,6 +50,7 @@ fn main() {
             "--backend-ip" => web.backend_ip = ip(&val()),
             "--backend-port" => web.backend_port = num(&val()) as u16,
             "--dhparam" => web.dhparam = Some(val()),
+            "--no-apache" => web.apache = None,
             "--web-group" => cfg.web_group = val(),
             "--web-user" => cfg.web_user = val(),
             "--max-in-flight" => max_in_flight = num(&val()) as usize,
@@ -61,8 +61,9 @@ fn main() {
             _ => die(USAGE),
         }
     }
+    cfg.web = web;
     if render {
-        render_stdin(&web);
+        render_stdin(&cfg.web);
         return;
     }
     // SAFETY: geteuid has no preconditions.
@@ -87,6 +88,7 @@ fn main() {
         ops::Ops {
             cfg,
             sys: sys::RealSys::default(),
+            web_state: Default::default(),
         },
         allowed,
         max_in_flight,

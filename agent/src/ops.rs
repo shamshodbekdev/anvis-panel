@@ -26,6 +26,7 @@ pub struct Config {
     pub min_uid: u32,
     /// Names that are never created, changed or removed.
     pub protected: Vec<String>,
+    pub web: crate::web::WebConfig,
 }
 
 impl Default for Config {
@@ -73,6 +74,7 @@ impl Default for Config {
             .iter()
             .map(|s| s.to_string())
             .collect(),
+            web: crate::web::WebConfig::default(),
         }
     }
 }
@@ -80,6 +82,7 @@ impl Default for Config {
 pub struct Ops<S: Sys> {
     pub cfg: Config,
     pub sys: S,
+    pub web_state: crate::web::apply::WebState,
 }
 
 /// Names an account may have: what useradd accepts, minus anything surprising.
@@ -121,6 +124,8 @@ impl<S: Sys> Ops<S> {
             "account.delete" => self.delete(args(a)?),
             "quota.set" => self.quota_set(args(a)?),
             "quota.get" => self.quota_get(args(a)?),
+            "web.apply" => self.web_apply(args(a)?),
+            "web.remove" => self.web_remove(args(a)?),
             _ => Err(OpError::new(
                 Code::Unsupported,
                 format!("unknown operation {op}"),

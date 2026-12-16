@@ -7,6 +7,7 @@
 //! turn it into configuration live here, in the agent.
 
 pub mod apache;
+pub mod apply;
 pub mod nginx;
 
 use crate::ops::valid_name;
@@ -131,6 +132,13 @@ pub struct WebConfig {
     pub apache_etc: String,
     /// Directory of the PHP-FPM pool sockets (<dir>/<account>.sock).
     pub fpm_socket_dir: String,
+    /// The nginx program (checks with -t, reloads with -s reload).
+    pub nginx: String,
+    /// The Apache program; none on nodes that serve PHP without Apache.
+    pub apache: Option<String>,
+    pub runuser: String,
+    /// How long a reload waits for other changes to share it.
+    pub reload_delay_ms: u64,
 }
 
 impl Default for WebConfig {
@@ -149,6 +157,10 @@ impl Default for WebConfig {
             nginx_etc: "/etc/nginx".into(),
             apache_etc: "/etc/httpd/conf".into(),
             fpm_socket_dir: "/run/php-fpm".into(),
+            nginx: "/usr/sbin/nginx".into(),
+            apache: Some("/usr/sbin/httpd".into()),
+            runuser: "/usr/sbin/runuser".into(),
+            reload_delay_ms: 200,
         }
     }
 }
