@@ -23,7 +23,7 @@ func TestCertOrderLifecycle(t *testing.T) {
 	}
 	now := time.Now()
 	due, _ := st.DueCertOrders(ctx, now, 10)
-	if len(due) != 1 || due[0].Names != "a.uz www.a.uz" || due[0].Site != "a.uz" {
+	if len(due) != 1 || due[0].Names != "a.uz www.a.uz" || due[0].Site != "a.uz" || time.Since(due[0].Started) > time.Minute {
 		t.Fatalf("%+v", due)
 	}
 	// not resolving here yet: wait without counting an attempt

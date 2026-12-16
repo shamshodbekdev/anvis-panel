@@ -11,7 +11,7 @@ CREATE TABLE cert_orders (
     attempts   INTEGER NOT NULL DEFAULT 0, -- orders sent to the CA
     next_at    INTEGER NOT NULL DEFAULT 0, -- unix time of the next try (pending)
     error      TEXT NOT NULL DEFAULT '',   -- the last failure, for the logs view
-    created_at TEXT NOT NULL,
+    started_at TEXT NOT NULL,              -- when the order was (re)started
     updated_at TEXT NOT NULL,
     PRIMARY KEY (account, name)
 );

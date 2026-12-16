@@ -18,13 +18,16 @@ type CertOrder struct {
 	Attempts      int
 	NextAt        int64 // unix seconds
 	Error         string
+	Started       time.Time // when the order was (re)started
 }
 
 const orderCols = `account, name, site, names, email, keylen, state, attempts, next_at, error`
 
 func scanOrder(r scanner) (CertOrder, error) {
 	var o CertOrder
-	err := r.Scan(&o.Account, &o.Name, &o.Site, &o.Names, &o.Email, &o.KeyLen, &o.State, &o.Attempts, &o.NextAt, &o.Error)
+	var started string
+	err := r.Scan(&o.Account, &o.Name, &o.Site, &o.Names, &o.Email, &o.KeyLen, &o.State, &o.Attempts, &o.NextAt, &o.Error, &started)
+	o.Started, _ = time.Parse(time.RFC3339, started)
 	return o, err
 }
 
@@ -46,10 +49,11 @@ func (s *Store) StartCertOrder(ctx context.Context, o CertOrder) error {
 		return err
 	}
 	ts := now()
-	if _, err := tx.ExecContext(ctx, `INSERT INTO cert_orders(`+orderCols+`, created_at, updated_at)
+	if _, err := tx.ExecContext(ctx, `INSERT INTO cert_orders(`+orderCols+`, started_at, updated_at)
 		VALUES (?,?,?,?,?,?,'pending',0,?, '', ?, ?)
 		ON CONFLICT(account, name) DO UPDATE SET site=excluded.site, names=excluded.names, email=excluded.email,
-		keylen=excluded.keylen, state='pending', attempts=0, next_at=excluded.next_at, error='', updated_at=excluded.updated_at`,
+		keylen=excluded.keylen, state='pending', attempts=0, next_at=excluded.next_at, error='',
+		started_at=excluded.started_at, updated_at=excluded.updated_at`,
 		o.Account, o.Name, o.Site, o.Names, o.Email, o.KeyLen, o.NextAt, ts, ts); err != nil {
 		return err
 	}
@@ -66,7 +70,7 @@ func (s *Store) StartCertOrder(ctx context.Context, o CertOrder) error {
 
 // DueCertOrders returns pending orders whose time has come, oldest first.
 func (s *Store) DueCertOrders(ctx context.Context, at time.Time, limit int) ([]CertOrder, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+orderCols+` FROM cert_orders
+	rows, err := s.db.QueryContext(ctx, `SELECT `+orderCols+`, started_at FROM cert_orders
 		WHERE state = 'pending' AND next_at <= ? ORDER BY next_at, account, name LIMIT ?`, at.Unix(), limit)
 	if err != nil {
 		return nil, err
@@ -85,7 +89,7 @@ func (s *Store) DueCertOrders(ctx context.Context, at time.Time, limit int) ([]C
 
 // CertOrder returns one order.
 func (s *Store) CertOrder(ctx context.Context, account, name string) (CertOrder, error) {
-	o, err := scanOrder(s.db.QueryRowContext(ctx, `SELECT `+orderCols+` FROM cert_orders
+	o, err := scanOrder(s.db.QueryRowContext(ctx, `SELECT `+orderCols+`, started_at FROM cert_orders
 		WHERE account = ? AND name = ?`, account, name))
 	if errors.Is(err, sql.ErrNoRows) {
 		return o, ErrNotFound
