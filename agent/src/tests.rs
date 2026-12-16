@@ -1224,3 +1224,60 @@ fn cert_install() {
         Code::Refused
     );
 }
+
+#[test]
+fn cert_delete() {
+    let t = web_setup();
+    // example.uz_le1 is on the site: refused
+    let mut site = site_json();
+    site["tls"] = json!({"cert": "example.uz_le1", "chain": true});
+    t.call("web.apply", json!({ "site": site })).unwrap();
+    assert_eq!(
+        t.code(
+            "cert.delete",
+            json!({"account": "u1", "name": "example.uz_le1"})
+        ),
+        Code::Refused
+    );
+    assert!(t.read("httpd-cert/u1/example.uz_le1.key").is_some());
+    // a name that is a prefix of the one in use is not "in use"
+    std::fs::write(t.dir.path().join("httpd-cert/u1/example.uz_le.crt"), "x").unwrap();
+    let r = t
+        .call(
+            "cert.delete",
+            json!({"account": "u1", "name": "example.uz_le"}),
+        )
+        .unwrap();
+    assert_eq!(r["deleted"], true);
+    // off the site, it can go
+    site["tls"] = Value::Null;
+    site["https_redirect"] = json!(false);
+    t.call("web.apply", json!({ "site": site })).unwrap();
+    let r = t
+        .call(
+            "cert.delete",
+            json!({"account": "u1", "name": "example.uz_le1"}),
+        )
+        .unwrap();
+    assert_eq!(r["deleted"], true);
+    for ext in ["crt", "crtca", "key"] {
+        assert!(
+            t.read(&format!("httpd-cert/u1/example.uz_le1.{ext}"))
+                .is_none()
+        );
+    }
+    let r = t
+        .call(
+            "cert.delete",
+            json!({"account": "u1", "name": "example.uz_le1"}),
+        )
+        .unwrap();
+    assert_eq!(r["deleted"], false);
+    assert_eq!(
+        t.code(
+            "cert.delete",
+            json!({"account": "u1", "name": "../../etc/x"})
+        ),
+        Code::Invalid
+    );
+}

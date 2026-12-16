@@ -272,3 +272,50 @@ fn write_private(path: &Path, data: &[u8]) -> Result<(), crate::proto::OpError> 
     }
     Ok(())
 }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeleteArgs {
+    pub account: String,
+    pub name: String,
+}
+
+impl<S: Sys> Ops<S> {
+    /// cert.delete: removes a certificate's files, unless a site of the account still
+    /// names them (the servers would no longer load).
+    pub fn cert_delete(&self, a: DeleteArgs) -> OpResult {
+        if !valid_file_name(&a.name) {
+            return Err(invalid("name: invalid certificate name"));
+        }
+        self.check_owner(&a.account)?;
+        let dir = Path::new(&self.cfg.web.cert_dir).join(&a.account);
+        let w = &self.cfg.web;
+        for vhosts in [&w.nginx_vhosts, &w.apache_vhosts] {
+            let Ok(list) = fs::read_dir(Path::new(vhosts).join(&a.account)) else {
+                continue;
+            };
+            for e in list.flatten() {
+                let text = fs::read_to_string(e.path()).unwrap_or_default();
+                if ["crt", "crtca", "key"]
+                    .iter()
+                    .any(|ext| text.contains(&format!("{}/{}.{ext}", dir.display(), a.name)))
+                {
+                    return Err(crate::proto::refused(format!(
+                        "{} is used by {}",
+                        a.name,
+                        e.file_name().to_string_lossy()
+                    )));
+                }
+            }
+        }
+        let mut deleted = false;
+        for ext in ["crt", "crtca", "key"] {
+            let p = dir.join(format!("{}.{ext}", a.name));
+            if fs::symlink_metadata(&p).is_ok() {
+                fs::remove_file(&p).map_err(|e| failed(format!("remove {}: {e}", p.display())))?;
+                deleted = true;
+            }
+        }
+        Ok(json!({"deleted": deleted}))
+    }
+}
