@@ -47,6 +47,8 @@ type config struct {
 	acmeInsecure                             bool   // a test CA's own TLS (Pebble); never in production
 	acmeNoProbe                              bool   // skip the reachability probe (a test CA that checks nothing)
 	homeBase                                 string // the parent of the account directories
+	// phpMyAdmin's address for the sign-in form of /mancgi/dbadmin
+	pmaURL string
 	// xosting.net extension: enabled when plansFile is set
 	xostingPlans, xostingResellers string
 }
@@ -60,7 +62,7 @@ func loadConfig() (config, error) {
 		acmeWebroot: env("ANVIS_ACME_WEBROOT", "/var/lib/anvis/acme-challenge"),
 		acmeKey:     env("ANVIS_ACME_ACCOUNT_KEY", "/var/lib/anvis/acme-account.key"),
 		acmeEmail:   os.Getenv("ANVIS_ACME_EMAIL"), acmeInsecure: os.Getenv("ANVIS_ACME_INSECURE") == "1",
-		acmeNoProbe:  os.Getenv("ANVIS_ACME_PROBE") == "off",
+		acmeNoProbe: os.Getenv("ANVIS_ACME_PROBE") == "off", pmaURL: os.Getenv("ANVIS_PHPMYADMIN_URL"),
 		xostingPlans: os.Getenv("ANVIS_XOSTING_PLANS"), xostingResellers: os.Getenv("ANVIS_XOSTING_RESELLERS")}
 	if c.siteIP != "" && net.ParseIP(c.siteIP) == nil {
 		return c, fmt.Errorf("ANVIS_SITE_IP: %q is not an IP address", c.siteIP)
@@ -125,6 +127,8 @@ func newMux(log *slog.Logger, st *store.Store, php *ispfuncs.PHPInventory, opts 
 
 	mux := http.NewServeMux()
 	mux.Handle("/ispmgr", compat)
+	// the previous panel's phpMyAdmin sign-in (the mobile panel's database page)
+	mux.Handle("/mancgi/dbadmin", &ispfuncs.DBAdmin{Funcs: funcs, PMAURL: o.pmaURL, Log: log.With("component", "dbadmin")})
 	mux.Handle("/", ui.Handler()) // the panel's own pages
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -158,6 +162,7 @@ type muxOptions struct {
 	siteIP     string
 	homeBase   string
 	xosting    *xosting.Ext
+	pmaURL     string
 }
 
 type muxOption func(*muxOptions)
@@ -174,16 +179,39 @@ func withCerts(w *certs.Worker) muxOption { return func(o *muxOptions) { o.certs
 
 func withXosting(x *xosting.Ext) muxOption { return func(o *muxOptions) { o.xosting = x } }
 
+func withPhpMyAdmin(url string) muxOption { return func(o *muxOptions) { o.pmaURL = url } }
+
+// sweepDBSessions drops expired phpMyAdmin users now and every ten minutes.
+func sweepDBSessions(cl *agent.Client, log *slog.Logger) func(context.Context) {
+	return func(ctx context.Context) {
+		t := time.NewTicker(10 * time.Minute)
+		defer t.Stop()
+		for {
+			if dropped, err := cl.SweepDBSessions(ctx, time.Now()); err != nil {
+				log.Warn("phpMyAdmin session sweep", "err", err)
+			} else if len(dropped) > 0 {
+				log.Info("phpMyAdmin sessions ended", "count", len(dropped))
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+			}
+		}
+	}
+}
+
 // options turns the configuration into mux options (the agent client, extensions) and
 // the background work to run with the server.
 func (c config) options() ([]muxOption, []func(context.Context), func(), error) {
-	opts := []muxOption{withSites(c.siteIP, c.homeBase)}
+	opts := []muxOption{withSites(c.siteIP, c.homeBase), withPhpMyAdmin(c.pmaURL)}
 	var background []func(context.Context)
 	cleanup := func() {}
 	if c.agentSocket != "" {
 		cl := &agent.Client{Socket: c.agentSocket}
 		opts = append(opts, withAgent(cl, c.quotaMount, c.rehash))
 		cleanup = cl.Close
+		background = append(background, sweepDBSessions(cl, slog.Default().With("component", "dbadmin")))
 		if c.acmeDir != "off" {
 			w, err := c.certWorker(cl)
 			if err != nil {
@@ -261,6 +289,7 @@ func main() {
 		os.Exit(2)
 	}
 	log := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: cfg.logLevel}))
+	slog.SetDefault(log)
 
 	st, err := store.Open(context.Background(), cfg.db)
 	if err != nil {

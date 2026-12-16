@@ -132,3 +132,11 @@ func TestACMESettings(t *testing.T) {
 		t.Error("ANVIS_ACME_PROBE=off ignored")
 	}
 }
+
+func TestDBAdminIsServedAndClosedWithoutASession(t *testing.T) {
+	w := httptest.NewRecorder()
+	testMux().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/mancgi/dbadmin?elid=a_b-%3EMySQL", nil))
+	if w.Code != http.StatusForbidden || w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+}
