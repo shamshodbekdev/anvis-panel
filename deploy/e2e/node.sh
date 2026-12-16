@@ -26,6 +26,6 @@ db.execute("INSERT INTO presets(name, level, limits) VALUES (?,?,?)", ("nano", 1
 db.execute("INSERT INTO presets(name, level, limits) VALUES (?,?,?)", ("pro", 16, json.dumps({"limit_quota": "20480", "limit_webdomains": "10", "limit_shell": "on"})))
 db.commit()
 PY
-ANVIS_DB=/var/lib/anvis/anvis.db ANVIS_AGENT_SOCKET=/run/anvis/agent.sock ANVIS_QUOTA_MOUNT=off \
+ANVIS_DB=/var/lib/anvis/anvis.db ANVIS_AGENT_SOCKET=/run/anvis/agent.sock ANVIS_QUOTA_MOUNT=off ANVIS_ACME_DIRECTORY=off \
 ANVIS_LISTEN=0.0.0.0:1600 ANVIS_ALLOW_PUBLIC_LISTEN=1 runuser -u anvis -- /usr/sbin/anvisd >/var/log/anvisd.log 2>&1 &
 sleep 1; touch /ready; sleep infinity

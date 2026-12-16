@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"flag"
 	"fmt"
@@ -18,7 +19,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/shamshodbekdev/anvis-panel/internal/acme"
 	"github.com/shamshodbekdev/anvis-panel/internal/agent"
+	"github.com/shamshodbekdev/anvis-panel/internal/certs"
 	"github.com/shamshodbekdev/anvis-panel/internal/compat/ispmgr"
 	"github.com/shamshodbekdev/anvis-panel/internal/ext/xosting"
 	"github.com/shamshodbekdev/anvis-panel/internal/ispfuncs"
@@ -37,7 +40,11 @@ type config struct {
 	quotaMount  string
 	rehash      bool   // re-hash legacy md5-crypt passwords at sign-in (after cut-over only)
 	siteIP      string // the address new sites listen on ("" = the node's default)
-	homeBase    string // the parent of the account directories
+	// Let's Encrypt: the CA's directory ("off" = no ordering), the challenge webroot nginx
+	// serves at /.well-known/acme-challenge/, the account key file and contact
+	acmeDir, acmeWebroot, acmeKey, acmeEmail string
+	acmeInsecure                             bool   // a test CA's own TLS (Pebble); never in production
+	homeBase                                 string // the parent of the account directories
 	// xosting.net extension: enabled when plansFile is set
 	xostingPlans, xostingResellers string
 }
@@ -47,6 +54,10 @@ func loadConfig() (config, error) {
 		agentSocket: os.Getenv("ANVIS_AGENT_SOCKET"), quotaMount: env("ANVIS_QUOTA_MOUNT", "/"),
 		rehash: os.Getenv("ANVIS_REHASH_LEGACY_PASSWORDS") == "1",
 		siteIP: os.Getenv("ANVIS_SITE_IP"), homeBase: env("ANVIS_HOME_BASE", "/var/www"),
+		acmeDir:     env("ANVIS_ACME_DIRECTORY", acme.LetsEncrypt),
+		acmeWebroot: env("ANVIS_ACME_WEBROOT", "/var/lib/anvis/acme-challenge"),
+		acmeKey:     env("ANVIS_ACME_ACCOUNT_KEY", "/var/lib/anvis/acme-account.key"),
+		acmeEmail:   os.Getenv("ANVIS_ACME_EMAIL"), acmeInsecure: os.Getenv("ANVIS_ACME_INSECURE") == "1",
 		xostingPlans: os.Getenv("ANVIS_XOSTING_PLANS"), xostingResellers: os.Getenv("ANVIS_XOSTING_RESELLERS")}
 	if c.siteIP != "" && net.ParseIP(c.siteIP) == nil {
 		return c, fmt.Errorf("ANVIS_SITE_IP: %q is not an IP address", c.siteIP)
@@ -55,6 +66,14 @@ func loadConfig() (config, error) {
 		return c, fmt.Errorf("ANVIS_HOME_BASE: %q must be an absolute path", c.homeBase)
 	}
 	c.homeBase = strings.TrimSuffix(c.homeBase, "/")
+	if c.acmeDir != "off" && !strings.HasPrefix(c.acmeDir, "https://") {
+		return c, fmt.Errorf("ANVIS_ACME_DIRECTORY: %q must be an https URL or off", c.acmeDir)
+	}
+	for k, v := range map[string]string{"ANVIS_ACME_WEBROOT": c.acmeWebroot, "ANVIS_ACME_ACCOUNT_KEY": c.acmeKey} {
+		if !strings.HasPrefix(v, "/") {
+			return c, fmt.Errorf("%s: %q must be an absolute path", k, v)
+		}
+	}
 	if err := c.logLevel.UnmarshalText([]byte(env("ANVIS_LOG_LEVEL", "info"))); err != nil {
 		return c, fmt.Errorf("ANVIS_LOG_LEVEL: %w", err)
 	}
@@ -91,6 +110,10 @@ func newMux(log *slog.Logger, st *store.Store, php *ispfuncs.PHPInventory, opts 
 	}
 	compat := ispmgr.NewServer(auth, log.With("component", "ispmgr"))
 	funcs.Register(compat)
+	if o.certs != nil {
+		o.certs.Store, o.certs.UseOnSite, o.certs.Log = st, funcs.UseCertificate, log.With("component", "certs")
+		funcs.Certs = o.certs
+	}
 	if o.xosting != nil {
 		o.xosting.Store, o.xosting.Agent, o.xosting.QuotaMount = st, funcs.Agent, o.quotaMount
 		o.xosting.Register(compat)
@@ -126,6 +149,7 @@ type muxOptions struct {
 	agent      ispfuncs.NodeAgent
 	quotaMount string
 	rehash     bool
+	certs      *certs.Worker
 	siteIP     string
 	homeBase   string
 	xosting    *xosting.Ext
@@ -141,29 +165,59 @@ func withSites(ip, homeBase string) muxOption {
 	return func(o *muxOptions) { o.siteIP, o.homeBase = ip, homeBase }
 }
 
+func withCerts(w *certs.Worker) muxOption { return func(o *muxOptions) { o.certs = w } }
+
 func withXosting(x *xosting.Ext) muxOption { return func(o *muxOptions) { o.xosting = x } }
 
-// options turns the configuration into mux options (the agent client, extensions).
-func (c config) options() ([]muxOption, func(), error) {
+// options turns the configuration into mux options (the agent client, extensions) and
+// the background work to run with the server.
+func (c config) options() ([]muxOption, []func(context.Context), func(), error) {
 	opts := []muxOption{withSites(c.siteIP, c.homeBase)}
+	var background []func(context.Context)
 	cleanup := func() {}
 	if c.agentSocket != "" {
 		cl := &agent.Client{Socket: c.agentSocket}
 		opts = append(opts, withAgent(cl, c.quotaMount, c.rehash))
 		cleanup = cl.Close
+		if c.acmeDir != "off" {
+			w, err := c.certWorker(cl)
+			if err != nil {
+				return nil, nil, cleanup, err
+			}
+			opts = append(opts, withCerts(w))
+			background = append(background, w.Run)
+		}
 	}
 	if c.xostingPlans != "" {
 		plans, err := xosting.LoadTSVFile(c.xostingPlans)
 		if err != nil {
-			return nil, cleanup, fmt.Errorf("xosting plans: %w", err)
+			return nil, nil, cleanup, fmt.Errorf("xosting plans: %w", err)
 		}
 		per, err := xosting.LoadTSVFile(c.xostingResellers)
 		if err != nil {
-			return nil, cleanup, fmt.Errorf("xosting resellers: %w", err)
+			return nil, nil, cleanup, fmt.Errorf("xosting resellers: %w", err)
 		}
 		opts = append(opts, withXosting(&xosting.Ext{Inodes: plans, PerGB: per}))
 	}
-	return opts, cleanup, nil
+	return opts, background, cleanup, nil
+}
+
+// certWorker: the Let's Encrypt worker, ordering through the challenge webroot and
+// installing through the agent.
+func (c config) certWorker(node certs.Node) (*certs.Worker, error) {
+	if fi, err := os.Stat(c.acmeWebroot); err != nil || !fi.IsDir() {
+		return nil, fmt.Errorf("ANVIS_ACME_WEBROOT %s: not a directory (create it, writable by anvisd, readable by nginx)", c.acmeWebroot)
+	}
+	webroot := acme.Webroot{Dir: c.acmeWebroot}
+	httpc := &http.Client{Timeout: time.Minute}
+	if c.acmeInsecure {
+		httpc.Transport = &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}
+	}
+	return &certs.Worker{
+		Issuer: &acme.Issuer{Directory: c.acmeDir, AccountKey: c.acmeKey, Email: c.acmeEmail, Challenges: webroot, HTTP: httpc},
+		Node:   node,
+		Probe:  certs.HTTPProbe(webroot, nil),
+	}, nil
 }
 
 func main() {
@@ -207,7 +261,7 @@ func main() {
 	defer st.Close()
 	php := ispfuncs.DiscoverPHP(context.Background())
 	log.Info("php builds", "count", len(php.List()))
-	opts, cleanup, err := cfg.options()
+	opts, background, cleanup, err := cfg.options()
 	if err != nil {
 		log.Error("configuration", "err", err)
 		os.Exit(2)
@@ -231,6 +285,9 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	for _, run := range background {
+		go run(ctx)
+	}
 
 	errc := make(chan error, 1)
 	go func() {

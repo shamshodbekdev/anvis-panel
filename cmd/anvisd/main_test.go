@@ -97,3 +97,34 @@ func TestSiteSettings(t *testing.T) {
 		}
 	}
 }
+
+func TestACMESettings(t *testing.T) {
+	t.Setenv("ANVIS_LISTEN", "127.0.0.1:1600")
+	for _, tc := range []struct {
+		dir, webroot string
+		ok           bool
+	}{
+		{"", "", true}, {"off", "", true}, {"https://pebble:14000/dir", "/srv/acme", true},
+		{"http://ca.example/dir", "", false}, {"", "relative/dir", false},
+	} {
+		t.Setenv("ANVIS_ACME_DIRECTORY", tc.dir)
+		t.Setenv("ANVIS_ACME_WEBROOT", tc.webroot)
+		c, err := loadConfig()
+		if (err == nil) != tc.ok {
+			t.Errorf("%q %q: %v", tc.dir, tc.webroot, err)
+		}
+		if err == nil && tc.dir == "" && c.acmeDir != "https://acme-v02.api.letsencrypt.org/directory" {
+			t.Errorf("default directory %q", c.acmeDir)
+		}
+	}
+	// the worker refuses a webroot that does not exist, at start-up rather than at the
+	// first order
+	c := config{acmeDir: "https://pebble:14000/dir", acmeWebroot: "/nonexistent/acme", acmeKey: "/tmp/k"}
+	if _, err := c.certWorker(nil); err == nil {
+		t.Error("missing webroot accepted")
+	}
+	c.acmeWebroot = t.TempDir()
+	if w, err := c.certWorker(nil); err != nil || w.Probe == nil || w.Issuer == nil {
+		t.Errorf("%v %v", w, err)
+	}
+}
