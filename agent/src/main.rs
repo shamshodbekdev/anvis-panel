@@ -15,8 +15,13 @@ mod web;
 use std::os::unix::fs::PermissionsExt;
 use std::sync::Arc;
 
-const USAGE: &str = "usage: anvis-agent [--socket PATH] [--socket-gid GID] [--allow-uid UID]... \
-[--node NAME] [--home-base DIR] [--web-group NAME] [--web-user NAME] [--max-in-flight N]";
+const USAGE: &str =
+    "usage: anvis-agent [render] [--socket PATH] [--socket-gid GID] [--allow-uid UID]... \
+[--node NAME] [--home-base DIR] [--web-group NAME] [--web-user NAME] [--max-in-flight N] \
+[--default-ip IP] [--backend-ip IP] [--backend-port N] [--dhparam FILE]
+
+anvis-agent render reads sites (a JSON array) on stdin and prints their nginx and Apache
+configuration as JSON, without root and without touching the system.";
 
 fn main() {
     let mut cfg = ops::Config::default();
@@ -24,8 +29,10 @@ fn main() {
     let mut socket_gid: Option<u32> = None;
     let mut allowed = vec![0u32];
     let mut max_in_flight = 16usize;
+    let mut web = web::WebConfig::default();
 
-    let mut it = std::env::args().skip(1);
+    let mut it = std::env::args().skip(1).peekable();
+    let render = it.next_if(|a| a == "render").is_some();
     while let Some(flag) = it.next() {
         let mut val = || {
             it.next()
@@ -36,7 +43,14 @@ fn main() {
             "--socket-gid" => socket_gid = Some(num(&val())),
             "--allow-uid" => allowed.push(num(&val())),
             "--node" => cfg.node = val(),
-            "--home-base" => cfg.home_base = val().into(),
+            "--home-base" => {
+                cfg.home_base = val().into();
+                web.home_base = cfg.home_base.display().to_string();
+            }
+            "--default-ip" => web.default_ip = ip(&val()),
+            "--backend-ip" => web.backend_ip = ip(&val()),
+            "--backend-port" => web.backend_port = num(&val()) as u16,
+            "--dhparam" => web.dhparam = Some(val()),
             "--web-group" => cfg.web_group = val(),
             "--web-user" => cfg.web_user = val(),
             "--max-in-flight" => max_in_flight = num(&val()) as usize,
@@ -46,6 +60,10 @@ fn main() {
             }
             _ => die(USAGE),
         }
+    }
+    if render {
+        render_stdin(&web);
+        return;
     }
     // SAFETY: geteuid has no preconditions.
     if unsafe { libc::geteuid() } != 0 {
@@ -74,6 +92,35 @@ fn main() {
         max_in_flight,
     ));
     srv.serve(listener);
+}
+
+/// `render`: sites in, configuration out; every site is validated first.
+fn render_stdin(web: &web::WebConfig) {
+    let mut input = String::new();
+    std::io::Read::read_to_string(&mut std::io::stdin(), &mut input)
+        .unwrap_or_else(|e| die(&format!("stdin: {e}")));
+    let sites: Vec<web::Site> =
+        serde_json::from_str(&input).unwrap_or_else(|e| die(&format!("sites: {e}")));
+    let mut out = Vec::new();
+    for site in &sites {
+        if let Err(e) = site.validate() {
+            die(&format!("{}: {}", site.name, e.message));
+        }
+        out.push(serde_json::json!({
+            "name": site.name,
+            "nginx": {"path": web::nginx::path(web, site), "text": web::nginx::render(web, site)},
+            "apache": web::apache::render(web, site)
+                .map(|t| serde_json::json!({"path": web::apache::path(web, site), "text": t})),
+        }));
+    }
+    println!("{}", serde_json::Value::Array(out));
+}
+
+fn ip(s: &str) -> String {
+    match s.parse::<std::net::IpAddr>() {
+        Ok(a) => a.to_string(),
+        Err(_) => die(&format!("not an IP address: {s}")),
+    }
 }
 
 fn num(s: &str) -> u32 {

@@ -2,7 +2,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X main.version=$(VERSION)
 GO_IMAGE := golang:1.27
 
-.PHONY: test build run fmt docker-test clean
+.PHONY: agent-render-check test build run fmt docker-test clean
 
 test:
 	@test -z "$$(gofmt -l .)" || { echo "gofmt needed:"; gofmt -l .; exit 1; }
@@ -36,6 +36,11 @@ agent-test: ## fmt check, clippy and unit tests of the Rust agent
 agent-build: ## static (musl) release binary of the agent
 	docker run --rm -v $(CURDIR)/agent:/src -w /src $(RUST_IMAGE) sh -c \
 	  'rustup target add x86_64-unknown-linux-musl >/dev/null 2>&1; apt-get update -qq && apt-get install -y -qq musl-tools >/dev/null; cargo build --release --target x86_64-unknown-linux-musl'
+
+agent-render-check: agent-build ## render every kind of site and check it with real nginx -t / httpd -t
+	docker run --rm -v $(CURDIR)/$(AGENT_BIN):/usr/sbin/anvis-agent:ro \
+	  -v $(CURDIR)/agent/tests/render_check.py:/rc.py:ro rockylinux:9 sh -c '\
+	  dnf -q -y install python3 nginx httpd openssl >/dev/null 2>&1 && python3 /rc.py'
 
 agent-it: agent-build ## integration test: the agent as root in a disposable Rocky Linux 9 container
 	docker run --rm -v $(CURDIR)/$(AGENT_BIN):/usr/sbin/anvis-agent:ro \
