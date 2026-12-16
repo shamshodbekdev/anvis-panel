@@ -538,3 +538,29 @@ func (f *Funcs) removeSites(ctx context.Context, account string) error {
 	}
 	return nil
 }
+
+// setAccountSites turns every site of an account on or off with the account. A retry
+// after a failure converges: sites already in the state are skipped.
+func (f *Funcs) setAccountSites(ctx context.Context, account string, active bool) error {
+	sites, err := f.Store.Sites(ctx, account)
+	if err != nil || len(sites) == 0 {
+		return err
+	}
+	sa, err := f.sites()
+	if err != nil {
+		return err
+	}
+	for _, st := range sites {
+		if st.Active == active {
+			continue
+		}
+		st.Active = active
+		if err := f.applySite(ctx, sa, st); err != nil {
+			return err
+		}
+		if _, err := f.Store.UpdateSite(ctx, st.Name, func(x *store.Site) error { x.Active = active; return nil }); err != nil {
+			return err
+		}
+	}
+	return nil
+}

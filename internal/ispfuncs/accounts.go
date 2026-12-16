@@ -344,6 +344,10 @@ func (f *Funcs) setActive(ctx context.Context, c *ispmgr.Call, active bool) (*is
 		if err == nil {
 			_, err = f.Store.UpdateAccount(ctx, a.Name, func(x *store.Account) error { x.Active = active; return nil })
 		}
+		if err == nil {
+			// as in the panel, the account's sites follow it (they show the disabled page)
+			err = f.setAccountSites(ctx, a.Name, active)
+		}
 		f.audit(ctx, c, action, a.Name, nil, err)
 		if err != nil {
 			return nil, agentError(err, "elid", a.Name)

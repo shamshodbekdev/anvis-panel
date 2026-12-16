@@ -434,6 +434,15 @@ func TestSuspendResume(t *testing.T) {
 	if !e.agent.user("uxs1").locked {
 		t.Error("not locked on the system")
 	}
+	// the sites follow the account, as in the panel
+	for _, n := range []string{"a.uz", "b.uz", "c.uz"} {
+		if st, _ := e.st.Site(ctx, n); st.Active {
+			t.Errorf("%s still active", n)
+		}
+	}
+	if e.mustSite(t, "a.uz").Active || e.mustSite(t, "c.uz").Active {
+		t.Error("sites still served")
+	}
 	if d := e.call(t, "uxs1:uxs1 pw", "webdomain", nil); d.Error == nil {
 		t.Error("a suspended account signed in")
 	}
@@ -446,6 +455,16 @@ func TestSuspendResume(t *testing.T) {
 	}
 	if d := e.call(t, "uxs1:uxs1 pw", "webdomain", nil); d.Error != nil {
 		t.Errorf("resumed account cannot sign in: %+v", d.Error)
+	}
+	for _, n := range []string{"a.uz", "b.uz", "c.uz"} {
+		if st, _ := e.st.Site(ctx, n); !st.Active || !e.mustSite(t, n).Active {
+			t.Errorf("%s not resumed", n)
+		}
+	}
+	applies := e.agent.callCount("web.apply")
+	e.call(t, admin(), "user.resume", url.Values{"elid": {"uxs1"}})
+	if e.agent.callCount("web.apply") != applies {
+		t.Error("resuming an active account rewrote its sites")
 	}
 	// group action, all or nothing
 	d := e.call(t, admin(), "user.suspend", url.Values{"elid": {"uxs1, ghost"}})
