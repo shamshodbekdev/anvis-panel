@@ -12,8 +12,8 @@ fails = 0
 def check(name, cond):
     global fails
     print(("PASS " if cond else "FAIL ") + name); fails += 0 if cond else 1
-def fetch(host, https=False):
-    """status and Location of GET / on the node for a site name"""
+def fetch(host, https=False, body=False):
+    """status and Location (or the body) of GET / on the node for a site name"""
     if https:
         ctx = ssl.create_default_context(); ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE
         conn = http.client.HTTPSConnection("anvis", 443, timeout=5, context=ctx)
@@ -22,7 +22,7 @@ def fetch(host, https=False):
     try:
         conn.request("GET", "/", headers={"Host": host})
         r = conn.getresponse()
-        return r.status, r.getheader("Location") or ""
+        return r.status, (r.read().decode(errors="replace") if body else r.getheader("Location") or "")
     except OSError as e:
         return 0, str(e)
     finally:
@@ -32,8 +32,8 @@ async def site_steps(c, u):
     await c.create_web_domain(d, u, "webmaster@" + d)
     check("create_web_domain", await c.web_domain_owner(d) == u)
     check("site_certificate: self-signed stand-in", await c.site_certificate(u, d) == d)
-    st, _ = fetch(d, https=True)
-    check(f"HTTPS answers from the new host ({st})", st in (200, 403))
+    st, text = fetch(d, https=True, body=True)
+    check(f"HTTPS answers from the new host ({st})", st in (200, 403) and "site disabled" not in text)
     st, _ = fetch("www." + d)
     check(f"HTTP answers before the redirect ({st})", st in (200, 403))
     await c.redirect_to_https(u, d)
@@ -47,6 +47,12 @@ async def site_steps(c, u):
         await c.use_certificate(u, d, "nosuchcert"); check("unknown certificate refused", False)
     except ISPManagerError as e:
         check("unknown certificate -> value", e.code == "value")
+    await c.suspend_user(u)
+    st, text = fetch(d, https=True, body=True)
+    check(f"suspended account: its site serves the disabled page ({st})", st == 403 and "site disabled" in text)
+    await c.resume_user(u)
+    st, loc = fetch(d)
+    check(f"resumed account: its site is back ({st})", st == 301)
     return d
 async def main():
     c = ISPManagerClient("http://anvis:1600", "billing", os.environ["STAFF_PW"])
