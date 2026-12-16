@@ -466,11 +466,22 @@ func (f *Funcs) dbList(ctx context.Context, c *ispmgr.Call) (*ispmgr.Doc, error)
 	if err != nil {
 		return nil, err
 	}
+	grants, err := f.Store.DBGrants(ctx, mysqlServer, c.Acting.Name)
+	if err != nil {
+		return nil, err
+	}
+	// sizes come from the server itself; without the node the list still answers
+	var sizes map[string]uint64
+	if da, err := f.dbAgent(); err == nil && len(dbs) > 0 {
+		sizes, _ = da.DBSizes(ctx, c.Acting.Name)
+	}
 	rows := make([]ispmgr.Elem, 0, len(dbs))
 	for _, d := range dbs {
 		rows = append(rows, ispmgr.Elem{
 			{Key: "name", Val: s(d.Name)}, {Key: "pair", Val: s(d.Name + "->" + d.Server)},
-			{Key: "server", Val: s(d.Server)},
+			{Key: "server", Val: s(d.Server)}, {Key: "server_host", Val: s("localhost")},
+			{Key: "size", Val: num(float64(sizes[d.Name]) / (1 << 20))},
+			{Key: "user_count", Val: s(strconv.Itoa(len(grants[d.Name])))},
 		})
 	}
 	return ispmgr.List("db", rows), nil

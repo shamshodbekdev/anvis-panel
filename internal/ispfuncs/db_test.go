@@ -47,6 +47,15 @@ func TestDatabasesAsTheMobilePanelCallsThem(t *testing.T) {
 	if pair != "uxs1_shop->MySQL" {
 		t.Fatalf("pair %q in %+v", pair, list.Elem)
 	}
+	for _, r := range list.Elem {
+		if strings.Contains(string(r["name"]), "uxs1_shop") && (!strings.Contains(string(r["user_count"]), `"1"`) ||
+			!strings.Contains(string(r["server_host"]), "localhost")) {
+			t.Errorf("%v", r)
+		}
+		if strings.Contains(string(r["name"]), "uxs1_wp") && !strings.Contains(string(r["size"]), `"5"`) {
+			t.Errorf("size from the node: %s", r["size"])
+		}
+	}
 	// dbPassword: the users of the database, then db.users.edit with plid and elid
 	users := su("db.users", url.Values{"elid": {pair}})
 	if len(users.Elem) != 1 || !strings.Contains(string(users.Elem[0]["name"]), "uxs1_shop") {
