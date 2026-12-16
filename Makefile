@@ -2,7 +2,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X main.version=$(VERSION)
 GO_IMAGE := golang:1.27
 
-.PHONY: agent-render-check agent-web-it test build run fmt docker-test clean
+.PHONY: agent-render-check agent-web-it agent-mail-it test build run fmt docker-test clean
 
 test:
 	@test -z "$$(gofmt -l .)" || { echo "gofmt needed:"; gofmt -l .; exit 1; }
@@ -46,6 +46,12 @@ agent-web-it: agent-build ## web operations with real nginx + Apache, as root, i
 	docker run --rm -v $(CURDIR)/$(AGENT_BIN):/usr/sbin/anvis-agent:ro \
 	  -v $(CURDIR)/agent/tests/web_it.py:/wit.py:ro rockylinux:9 sh -c '\
 	  dnf -q -y install python3 nginx httpd openssl procps-ng util-linux >/dev/null 2>&1 && python3 /wit.py'
+
+agent-mail-it: agent-build ## mail, FTP and MySQL operations with real exim, Dovecot, proftpd and MySQL 8, as root, in a Rocky Linux 9 container
+	docker run --rm -v $(CURDIR)/$(AGENT_BIN):/usr/sbin/anvis-agent:ro \
+	  -v $(CURDIR)/agent/tests/mail_it.py:/mit.py:ro rockylinux:9 sh -c '\
+	  dnf -q -y install epel-release dnf-plugins-core >/dev/null 2>&1 && dnf config-manager --set-enabled crb && dnf -q -y install --allowerasing python3 procps-ng util-linux openssl curl \
+	    mysql-server dovecot exim proftpd libcap >/dev/null 2>&1 && setcap -r /usr/libexec/mysqld && python3 /mit.py'
 
 agent-it: agent-build ## integration test: the agent as root in a disposable Rocky Linux 9 container
 	docker run --rm -v $(CURDIR)/$(AGENT_BIN):/usr/sbin/anvis-agent:ro \
