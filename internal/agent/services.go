@@ -1,6 +1,9 @@
 package agent
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 // The account's mail, FTP and MySQL objects on its node. Only password hashes travel
 // (internal/pwhash makes them); every name is checked again by the agent.
@@ -125,4 +128,20 @@ func (c *Client) DBSizes(ctx context.Context, account string) (map[string]uint64
 	out := map[string]uint64{}
 	err := c.Call(ctx, "db.sizes", map[string]any{"account": account}, &out)
 	return out, err
+}
+
+// OpenDBSession makes a short-lived MySQL user for phpMyAdmin: name is
+// <account>_S + the expiry (8 upper-case hex, Unix seconds) + 4 random hex digits,
+// hash the mysql_native_password hash of a one-time password.
+func (c *Client) OpenDBSession(ctx context.Context, account, name, hash, db string) error {
+	return c.Call(ctx, "db.session.open", map[string]any{"account": account, "name": name, "hash": hash, "db": db}, nil)
+}
+
+// SweepDBSessions drops the session users that expired before the given time.
+func (c *Client) SweepDBSessions(ctx context.Context, before time.Time) ([]string, error) {
+	var out struct {
+		Dropped []string `json:"dropped"`
+	}
+	err := c.Call(ctx, "db.session.sweep", map[string]any{"before": before.Unix()}, &out)
+	return out.Dropped, err
 }

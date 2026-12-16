@@ -226,6 +226,8 @@ func TestServiceHelpersSendTheOperationsFields(t *testing.T) {
 			return map[string]any{"mysql_users": []string{"u1_a"}, "killed": 2, "governor": true}, nil
 		case "db.sizes":
 			return map[string]any{"u1_a": 4096}, nil
+		case "db.session.sweep":
+			return map[string]any{"dropped": []string{"u1_S00000001ABCD"}}, nil
 		}
 		return map[string]any{}, nil
 	})
@@ -267,6 +269,9 @@ func TestServiceHelpersSendTheOperationsFields(t *testing.T) {
 	must(err)
 	sizes, err := c.DBSizes(ctx, "u1")
 	must(err)
+	must(c.OpenDBSession(ctx, "u1", "u1_S00000001ABCD", "*00", "u1_a"))
+	swept, err := c.SweepDBSessions(ctx, time.Unix(2, 0))
+	must(err)
 	for op, want := range map[string]string{
 		"mail.domain.set":    "account,catchall,name",
 		"mail.domain.remove": "account,name",
@@ -282,10 +287,15 @@ func TestServiceHelpersSendTheOperationsFields(t *testing.T) {
 		"db.suspend":         "account,suspended",
 		"db.release":         "account",
 		"db.sizes":           "account",
+		"db.session.open":    "account,db,hash,name",
+		"db.session.sweep":   "before",
 	} {
 		if k := keys(op); k != want {
 			t.Errorf("%s sent %s, want %s", op, k, want)
 		}
+	}
+	if a, _ := got.Load("db.session.sweep"); a.(map[string]any)["before"] != float64(2) || len(swept) != 1 {
+		t.Errorf("sweep %v %v", a, swept)
 	}
 	if d.Selector != "dkim" || rel.Killed != 2 || !rel.Governor || sizes["u1_a"] != 4096 {
 		t.Errorf("%+v %+v %v", d, rel, sizes)
