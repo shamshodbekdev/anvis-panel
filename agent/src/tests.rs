@@ -212,6 +212,10 @@ fn setup() -> T {
             reload_delay_ms: 0,
             ..Default::default()
         },
+        ftp: crate::ftp::FtpConfig {
+            passwd: p("proftpd.passwd"),
+            ..Default::default()
+        },
         mail: crate::mail::MailConfig {
             exim_dir: p("exim"),
             dovecot_passwd: p("dovecot.passwd"),
@@ -1572,4 +1576,90 @@ fn dkim_txt_file_matches_the_previous_panel_layout() {
     assert_eq!(chunks, [25, 252, 142]);
     assert!(f.ends_with("\" )  ; ----- DKIM key dkim for x.uz\n"));
     assert_eq!(f.lines().count(), 3);
+}
+
+// ---- FTP -----------------------------------------------------------------------------
+
+const CRYPT: &str = "$6$abcdefgh12345678$iPLcTpgl8YofRbmz6jK/iCTAv/JkRqPJIM5iHOikJPdAqIbBGLvr98AlYe3bATn6Iwh11X9AKNc8ZneZxcVqq0";
+
+#[test]
+fn ftp_user_lines_match_the_previous_panel() {
+    let t = mail_setup();
+    let data = t.dir.path().join("u1/data").display().to_string();
+    t.call(
+        "ftp.user.set",
+        json!({"account": "u1", "name": "ft1", "hash": CRYPT, "home": "/www"}),
+    )
+    .unwrap();
+    assert_eq!(
+        read(&t, "proftpd.passwd"),
+        format!("ft1:{CRYPT}:1001:1001::{data}/www:/bin/false\n")
+    );
+    assert_eq!(t.mode("proftpd.passwd"), 0o640);
+    assert!(
+        t.dir.path().join("u1/data/www").is_dir(),
+        "home made as the account"
+    );
+    t.call(
+        "ftp.user.set",
+        json!({"account": "u1", "name": "ft2", "hash": CRYPT, "home": "/"}),
+    )
+    .unwrap();
+    assert!(
+        read(&t, "proftpd.passwd").contains(&format!("ft2:{CRYPT}:1001:1001::{data}:/bin/false\n"))
+    );
+    // suspended: no line; resumed: back
+    t.call(
+        "ftp.user.set",
+        json!({"account": "u1", "name": "ft1", "hash": CRYPT, "home": "/www", "suspended": true}),
+    )
+    .unwrap();
+    assert!(!read(&t, "proftpd.passwd").contains("ft1:"));
+    t.call(
+        "ftp.user.set",
+        json!({"account": "u1", "name": "ft1", "hash": CRYPT, "home": "/www"}),
+    )
+    .unwrap();
+    t.call("ftp.user.remove", json!({"account": "u1", "name": "ft1"}))
+        .unwrap();
+    assert!(!read(&t, "proftpd.passwd").contains("ft1:"));
+    assert!(read(&t, "proftpd.passwd").contains("ft2:"));
+}
+
+#[test]
+fn ftp_refuses_other_accounts_users_and_bad_values() {
+    let t = mail_setup();
+    t.call("account.ensure", json!({"name": "u2"})).unwrap();
+    t.call(
+        "ftp.user.set",
+        json!({"account": "u1", "name": "ft1", "hash": CRYPT, "home": "/"}),
+    )
+    .unwrap();
+    let set = |acct: &str, name: &str, hash: &str, home: &str| {
+        t.call(
+            "ftp.user.set",
+            json!({"account": acct, "name": name, "hash": hash, "home": home}),
+        )
+        .map(|_| ())
+        .map_err(|e| e.code)
+    };
+    assert_eq!(
+        set("u2", "ft1", CRYPT, "/"),
+        Err(Code::Refused),
+        "another account's user"
+    );
+    // removing as another account leaves it alone
+    t.call("ftp.user.remove", json!({"account": "u2", "name": "ft1"}))
+        .unwrap();
+    assert!(read(&t, "proftpd.passwd").contains("ft1:"));
+    assert_eq!(set("u1", "Ft1", CRYPT, "/"), Err(Code::Invalid));
+    assert_eq!(set("u1", "x", CRYPT, "/"), Err(Code::Invalid));
+    assert_eq!(set("u1", "ft3", "plain", "/"), Err(Code::Invalid));
+    assert_eq!(set("u1", "ft3", "$6$a:b", "/"), Err(Code::Invalid));
+    assert_eq!(set("u1", "ft3", CRYPT, "/../u2"), Err(Code::Invalid));
+    assert_eq!(set("u1", "ft3", CRYPT, "/www/../../u2"), Err(Code::Invalid));
+    assert_eq!(set("u1", "ft3", CRYPT, "/www:x"), Err(Code::Invalid));
+    assert_eq!(set("root", "ft3", CRYPT, "/"), Err(Code::Refused));
+    assert_eq!(set("u1", "ft3", CRYPT, "./www/./a"), Ok(()));
+    assert!(read(&t, "proftpd.passwd").contains("/u1/data/www/a:/bin/false"));
 }

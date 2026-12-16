@@ -5,6 +5,7 @@
 //! talks to it over a unix socket; only the uids given with `--allow-uid` may connect.
 //! There is no "run this command" operation, and no argument ever reaches a shell.
 
+mod ftp;
 mod mail;
 mod maps;
 mod ops;

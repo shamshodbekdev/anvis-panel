@@ -29,6 +29,7 @@ pub struct Config {
     pub protected: Vec<String>,
     pub web: crate::web::WebConfig,
     pub mail: crate::mail::MailConfig,
+    pub ftp: crate::ftp::FtpConfig,
 }
 
 impl Default for Config {
@@ -78,6 +79,7 @@ impl Default for Config {
             .collect(),
             web: crate::web::WebConfig::default(),
             mail: crate::mail::MailConfig::default(),
+            ftp: crate::ftp::FtpConfig::default(),
         }
     }
 }
@@ -134,6 +136,8 @@ impl<S: Sys> Ops<S> {
             "cert.delete" => self.cert_delete(args(a)?),
             "mail.domain.set" => self.mail_domain_set(args(a)?),
             "mail.domain.remove" => self.mail_domain_remove(args(a)?),
+            "ftp.user.set" => self.ftp_user_set(args(a)?),
+            "ftp.user.remove" => self.ftp_user_remove(args(a)?),
             "mail.dkim" => self.mail_dkim(args(a)?),
             "mail.box.set" => self.mail_box_set(args(a)?),
             "mail.box.remove" => self.mail_box_remove(args(a)?),
