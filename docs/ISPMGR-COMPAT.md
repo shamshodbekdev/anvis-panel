@@ -180,7 +180,32 @@ still learns that its site exists. Differences kept on purpose:
   uploads, instead of a page that advertises the panel;
 - the DNS zone the panel creates with the site comes with the DNS milestone (5);
 - `user.delete` removes the account's sites (configuration, records, node logs) and its
-  certificate directory; an account with mail, databases or zones is still refused untouched.
+  certificate directory; an account with mail, databases or zones is still refused untouched;
+- `user.suspend` turns every site of the account off and `user.resume` back on, as the live panel
+  shows them (all sites of suspended accounts are inactive and serve the disabled page).
+
+### Certificates (milestone 4)
+
+`letsencrypt.generate` records an order and answers at once; a worker in `anvisd` issues it
+(`internal/certs`) and the clients poll `sslcert`, as with the previous panel:
+
+| State | `sslcert` row |
+|---|---|
+| ordered, or retrying | `type` `ssl_selfsigned`, `letsencrypt_processing=on`; `letsencrypt_has_error=on` once a try failed |
+| issued | `type` `ssl_existing`, `letsencrypt=on`, `valid_after` = end date; with `enable_cert=on` already on the site |
+| given up | `letsencrypt_failed=on` (a failed renewal keeps the issued certificate) |
+
+Before the CA is asked, every name is probed over HTTP through the challenge webroot, so names
+not pointed at the server yet cost nothing of Let's Encrypt's failed-validation quota (they wait,
+and are given up after three days). Refusals of the CA back off 15 min → 12 h, then fail.
+Renewals start 30 days before the end. Certificate names follow the panel: `<site>_le<N>`.
+Files as on the live nodes: `.crt` (certificate), `.crtca` (with the chain), `.key`, 0600 root.
+
+`sslcert.setcrt` uploads a certificate (the node checks that the key belongs to it);
+`sslcert.delete` refuses a certificate a site serves (the node checks it too).
+
+Verified: the ACME client against Pebble in CI (`make acme-it`), and end to end (`make e2e`) the
+hosting service ordering through Pebble, validated over HTTP by the node's real nginx.
 
 Verified end to end (`make e2e`): the hosting service's own client drives `anvisd` and the Rust
 agent on a real Rocky Linux 9 system through create → sign-in → password → plan change →
