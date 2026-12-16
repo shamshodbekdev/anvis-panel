@@ -108,9 +108,13 @@ got = curl("a.example.uz", "/index.html")
 check("resumed", got[0].startswith("200"), f"{r} {got[0]} {got[1][:80]}")
 
 # ---- TLS ----
-os.makedirs("/var/www/httpd-cert/u1", exist_ok=True)
-sh("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=a.example.uz",
-   "-keyout", "/var/www/httpd-cert/u1/a.example.uz.key", "-out", "/var/www/httpd-cert/u1/a.example.uz.crt")
+r = call("cert.selfsigned", account="u1", name="a.example.uz", names=["a.example.uz", "www.a.example.uz"])
+check("self-signed certificate", r.get("ok") and r["result"]["created"], r)
+key = "/var/www/httpd-cert/u1/a.example.uz.key"
+check("key 0600 root", oct(os.stat(key).st_mode & 0o777) == "0o600" and os.stat(key).st_uid == 0)
+txt = sh("openssl", "x509", "-in", "/var/www/httpd-cert/u1/a.example.uz.crt", "-noout", "-subject", "-ext", "subjectAltName").stdout
+check("certificate names", "CN=a.example.uz" in txt.replace(" = ", "=") and "DNS:www.a.example.uz" in txt, txt)
+check("existing certificate kept", call("cert.selfsigned", account="u1", name="a.example.uz", names=["a.example.uz"])["result"]["created"] is False)
 r = call("web.apply", site=site("a.example.uz", tls={"cert": "a.example.uz", "chain": True},
                                 https_redirect=True, hsts=True))
 check("apply with TLS (.crt chosen: no chain file)", r.get("ok"), r)

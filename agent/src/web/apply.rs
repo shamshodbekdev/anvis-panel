@@ -315,7 +315,7 @@ impl<S: Sys> Ops<S> {
     }
 
     /// The site belongs to an existing ordinary account.
-    fn check_owner(&self, account: &str) -> Result<(), OpError> {
+    pub(crate) fn check_owner(&self, account: &str) -> Result<(), OpError> {
         match self.sys.user(account) {
             None => Err(not_found(format!("no account {account}"))),
             Some(u)

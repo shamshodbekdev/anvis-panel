@@ -127,6 +127,7 @@ impl<S: Sys> Ops<S> {
             "quota.get" => self.quota_get(args(a)?),
             "web.apply" => self.web_apply(args(a)?),
             "web.remove" => self.web_remove(args(a)?),
+            "cert.selfsigned" => self.cert_selfsigned(args(a)?),
             _ => Err(OpError::new(
                 Code::Unsupported,
                 format!("unknown operation {op}"),

@@ -115,6 +115,11 @@ impl Sys for Fake {
             }
             "/usr/bin/pkill" => return Err(failed("pkill exited with exit status: 1")),
             "/usr/sbin/nginx" | "/usr/sbin/httpd" => {}
+            "/usr/bin/openssl" => {
+                let at = |flag: &str| argv[argv.iter().position(|a| *a == flag).unwrap() + 1];
+                std::fs::write(at("-keyout"), "KEY").unwrap();
+                std::fs::write(at("-out"), "CRT").unwrap();
+            }
             "/usr/sbin/runuser" => match argv[4] {
                 // runuser -u <account> -- /usr/bin/mkdir -p -- <dir>
                 "/usr/bin/mkdir" => std::fs::create_dir_all(&last).unwrap(),
@@ -1028,5 +1033,51 @@ fn web_reload_waits_for_the_new_configuration() {
         e.message.contains("did not start new workers"),
         "{}",
         e.message
+    );
+}
+
+#[test]
+fn cert_selfsigned() {
+    let t = web_setup();
+    let args = json!({"account": "u1", "name": "new.uz", "names": ["new.uz", "www.new.uz"]});
+    assert_eq!(
+        t.call("cert.selfsigned", args.clone()).unwrap()["created"],
+        true
+    );
+    assert_eq!(t.mode("httpd-cert/u1/new.uz.key"), 0o600);
+    assert_eq!(t.mode("httpd-cert/u1/new.uz.crt"), 0o600);
+    let cmd = t.ops.sys.st().commands.last().unwrap().clone();
+    assert!(
+        cmd.contains("-subj /CN=new.uz")
+            && cmd.contains("subjectAltName=DNS:new.uz,DNS:www.new.uz"),
+        "{cmd}"
+    );
+    // an existing certificate is kept
+    assert_eq!(t.call("cert.selfsigned", args).unwrap()["created"], false);
+    assert_eq!(t.count("/usr/bin/openssl"), 1);
+    // nothing half-made when openssl fails
+    t.ops.sys.st().fail_next = Some("openssl".into());
+    let bad = json!({"account": "u1", "name": "b.uz", "names": ["b.uz"]});
+    assert_eq!(t.code("cert.selfsigned", bad), Code::Failed);
+    let left: Vec<_> = std::fs::read_dir(t.dir.path().join("httpd-cert/u1"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .filter(|n| n.starts_with("b.uz") || n.starts_with(".b.uz"))
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+    for bad in [
+        json!({"account": "u1", "name": "../x", "names": ["a.uz"]}),
+        json!({"account": "u1", "name": "a.uz", "names": []}),
+        json!({"account": "u1", "name": "a.uz", "names": ["a.uz -x"]}),
+        json!({"account": "u1", "name": "a.uz", "names": ["a.uz"], "days": 0}),
+    ] {
+        assert_eq!(t.code("cert.selfsigned", bad), Code::Invalid);
+    }
+    assert_eq!(
+        t.code(
+            "cert.selfsigned",
+            json!({"account": "root", "name": "a.uz", "names": ["a.uz"]})
+        ),
+        Code::Refused
     );
 }

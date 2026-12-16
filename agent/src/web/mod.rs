@@ -8,6 +8,7 @@
 
 pub mod apache;
 pub mod apply;
+pub mod cert;
 pub mod nginx;
 
 use crate::ops::valid_name;
@@ -137,6 +138,7 @@ pub struct WebConfig {
     /// The Apache program; none on nodes that serve PHP without Apache.
     pub apache: Option<String>,
     pub runuser: String,
+    pub openssl: String,
     pub nginx_pid: String,
     pub apache_pid: String,
     /// How long a reload waits for other changes to share it.
@@ -164,6 +166,7 @@ impl Default for WebConfig {
             nginx: "/usr/sbin/nginx".into(),
             apache: Some("/usr/sbin/httpd".into()),
             runuser: "/usr/sbin/runuser".into(),
+            openssl: "/usr/bin/openssl".into(),
             nginx_pid: "/run/nginx.pid".into(),
             apache_pid: "/run/httpd/httpd.pid".into(),
             reload_delay_ms: 200,
