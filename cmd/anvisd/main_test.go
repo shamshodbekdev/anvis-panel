@@ -127,4 +127,8 @@ func TestACMESettings(t *testing.T) {
 	if w, err := c.certWorker(nil); err != nil || w.Probe == nil || w.Issuer == nil {
 		t.Errorf("%v %v", w, err)
 	}
+	c.acmeNoProbe = true
+	if w, _ := c.certWorker(nil); w.Probe != nil {
+		t.Error("ANVIS_ACME_PROBE=off ignored")
+	}
 }

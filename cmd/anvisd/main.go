@@ -59,6 +59,7 @@ func loadConfig() (config, error) {
 		acmeWebroot: env("ANVIS_ACME_WEBROOT", "/var/lib/anvis/acme-challenge"),
 		acmeKey:     env("ANVIS_ACME_ACCOUNT_KEY", "/var/lib/anvis/acme-account.key"),
 		acmeEmail:   os.Getenv("ANVIS_ACME_EMAIL"), acmeInsecure: os.Getenv("ANVIS_ACME_INSECURE") == "1",
+		acmeNoProbe:  os.Getenv("ANVIS_ACME_PROBE") == "off",
 		xostingPlans: os.Getenv("ANVIS_XOSTING_PLANS"), xostingResellers: os.Getenv("ANVIS_XOSTING_RESELLERS")}
 	if c.siteIP != "" && net.ParseIP(c.siteIP) == nil {
 		return c, fmt.Errorf("ANVIS_SITE_IP: %q is not an IP address", c.siteIP)
@@ -216,11 +217,15 @@ func (c config) certWorker(node certs.Node) (*certs.Worker, error) {
 	if c.acmeInsecure {
 		httpc.Transport = &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}
 	}
-	return &certs.Worker{
+	w := &certs.Worker{
 		Issuer: &acme.Issuer{Directory: c.acmeDir, AccountKey: c.acmeKey, Email: c.acmeEmail, Challenges: webroot, HTTP: httpc},
 		Node:   node,
 		Probe:  certs.HTTPProbe(webroot, nil),
-	}, nil
+	}
+	if c.acmeNoProbe {
+		w.Probe = nil
+	}
+	return w, nil
 }
 
 func main() {
