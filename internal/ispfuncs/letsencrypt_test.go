@@ -8,6 +8,7 @@ import (
 
 	"github.com/shamshodbekdev/anvis-panel/internal/acme"
 	"github.com/shamshodbekdev/anvis-panel/internal/certs"
+	"github.com/shamshodbekdev/anvis-panel/internal/store"
 )
 
 type fakeIssuer struct{ names [][]string }
@@ -121,4 +122,8 @@ func TestLetsEncryptRefusals(t *testing.T) {
 	if err != nil || o.Names != "a.uz" || o.Site != "" || o.KeyLen != 2048 {
 		t.Fatalf("%+v %v", o, err)
 	}
+}
+
+func storeOrder(account, name string) store.CertOrder {
+	return store.CertOrder{Account: account, Name: name, Names: "a.uz", KeyLen: 2048}
 }

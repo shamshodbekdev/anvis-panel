@@ -89,6 +89,17 @@ func (f *fakeAgent) InstallCert(_ context.Context, account, name string, cert, c
 	return true, nil
 }
 
+func (f *fakeAgent) DeleteCert(_ context.Context, account, name string) (bool, error) {
+	if err := f.note("cert.delete", name); err != nil {
+		return false, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	_, had := f.certs[account+"/"+name]
+	delete(f.certs, account+"/"+name)
+	return had, nil
+}
+
 func (f *fakeAgent) site(name string) (web.Site, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
