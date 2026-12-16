@@ -370,15 +370,20 @@ func (f *Funcs) userDelete(ctx context.Context, c *ispmgr.Call) (*ispmgr.Doc, er
 		if !mayManage(c.Acting, a) {
 			return nil, ispmgr.ErrAccess("user")
 		}
-		// sites, mail, databases and zones are removed with their own milestones; until
-		// then an account that still has them is not removed (nothing is left half-done)
+		// sites go with the account; mail, databases and zones are removed with their own
+		// milestones, and until then an account that still has them is not touched at all
 		res, err := f.Store.AccountResources(ctx, n)
 		if err != nil {
 			return nil, err
 		}
+		delete(res, "sites")
 		if len(res) > 0 {
 			err := &ispmgr.Error{Type: ispmgr.TypeError, Object: "user", Value: n,
 				Msg: fmt.Sprintf("The account %s still has %s; they cannot be removed by this version yet", n, describe(res))}
+			f.audit(ctx, c, "user.delete", n, nil, err)
+			return nil, err
+		}
+		if err := f.removeSites(ctx, n); err != nil {
 			f.audit(ctx, c, "user.delete", n, nil, err)
 			return nil, err
 		}

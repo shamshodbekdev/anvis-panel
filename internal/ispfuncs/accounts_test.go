@@ -483,7 +483,36 @@ func TestDelete(t *testing.T) {
 		t.Errorf("account with sites: %s", errOf(d))
 	}
 	if e.agent.user("uxs1") == nil {
-		t.Error("the system user of an account with sites was removed")
+		t.Error("the system user of an account with a database was removed")
+	}
+	if n := e.agent.callCount("web.remove"); n != 0 {
+		t.Errorf("a refused delete removed %d sites", n)
+	}
+	// sites go with their account
+	e.call(t, admin(), "user.edit", url.Values{"sok": {"ok"}, "name": {"uxs8"}, "passwd": {"pw"}, "preset": {"empty"}})
+	for _, s := range []string{"s1.uz", "s2.uz"} {
+		if d := e.call(t, admin(), "webdomain.edit", url.Values{"sok": {"ok"}, "name": {s}, "owner": {"uxs8"}}); d.Error != nil {
+			t.Fatal(errOf(d))
+		}
+	}
+	if d := e.call(t, admin(), "user.delete", url.Values{"elid": {"uxs8"}}); d.Error != nil {
+		t.Fatal(errOf(d))
+	}
+	if _, ok := e.agent.site("s1.uz"); ok || e.agent.callCount("web.remove") != 2 || e.agent.user("uxs8") != nil {
+		t.Error("sites or user left on the node")
+	}
+	if _, err := e.st.SiteFor(ctx, "www.s2.uz"); !errors.Is(err, store.ErrNotFound) {
+		t.Error("site records left")
+	}
+	// a site the node will not remove keeps the account
+	e.call(t, admin(), "user.edit", url.Values{"sok": {"ok"}, "name": {"uxs7"}, "passwd": {"pw"}, "preset": {"empty"}})
+	e.call(t, admin(), "webdomain.edit", url.Values{"sok": {"ok"}, "name": {"s3.uz"}, "owner": {"uxs7"}})
+	e.agent.failNext = "web.remove:failed"
+	if d := e.call(t, admin(), "user.delete", url.Values{"elid": {"uxs7"}}); errOf(d) == "" {
+		t.Fatal("no error")
+	}
+	if e.agent.user("uxs7") == nil {
+		t.Error("account removed while its site stayed")
 	}
 }
 

@@ -520,3 +520,21 @@ func (f *Funcs) removeSite(ctx context.Context, sa SiteAgent, st store.Site) err
 	_, err := f.Store.DeleteSite(ctx, st.Name)
 	return err
 }
+
+// removeSites takes every site of an account off its node (the account is being removed).
+func (f *Funcs) removeSites(ctx context.Context, account string) error {
+	sites, err := f.Store.Sites(ctx, account)
+	if err != nil || len(sites) == 0 {
+		return err
+	}
+	sa, err := f.sites()
+	if err != nil {
+		return err
+	}
+	for _, st := range sites {
+		if err := f.removeSite(ctx, sa, st); err != nil {
+			return err
+		}
+	}
+	return nil
+}
