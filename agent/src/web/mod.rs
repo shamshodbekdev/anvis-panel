@@ -55,7 +55,8 @@ pub struct Site {
     /// File extensions nginx serves itself (regex atoms such as "jpe?g", "bz2?").
     #[serde(default)]
     pub static_ext: Vec<String>,
-    /// Rate limit for this site: requests per second per client (nginx limit_req).
+    /// Rate limit for dynamic requests, per client: one of RATE_TIERS requests per second
+    /// (each tier is a limit_req zone the node defines once).
     #[serde(default)]
     pub rate_limit: Option<u32>,
 }
@@ -104,6 +105,10 @@ pub enum WwwRedirect {
     /// <name> → www.<name>
     ToWww,
 }
+
+/// Requests per second a site's rate limit may be set to: nginx needs a zone per rate,
+/// declared once per node (see nginx::limit_zones).
+pub const RATE_TIERS: &[u32] = &[5, 10, 25, 50, 100, 250];
 
 /// Node-wide settings the templates need.
 #[derive(Debug, Clone)]
@@ -302,9 +307,9 @@ impl Site {
             return Err(invalid("static_ext: letters, digits and '?' only"));
         }
         if let Some(r) = self.rate_limit
-            && !(1..=100_000).contains(&r)
+            && !RATE_TIERS.contains(&r)
         {
-            return Err(invalid("rate_limit: 1–100000 requests per second"));
+            return Err(invalid(format!("rate_limit: one of {RATE_TIERS:?}")));
         }
         Ok(())
     }
