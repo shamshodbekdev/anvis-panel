@@ -26,6 +26,7 @@ import (
 	"github.com/shamshodbekdev/anvis-panel/internal/ext/xosting"
 	"github.com/shamshodbekdev/anvis-panel/internal/ispfuncs"
 	"github.com/shamshodbekdev/anvis-panel/internal/store"
+	"github.com/shamshodbekdev/anvis-panel/internal/ui"
 )
 
 // set at build time: -ldflags "-X main.version=…"
@@ -122,6 +123,7 @@ func newMux(log *slog.Logger, st *store.Store, php *ispfuncs.PHPInventory, opts 
 
 	mux := http.NewServeMux()
 	mux.Handle("/ispmgr", compat)
+	mux.Handle("/", ui.Handler()) // the panel's own pages
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
