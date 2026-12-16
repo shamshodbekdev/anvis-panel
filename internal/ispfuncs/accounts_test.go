@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -279,6 +280,14 @@ func (f *fakeAgent) DBSizes(_ context.Context, account string) (map[string]uint6
 		return nil, err
 	}
 	return map[string]uint64{account + "_wp": 5 << 20}, nil
+}
+
+func (f *fakeAgent) OpenDBSession(_ context.Context, account, name, hash, db string) error {
+	return f.note("db.session.open", account+" "+name+" "+hash+" "+db)
+}
+
+func (f *fakeAgent) SweepDBSessions(_ context.Context, before time.Time) ([]string, error) {
+	return nil, f.note("db.session.sweep", strconv.FormatInt(before.Unix(), 10))
 }
 
 func (f *fakeAgent) note(op, name string) error {
