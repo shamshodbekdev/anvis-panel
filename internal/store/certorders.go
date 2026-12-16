@@ -197,3 +197,19 @@ func (s *Store) RetryingCertOrders(ctx context.Context, account string) (map[str
 	}
 	return out, rows.Err()
 }
+
+// DeleteCertificate removes a certificate's record and its Let's Encrypt order.
+func (s *Store) DeleteCertificate(ctx context.Context, account, name string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, q := range []string{`DELETE FROM certificates WHERE account = ? AND name = ?`,
+		`DELETE FROM cert_orders WHERE account = ? AND name = ?`} {
+		if _, err := tx.ExecContext(ctx, q, account, name); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
