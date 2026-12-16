@@ -14,6 +14,7 @@ import (
 	"net/http/pprof"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -34,7 +35,9 @@ type config struct {
 	// the node agent (anvis-agent); "" = none, the panel is read-only
 	agentSocket string
 	quotaMount  string
-	rehash      bool // re-hash legacy md5-crypt passwords at sign-in (after cut-over only)
+	rehash      bool   // re-hash legacy md5-crypt passwords at sign-in (after cut-over only)
+	siteIP      string // the address new sites listen on ("" = the node's default)
+	homeBase    string // the parent of the account directories
 	// xosting.net extension: enabled when plansFile is set
 	xostingPlans, xostingResellers string
 }
@@ -42,8 +45,16 @@ type config struct {
 func loadConfig() (config, error) {
 	c := config{listen: env("ANVIS_LISTEN", "127.0.0.1:1600"), db: env("ANVIS_DB", defaultDB),
 		agentSocket: os.Getenv("ANVIS_AGENT_SOCKET"), quotaMount: env("ANVIS_QUOTA_MOUNT", "/"),
-		rehash:       os.Getenv("ANVIS_REHASH_LEGACY_PASSWORDS") == "1",
+		rehash: os.Getenv("ANVIS_REHASH_LEGACY_PASSWORDS") == "1",
+		siteIP: os.Getenv("ANVIS_SITE_IP"), homeBase: env("ANVIS_HOME_BASE", "/var/www"),
 		xostingPlans: os.Getenv("ANVIS_XOSTING_PLANS"), xostingResellers: os.Getenv("ANVIS_XOSTING_RESELLERS")}
+	if c.siteIP != "" && net.ParseIP(c.siteIP) == nil {
+		return c, fmt.Errorf("ANVIS_SITE_IP: %q is not an IP address", c.siteIP)
+	}
+	if !strings.HasPrefix(c.homeBase, "/") || strings.Contains(c.homeBase, "..") {
+		return c, fmt.Errorf("ANVIS_HOME_BASE: %q must be an absolute path", c.homeBase)
+	}
+	c.homeBase = strings.TrimSuffix(c.homeBase, "/")
 	if err := c.logLevel.UnmarshalText([]byte(env("ANVIS_LOG_LEVEL", "info"))); err != nil {
 		return c, fmt.Errorf("ANVIS_LOG_LEVEL: %w", err)
 	}
@@ -72,7 +83,8 @@ func newMux(log *slog.Logger, st *store.Store, php *ispfuncs.PHPInventory, opts 
 	}
 	creds := ispfuncs.NewCredCache(time.Minute, 0)
 	auth := &ispfuncs.Auth{Store: st, Creds: creds}
-	funcs := &ispfuncs.Funcs{Store: st, PHP: php, QuotaMount: o.quotaMount, Creds: creds}
+	funcs := &ispfuncs.Funcs{Store: st, PHP: php, QuotaMount: o.quotaMount, Creds: creds,
+		SiteIP: o.siteIP, HomeBase: o.homeBase}
 	if o.agent != nil {
 		funcs.Agent = o.agent
 		auth.Accounts = &ispfuncs.AgentPasswords{Agent: o.agent, Rehash: o.rehash}
@@ -114,6 +126,8 @@ type muxOptions struct {
 	agent      ispfuncs.NodeAgent
 	quotaMount string
 	rehash     bool
+	siteIP     string
+	homeBase   string
 	xosting    *xosting.Ext
 }
 
@@ -123,11 +137,15 @@ func withAgent(a ispfuncs.NodeAgent, quotaMount string, rehash bool) muxOption {
 	return func(o *muxOptions) { o.agent, o.quotaMount, o.rehash = a, quotaMount, rehash }
 }
 
+func withSites(ip, homeBase string) muxOption {
+	return func(o *muxOptions) { o.siteIP, o.homeBase = ip, homeBase }
+}
+
 func withXosting(x *xosting.Ext) muxOption { return func(o *muxOptions) { o.xosting = x } }
 
 // options turns the configuration into mux options (the agent client, extensions).
 func (c config) options() ([]muxOption, func(), error) {
-	var opts []muxOption
+	opts := []muxOption{withSites(c.siteIP, c.homeBase)}
 	cleanup := func() {}
 	if c.agentSocket != "" {
 		cl := &agent.Client{Socket: c.agentSocket}

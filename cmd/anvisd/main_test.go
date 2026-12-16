@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strings"
 	"testing"
 
@@ -70,5 +71,29 @@ func TestIspmgrDeniesUnknownLogins(t *testing.T) {
 	// refused as "auth" — not "missed": the function list is not revealed anonymously
 	if !strings.Contains(w.Body.String(), `"$type":"auth"`) {
 		t.Fatalf("expected an auth refusal, got %s", w.Body)
+	}
+}
+
+func TestSiteSettings(t *testing.T) {
+	t.Setenv("ANVIS_LISTEN", "127.0.0.1:1600")
+	for _, tc := range []struct {
+		ip, home string
+		ok       bool
+	}{
+		{"", "", true}, {"203.0.113.7", "/var/www/", true}, {"2001:db8::1", "/home", true},
+		{"not-an-ip", "", false}, {"", "relative", false}, {"", "/var/../etc", false},
+	} {
+		t.Setenv("ANVIS_SITE_IP", tc.ip)
+		t.Setenv("ANVIS_HOME_BASE", tc.home)
+		if tc.home == "" {
+			os.Unsetenv("ANVIS_HOME_BASE")
+		}
+		c, err := loadConfig()
+		if (err == nil) != tc.ok {
+			t.Errorf("%q %q: %v", tc.ip, tc.home, err)
+		}
+		if err == nil && (c.homeBase == "" || strings.HasSuffix(c.homeBase, "/")) {
+			t.Errorf("home base %q", c.homeBase)
+		}
 	}
 }
