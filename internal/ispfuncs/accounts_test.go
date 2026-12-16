@@ -23,6 +23,12 @@ type fakeAgent struct {
 	mu       sync.Mutex
 	sites    map[string]web.Site // applied site configurations
 	certs    map[string][]string // account/name -> names
+	mail     map[string]agent.MailDomain
+	boxes    map[string]agent.Mailbox
+	ftp      map[string]agent.FTPUser
+	dbs      map[string]string   // database -> account
+	dbUsers  map[string][]string // user -> granted databases
+	dbHosts  map[string]string   // user -> "localhost" | "dsbl_localhost"
 	users    map[string]*fakeUser
 	calls    []string
 	nextUID  int
@@ -39,7 +45,9 @@ type fakeUser struct {
 }
 
 func newFakeAgent() *fakeAgent {
-	return &fakeAgent{users: map[string]*fakeUser{}, nextUID: 1001, sites: map[string]web.Site{}, certs: map[string][]string{}}
+	return &fakeAgent{users: map[string]*fakeUser{}, nextUID: 1001, sites: map[string]web.Site{}, certs: map[string][]string{},
+		mail: map[string]agent.MailDomain{}, boxes: map[string]agent.Mailbox{}, ftp: map[string]agent.FTPUser{},
+		dbs: map[string]string{}, dbUsers: map[string][]string{}, dbHosts: map[string]string{}}
 }
 
 func (f *fakeAgent) WebApply(_ context.Context, site web.Site) (bool, error) {
@@ -105,6 +113,62 @@ func (f *fakeAgent) site(name string) (web.Site, bool) {
 	defer f.mu.Unlock()
 	s, ok := f.sites[name]
 	return s, ok
+}
+
+func (f *fakeAgent) SetMailDomain(_ context.Context, d agent.MailDomain) error {
+	if err := f.note("mail.domain.set", d.Name); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.mail[d.Name] = d
+	return nil
+}
+
+func (f *fakeAgent) RemoveMailDomain(_ context.Context, account, name string) error {
+	if err := f.note("mail.domain.remove", name); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.mail, name)
+	for a := range f.boxes {
+		if strings.HasSuffix(a, "@"+name) {
+			delete(f.boxes, a)
+		}
+	}
+	return nil
+}
+
+func (f *fakeAgent) SetMailbox(_ context.Context, b agent.Mailbox) error {
+	if err := f.note("mail.box.set", b.Address); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	_, dom, _ := strings.Cut(b.Address, "@")
+	if _, ok := f.mail[dom]; !ok {
+		return &agent.Error{Op: "mail.box.set", Code: agent.CodeNotFound, Message: "no mail domain"}
+	}
+	f.boxes[b.Address] = b
+	return nil
+}
+
+func (f *fakeAgent) RemoveMailbox(_ context.Context, account, address string) error {
+	if err := f.note("mail.box.remove", address); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.boxes, address)
+	return nil
+}
+
+func (f *fakeAgent) MailDKIM(_ context.Context, domain string, bits int) (agent.DKIM, error) {
+	if err := f.note("mail.dkim", domain); err != nil {
+		return agent.DKIM{}, err
+	}
+	return agent.DKIM{Selector: "dkim", TXT: "v=DKIM1; k=rsa; s=email; p=KEY" + domain}, nil
 }
 
 func (f *fakeAgent) note(op, name string) error {

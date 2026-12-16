@@ -352,6 +352,11 @@ func (f *Funcs) setActive(ctx context.Context, c *ispmgr.Call, active bool) (*is
 			// as in the panel, the account's sites follow it (they show the disabled page)
 			err = f.setAccountSites(ctx, a.Name, active)
 		}
+		if err == nil {
+			// and its mail: a suspended account's mailboxes neither receive nor sign in
+			a.Active = active
+			err = f.setAccountMail(ctx, a)
+		}
 		f.audit(ctx, c, action, a.Name, nil, err)
 		if err != nil {
 			return nil, agentError(err, "elid", a.Name)
@@ -385,6 +390,7 @@ func (f *Funcs) userDelete(ctx context.Context, c *ispmgr.Call) (*ispmgr.Doc, er
 			return nil, err
 		}
 		delete(res, "sites")
+		delete(res, "mail_domains")
 		if len(res) > 0 {
 			err := &ispmgr.Error{Type: ispmgr.TypeError, Object: "user", Value: n,
 				Msg: fmt.Sprintf("The account %s still has %s; they cannot be removed by this version yet", n, describe(res))}
@@ -392,6 +398,10 @@ func (f *Funcs) userDelete(ctx context.Context, c *ispmgr.Call) (*ispmgr.Doc, er
 			return nil, err
 		}
 		if err := f.removeSites(ctx, n); err != nil {
+			f.audit(ctx, c, "user.delete", n, nil, err)
+			return nil, err
+		}
+		if err := f.removeAccountMail(ctx, a); err != nil {
 			f.audit(ctx, c, "user.delete", n, nil, err)
 			return nil, err
 		}
