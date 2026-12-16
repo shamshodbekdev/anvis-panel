@@ -80,7 +80,7 @@ It has three faces:
 | Process | Runs as | Role |
 |---|---|---|
 | `anvisd` | `anvis` (no shell, no sudo) | HTTP server: UI, REST API, `/ispmgr` facade, sessions, jobs, store |
-| `anvis-agent` | `root` | Executes a fixed set of typed privileged operations requested by `anvisd` |
+| `anvis-agent` | `root` | Executes a fixed set of typed privileged operations requested by `anvisd`. Written in **Rust**: the one process that runs as root gets memory safety without a garbage collector, a small static binary and no runtime dependencies (`agent/`) |
 | `anvis-php@<account>` | the account's UID | One PHP-FPM master per account, inside the account's cgroup (AnvisGuard) |
 
 The agent listens on `/run/anvis/agent.sock` (mode 0660, group `anvis`). It accepts only
@@ -225,3 +225,32 @@ See [ROADMAP.md](ROADMAP.md) for dates. In short:
    pointing the two base URLs back.
 5. **Afterwards**: PHP-FPM migration per account, AnvisGuard enforcement, then the
    CloudLinux → AlmaLinux conversion in a maintenance window with a full server snapshot.
+
+---
+
+## Languages: the right tool per component
+
+| Component | Language | Why |
+|---|---|---|
+| `anvisd` (control plane) | Go | high-concurrency HTTP, fast builds, one static binary, rich standard library |
+| `anvis-agent` (root) | Rust | the privileged surface: memory safety, no GC pauses, `deny_unknown_fields` typed arguments, ~750 KB static binary |
+| Verification tools | Python | shadow diff against the live panel, integration tests driving real systems |
+| Panel UI | TypeScript (React) | typed UI code, embedded into `anvisd` at build time |
+
+### Agent protocol
+
+One JSON request per line over `/run/anvis/agent.sock` (0660, group of the control plane;
+the kernel's `SO_PEERCRED` uid must be on the allow-list). Every request names its `node`, so
+the same messages travel over mTLS between machines in a fleet.
+
+| Operation | Effect (idempotent) |
+|---|---|
+| `ping` | node name and version |
+| `account.ensure` | system user + own group, home `<base>/<name>/data`, directory tree with the panel's modes, optional password |
+| `account.set_password` / `account.verify_password` | sha512-crypt; verifies legacy md5-crypt and reports `legacy` for re-hashing |
+| `account.lock` / `account.unlock` | `!` before the hash (the password survives a suspension); optionally stops the account's processes |
+| `account.delete` | clears the uid's quota, stops processes, removes user, tree (no symlink following) and mail spool; deleting a missing account succeeds |
+| `quota.set` / `quota.get` | `setquota` / `repquota -O csv` — XFS and ext4 alike |
+
+Accounts below uid 1000, system names and users whose home is outside the account tree are
+never created, changed or removed.

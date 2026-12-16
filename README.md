@@ -25,9 +25,11 @@ curl -fsSL https://raw.githubusercontent.com/shamshodbekdev/anvis-panel/main/dep
 
 | | |
 |---|---|
-| **Backend** | Go 1.27 — one static binary, no CGO |
+| **Control plane** | Go — `anvisd`: one static binary, no CGO; UI, REST API, `/ispmgr`, jobs |
+| **Node agent** | Rust — `anvis-agent`: the only root process; memory-safe, ~750 KB static binary |
+| **Tooling** | Python — shadow diff against the live panel, integration tests |
 | **Store** | SQLite (WAL) — the panel keeps working when MySQL, which it manages, does not |
-| **Frontend** | React + TypeScript (Vite), embedded in the binary |
+| **Frontend** | React + TypeScript (Vite), embedded in `anvisd` |
 | **Privilege model** | unprivileged API daemon + minimal root agent with a closed, typed operation set |
 | **Isolation** | AnvisGuard: cgroups v2 slices, systemd-sandboxed PHP-FPM per account, XFS quotas |
 | **Compatibility** | ISPmanager 6 wire protocol, verified with the real clients' own decoders |

@@ -21,3 +21,6 @@ coverage.*
 .idea/
 .vscode/
 .DS_Store
+
+# rust
+/agent/target/

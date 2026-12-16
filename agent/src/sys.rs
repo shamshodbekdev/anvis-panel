@@ -1,0 +1,145 @@
+//! The agent's only way to touch the system. Operations are written against the `Sys`
+//! trait so that every rule in `ops` is tested without root, with a fake that records
+//! what would have run.
+
+use crate::proto::{OpError, failed};
+use std::io::Write;
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+/// A line of the system's account database (/etc/passwd + /etc/shadow).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct User {
+    pub name: String,
+    pub uid: u32,
+    pub gid: u32,
+    pub home: String,
+    pub shell: String,
+}
+
+pub trait Sys: Send + Sync {
+    /// Runs a program (absolute path, argument vector — never a shell) and returns stdout.
+    fn run(&self, argv: &[&str], stdin: Option<&[u8]>) -> Result<String, OpError>;
+    fn user(&self, name: &str) -> Option<User>;
+    fn group_exists(&self, name: &str) -> bool;
+    /// The password hash from the shadow file ("" when the account has none).
+    fn shadow_hash(&self, name: &str) -> Option<String>;
+    /// Ownership without following symlinks.
+    fn lchown(&self, path: &Path, uid: u32, gid: u32) -> Result<(), OpError>;
+    /// Numeric id of a user or group name (for the web server's user and group).
+    fn uid_of(&self, name: &str) -> Option<u32>;
+    fn gid_of(&self, name: &str) -> Option<u32>;
+}
+
+/// The real system.
+pub struct RealSys {
+    pub passwd: String,
+    pub shadow: String,
+    pub group: String,
+    pub timeout: Duration,
+}
+
+impl Default for RealSys {
+    fn default() -> Self {
+        RealSys {
+            passwd: "/etc/passwd".into(),
+            shadow: "/etc/shadow".into(),
+            group: "/etc/group".into(),
+            timeout: Duration::from_secs(120),
+        }
+    }
+}
+
+fn fields(file: &str, name: &str) -> Option<Vec<String>> {
+    let data = std::fs::read_to_string(file).ok()?;
+    data.lines()
+        .map(|l| l.split(':').map(str::to_owned).collect::<Vec<_>>())
+        .find(|f| f.first().map(String::as_str) == Some(name))
+}
+
+impl Sys for RealSys {
+    fn run(&self, argv: &[&str], stdin: Option<&[u8]>) -> Result<String, OpError> {
+        let (prog, rest) = argv.split_first().ok_or_else(|| failed("empty command"))?;
+        let mut child = Command::new(prog)
+            .args(rest)
+            .env_clear()
+            .env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
+            .env("LC_ALL", "C")
+            .stdin(if stdin.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| failed(format!("{prog}: {e}")))?;
+        if let (Some(data), Some(mut pipe)) = (stdin, child.stdin.take()) {
+            pipe.write_all(data)
+                .map_err(|e| failed(format!("{prog}: stdin: {e}")))?;
+        }
+        let deadline = Instant::now() + self.timeout;
+        loop {
+            match child.try_wait() {
+                Ok(Some(_)) => break,
+                Ok(None) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(5))
+                }
+                Ok(None) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(failed(format!("{prog}: timed out")));
+                }
+                Err(e) => return Err(failed(format!("{prog}: {e}"))),
+            }
+        }
+        let out = child
+            .wait_with_output()
+            .map_err(|e| failed(format!("{prog}: {e}")))?;
+        if !out.status.success() {
+            let err = String::from_utf8_lossy(&out.stderr);
+            return Err(failed(format!(
+                "{prog} exited with {}: {}",
+                out.status,
+                err.trim()
+            )));
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+
+    fn user(&self, name: &str) -> Option<User> {
+        let f = fields(&self.passwd, name)?;
+        if f.len() < 7 {
+            return None;
+        }
+        Some(User {
+            name: f[0].clone(),
+            uid: f[2].parse().ok()?,
+            gid: f[3].parse().ok()?,
+            home: f[5].clone(),
+            shell: f[6].clone(),
+        })
+    }
+
+    fn group_exists(&self, name: &str) -> bool {
+        fields(&self.group, name).is_some()
+    }
+
+    fn shadow_hash(&self, name: &str) -> Option<String> {
+        fields(&self.shadow, name).and_then(|f| f.get(1).cloned())
+    }
+
+    fn lchown(&self, path: &Path, uid: u32, gid: u32) -> Result<(), OpError> {
+        std::os::unix::fs::lchown(path, Some(uid), Some(gid))
+            .map_err(|e| failed(format!("chown {}: {e}", path.display())))
+    }
+
+    fn uid_of(&self, name: &str) -> Option<u32> {
+        self.user(name).map(|u| u.uid)
+    }
+
+    fn gid_of(&self, name: &str) -> Option<u32> {
+        fields(&self.group, name).and_then(|f| f.get(2)?.parse().ok())
+    }
+}

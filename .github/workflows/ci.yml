@@ -26,3 +26,35 @@ jobs:
         run: go tool cover -func=coverage.out | tail -1
       - name: build
         run: CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${GITHUB_SHA::7}" -o anvisd ./cmd/anvisd
+
+  agent:
+    name: agent (rust)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: agent
+    steps:
+      - uses: actions/checkout@v4
+      - name: toolchain
+        run: rustup toolchain install stable --profile minimal -c rustfmt,clippy -t x86_64-unknown-linux-musl && sudo apt-get install -y -qq musl-tools
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            agent/target
+          key: cargo-${{ hashFiles('agent/Cargo.lock') }}
+      - name: fmt
+        run: cargo fmt --check
+      - name: clippy
+        run: cargo clippy --all-targets -- -D warnings
+      - name: test
+        run: cargo test
+      - name: build (static)
+        run: cargo build --release --target x86_64-unknown-linux-musl
+      - name: integration (root, Rocky Linux 9 container)
+        working-directory: .
+        run: |
+          docker run --rm -v $PWD/agent/target/x86_64-unknown-linux-musl/release/anvis-agent:/usr/sbin/anvis-agent:ro \
+            -v $PWD/agent/tests/integration.py:/it.py:ro rockylinux:9 sh -c '
+            dnf -q -y install python3 procps-ng util-linux >/dev/null 2>&1; groupadd -r anvisweb; useradd -r apache
+            mkdir -p /run/anvis /var/www; (/usr/sbin/anvis-agent --max-in-flight 64 2>/tmp/agent.log &); sleep 0.5; python3 /it.py'

@@ -24,3 +24,21 @@ docker-test:
 
 clean:
 	rm -rf .bin dist
+
+# ---- anvis-agent (Rust) ---------------------------------------------------------------
+RUST_IMAGE ?= rust:1-bookworm
+AGENT_BIN = agent/target/x86_64-unknown-linux-musl/release/anvis-agent
+
+agent-test: ## fmt check, clippy and unit tests of the Rust agent
+	docker run --rm -v $(CURDIR)/agent:/src -w /src $(RUST_IMAGE) sh -c \
+	  'rustup component add rustfmt clippy >/dev/null 2>&1; cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test'
+
+agent-build: ## static (musl) release binary of the agent
+	docker run --rm -v $(CURDIR)/agent:/src -w /src $(RUST_IMAGE) sh -c \
+	  'rustup target add x86_64-unknown-linux-musl >/dev/null 2>&1; apt-get update -qq && apt-get install -y -qq musl-tools >/dev/null; cargo build --release --target x86_64-unknown-linux-musl'
+
+agent-it: agent-build ## integration test: the agent as root in a disposable Rocky Linux 9 container
+	docker run --rm -v $(CURDIR)/$(AGENT_BIN):/usr/sbin/anvis-agent:ro \
+	  -v $(CURDIR)/agent/tests/integration.py:/it.py:ro rockylinux:9 sh -c '\
+	  dnf -q -y install python3 procps-ng util-linux >/dev/null 2>&1; groupadd -r anvisweb; useradd -r apache; \
+	  mkdir -p /run/anvis /var/www; (/usr/sbin/anvis-agent --max-in-flight 64 2>/tmp/agent.log &); sleep 0.5; python3 /it.py'
