@@ -126,6 +126,37 @@ check("hsts header", "strict-transport-security" in h)
 r = call("web.apply", site=site("a.example.uz", tls={"cert": "missing", "chain": True}))
 check("missing certificate refused", r["error"]["code"] == "not_found", r)
 
+# ---- an issued certificate with its chain (what Let's Encrypt gives) ----
+ca = "/tmp/ca"
+os.makedirs(ca, exist_ok=True)
+def ossl(*a):
+    r = sh("openssl", *a)
+    assert r.returncode == 0, r.stderr
+ossl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=Anvis Test Root",
+     "-keyout", f"{ca}/root.key", "-out", f"{ca}/root.crt")
+ossl("req", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=Anvis Test R1", "-keyout", f"{ca}/int.key", "-out", f"{ca}/int.csr")
+open(f"{ca}/ext-ca", "w").write("basicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign,cRLSign\n")
+ossl("x509", "-req", "-in", f"{ca}/int.csr", "-CA", f"{ca}/root.crt", "-CAkey", f"{ca}/root.key", "-CAcreateserial",
+     "-days", "2", "-extfile", f"{ca}/ext-ca", "-out", f"{ca}/int.crt")
+ossl("req", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=a.example.uz", "-keyout", f"{ca}/leaf.key", "-out", f"{ca}/leaf.csr")
+open(f"{ca}/ext-leaf", "w").write("subjectAltName=DNS:a.example.uz,DNS:www.a.example.uz\n")
+ossl("x509", "-req", "-in", f"{ca}/leaf.csr", "-CA", f"{ca}/int.crt", "-CAkey", f"{ca}/int.key", "-CAcreateserial",
+     "-days", "2", "-extfile", f"{ca}/ext-leaf", "-out", f"{ca}/leaf.crt")
+leaf, inter, lkey = (open(f"{ca}/{n}").read() for n in ("leaf.crt", "int.crt", "leaf.key"))
+r = call("cert.install", account="u1", name="a.example.uz_le1", cert=leaf, chain=inter, key=open(f"{ca}/int.key").read())
+check("a key of another certificate refused", r["error"]["code"] == "invalid", r)
+r = call("cert.install", account="u1", name="a.example.uz_le1", cert=leaf, chain=inter, key=lkey)
+check("issued certificate installed", r.get("ok") and r["result"]["changed"], r)
+base = "/var/www/httpd-cert/u1/a.example.uz_le1"
+check("files 0600: .crt, .crtca with the chain, .key",
+      all(oct(os.stat(base + e).st_mode & 0o777) == "0o600" for e in (".crt", ".crtca", ".key"))
+      and open(base + ".crtca").read().count("BEGIN CERTIFICATE") == 2)
+r = call("web.apply", site=site("a.example.uz", tls={"cert": "a.example.uz_le1", "chain": True}))
+check("site on the issued certificate", r.get("ok"), r)
+v = sh("curl", "-s", "-m", "5", "--cacert", f"{ca}/root.crt", "--resolve", "a.example.uz:443:127.0.0.1",
+       "-o", "/dev/null", "-w", "%{http_code}", "https://a.example.uz/index.html")
+check("served with its chain: verifies against the root alone", v.stdout == "200", v.stdout + v.stderr)
+
 # ---- a configuration the servers refuse is rolled back ----
 os.makedirs("/etc/nginx/vhosts-resources/a.example.uz", exist_ok=True)
 before = open("/etc/nginx/vhosts/u1/a.example.uz.conf").read()
