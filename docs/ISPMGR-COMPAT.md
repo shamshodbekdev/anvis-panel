@@ -100,8 +100,9 @@ Legend: **H** = hosting-service, **M** = mobile panel. `su` = called with `su=<a
 |---|---|---|
 | `session.newkey` | H | `username`, `key`: registers a one-time login key |
 | `auth` | browser | `username`, `key`: consumes the key, opens a session, redirects into the panel |
-| `su` | M | `elid=<account>`: returns a session id (`auth`) for that account |
-| `logon` | M | `auth=<session id>`: sets the session cookie (phpMyAdmin single sign-on flow) |
+| `su` | M | `elid=<account>`: returns a session of that account as `auth` (`{"$id": <id>, "$": <id>}`); administrator or the account's reseller, never a suspended account ✅ |
+| `logon` | M | `auth=<session id>`: the mobile panel closes the `su` session with it; AnvisPanel ends that session ✅ |
+| `GET /mancgi/dbadmin` | M | `auth=<su session>`, `elid=<db>->MySQL`: an HTML page whose `<input>`s `pma_username`, `pma_password`, `server` sign in to phpMyAdmin (cookie auth). See *phpMyAdmin sign-in* below ✅ |
 
 ### xosting.net plugin functions
 
@@ -262,3 +263,21 @@ which proftpd checks through the system's crypt(3). Suspending removes the line.
 `GRANT ALL PRIVILEGES ON` `` `<db with _ escaped as \_>`.* `` `TO … WITH GRANT OPTION`, charset `utf8mb4`.
 Suspending the account renames every database user's host to `dsbl_localhost`; resuming renames it back.
 Deleting the account drops its databases and users.
+
+Some users were made by the old panel **without the account's prefix**. The node agent treats such a user as
+the account's while every privilege it has (at `localhost`/`dsbl_localhost`) is on the account's databases and
+it has no global privilege: it is suspended, released and resumed with the account and its password can change;
+it is never created, and it is dropped with its last database (a later `db.user.drop` answers `not_found`).
+The importer gives it the account in the same way, from MySQL's grant table.
+
+**Importing secrets.** The old panel keeps mailbox and FTP passwords encrypted with its own key, so `anvisd import`
+takes the hashes the servers check from `dovecot.passwd` and `proftpd.passwd` (a suspended mailbox has no line
+and needs a new password), and grants from `mysql -N -B -r -e "SELECT Db, User FROM mysql.db"` (raw: `-B` alone
+doubles the backslashes of `\_`). Only counts are printed.
+
+**phpMyAdmin sign-in.** The old panel handed the database user's own password to the form. AnvisPanel keeps only
+hashes, so `/mancgi/dbadmin` makes a MySQL user for that sign-in alone: `<account>_S<expiry, 8 hex><4 random hex>`
+(upper case, which no customer name can have), `mysql_native_password` from a fresh random password, `ALL
+PRIVILEGES` without `GRANT OPTION` on the one database. It lives four hours; `anvisd` sweeps expired ones every ten
+minutes, and the account's suspension or release and dropping the database end them at once. The form's action
+is `ANVIS_PHPMYADMIN_URL`; at cut-over the panel's address must route `/mancgi/` to `anvisd` as it does `/ispmgr`.
