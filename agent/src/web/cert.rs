@@ -114,3 +114,161 @@ impl<S: Sys> Ops<S> {
         Ok(json!({"created": true}))
     }
 }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InstallArgs {
+    pub account: String,
+    pub name: String,
+    /// The certificate (one PEM block).
+    pub cert: String,
+    /// Intermediate certificates (PEM blocks), "" for none.
+    #[serde(default)]
+    pub chain: String,
+    /// The private key (one PEM block).
+    pub key: String,
+}
+
+/// The PEM blocks of text with their labels; None if anything else is in it.
+fn pem_blocks(text: &str) -> Option<Vec<&str>> {
+    let mut out = Vec::new();
+    let mut lines = text.lines().map(str::trim_end).filter(|l| !l.is_empty());
+    while let Some(begin) = lines.next() {
+        let label = begin.strip_prefix("-----BEGIN ")?.strip_suffix("-----")?;
+        let end = format!("-----END {label}-----");
+        let mut body = 0;
+        loop {
+            let l = lines.next()?;
+            if l == end {
+                break;
+            }
+            if l.len() > 76
+                || !l
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"+/=".contains(&c))
+            {
+                return None;
+            }
+            body += 1;
+        }
+        if body == 0 {
+            return None;
+        }
+        out.push(label);
+    }
+    Some(out)
+}
+
+impl<S: Sys> Ops<S> {
+    /// cert.install: a certificate issued elsewhere (Let's Encrypt, an upload) as the
+    /// node keeps them: <name>.crt (the certificate), <name>.crtca (with the chain, when
+    /// there is one) and <name>.key, 0600 root. The key must belong to the certificate.
+    /// Sites using the certificate are reloaded when its files change.
+    pub fn cert_install(&self, a: InstallArgs) -> OpResult {
+        if !valid_file_name(&a.name) {
+            return Err(invalid("name: invalid certificate name"));
+        }
+        if a.cert.len() + a.chain.len() + a.key.len() > 64 * 1024 {
+            return Err(invalid("certificate too large"));
+        }
+        let ok = |t: &str, labels: &[&str], max: usize| {
+            pem_blocks(t).is_some_and(|b| b.len() <= max && b.iter().all(|l| labels.contains(l)))
+        };
+        if !ok(&a.cert, &["CERTIFICATE"], 1) || pem_blocks(&a.cert).is_none_or(|b| b.is_empty()) {
+            return Err(invalid("cert: one PEM certificate"));
+        }
+        if !ok(&a.chain, &["CERTIFICATE"], 8) {
+            return Err(invalid("chain: PEM certificates only"));
+        }
+        let keys = ["RSA PRIVATE KEY", "PRIVATE KEY", "EC PRIVATE KEY"];
+        if !ok(&a.key, &keys, 1) || pem_blocks(&a.key).is_none_or(|b| b.is_empty()) {
+            return Err(invalid("key: one PEM private key"));
+        }
+        self.check_owner(&a.account)?;
+        // the key travels on stdin, never in argv
+        let ossl = &self.cfg.web.openssl;
+        let from_cert = self
+            .sys
+            .run(
+                &[ossl, "x509", "-noout", "-pubkey"],
+                Some(a.cert.as_bytes()),
+            )
+            .map_err(|_| invalid("cert: not a readable certificate"))?;
+        let from_key = self
+            .sys
+            .run(&[ossl, "pkey", "-pubout"], Some(a.key.as_bytes()))
+            .map_err(|_| invalid("key: not a readable private key"))?;
+        if from_cert.trim().is_empty() || from_cert.trim() != from_key.trim() {
+            return Err(invalid("key: does not belong to the certificate"));
+        }
+
+        let dir = Path::new(&self.cfg.web.cert_dir).join(&a.account);
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&dir)
+            .map_err(|e| failed(format!("mkdir {}: {e}", dir.display())))?;
+        let nl = |s: &str| {
+            let s = s.trim();
+            if s.is_empty() {
+                String::new()
+            } else {
+                format!("{s}\n")
+            }
+        };
+        let (cert, chain, key) = (nl(&a.cert), nl(&a.chain), nl(&a.key));
+        let with_chain = (!chain.is_empty()).then(|| format!("{cert}{chain}"));
+        let mut changed = false;
+        // the key first: a certificate never sits next to a key that is not its own
+        // longer than the two renames
+        for (ext, text) in [
+            ("key", Some(key)),
+            ("crt", Some(cert)),
+            ("crtca", with_chain),
+        ] {
+            let path = dir.join(format!("{}.{ext}", a.name));
+            let before = fs::read(&path).ok();
+            match text {
+                Some(t) if before.as_deref() != Some(t.as_bytes()) => {
+                    write_private(&path, t.as_bytes())?;
+                    changed = true;
+                }
+                None if before.is_some() => {
+                    fs::remove_file(&path)
+                        .map_err(|e| failed(format!("remove {}: {e}", path.display())))?;
+                    changed = true;
+                }
+                _ => {}
+            }
+        }
+        if changed {
+            self.reload()?;
+        }
+        Ok(json!({"changed": changed}))
+    }
+}
+
+/// Writes a file 0600 through a temporary name, so readers see the old or the new file.
+fn write_private(path: &Path, data: &[u8]) -> Result<(), crate::proto::OpError> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let tmp = path.with_file_name(format!(".{name}.anvis-tmp"));
+    let _ = fs::remove_file(&tmp);
+    let res = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&tmp)
+        .and_then(|mut f| {
+            f.set_permissions(fs::Permissions::from_mode(0o600))?;
+            f.write_all(data)?;
+            f.sync_all()
+        })
+        .and_then(|_| fs::rename(&tmp, path));
+    if let Err(e) = res {
+        let _ = fs::remove_file(&tmp);
+        return Err(failed(format!("{}: {e}", path.display())));
+    }
+    Ok(())
+}

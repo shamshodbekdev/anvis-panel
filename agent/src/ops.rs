@@ -128,6 +128,7 @@ impl<S: Sys> Ops<S> {
             "web.apply" => self.web_apply(args(a)?),
             "web.remove" => self.web_remove(args(a)?),
             "cert.selfsigned" => self.cert_selfsigned(args(a)?),
+            "cert.install" => self.cert_install(args(a)?),
             _ => Err(OpError::new(
                 Code::Unsupported,
                 format!("unknown operation {op}"),

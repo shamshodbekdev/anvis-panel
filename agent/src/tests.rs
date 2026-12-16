@@ -115,6 +115,15 @@ impl Sys for Fake {
             }
             "/usr/bin/pkill" => return Err(failed("pkill exited with exit status: 1")),
             "/usr/sbin/nginx" | "/usr/sbin/httpd" => {}
+            // x509 -pubkey / pkey -pubout: the fake PEM carries its public key in a
+            // "pub:" body line
+            "/usr/bin/openssl" if argv[1] == "x509" || argv[1] == "pkey" => {
+                let text = String::from_utf8_lossy(stdin.unwrap_or_default()).to_string();
+                return match text.lines().find(|l| l.starts_with("pub")) {
+                    Some(p) => Ok(p.to_string()),
+                    None => Err(failed("unable to load")),
+                };
+            }
             "/usr/bin/openssl" => {
                 let at = |flag: &str| argv[argv.iter().position(|a| *a == flag).unwrap() + 1];
                 std::fs::write(at("-keyout"), "KEY").unwrap();
@@ -1143,4 +1152,75 @@ fn account_delete_takes_certificates_and_waits_for_sites() {
     for gone in ["httpd-cert/u1", "nginx/vhosts/u1", "httpd/vhosts/u1"] {
         assert!(!t.dir.path().join(gone).exists(), "{gone} left");
     }
+}
+
+fn pem(label: &str, body: &str) -> String {
+    format!("-----BEGIN {label}-----\n{body}\nQUJD\n-----END {label}-----\n")
+}
+
+#[test]
+fn cert_install() {
+    let t = web_setup();
+    let (cert, chain, key) = (
+        pem("CERTIFICATE", "pubA"),
+        pem("CERTIFICATE", "pubI1") + &pem("CERTIFICATE", "pubI2"),
+        pem("RSA PRIVATE KEY", "pubA"),
+    );
+    let args = |cert: &str, chain: &str, key: &str| json!({"account": "u1", "name": "example.uz_le3", "cert": cert, "chain": chain, "key": key});
+    let r = t.call("cert.install", args(&cert, &chain, &key)).unwrap();
+    assert_eq!(r["changed"], true);
+    assert_eq!(t.read("httpd-cert/u1/example.uz_le3.crt").unwrap(), cert);
+    assert_eq!(
+        t.read("httpd-cert/u1/example.uz_le3.crtca").unwrap(),
+        format!("{cert}{chain}")
+    );
+    assert_eq!(t.read("httpd-cert/u1/example.uz_le3.key").unwrap(), key);
+    for ext in ["crt", "crtca", "key"] {
+        assert_eq!(
+            t.mode(&format!("httpd-cert/u1/example.uz_le3.{ext}")),
+            0o600
+        );
+    }
+    assert_eq!(t.count("/usr/sbin/nginx -s reload"), 1);
+    // the same files again change nothing
+    let r = t.call("cert.install", args(&cert, &chain, &key)).unwrap();
+    assert_eq!(r["changed"], false);
+    assert_eq!(t.count("/usr/sbin/nginx -s reload"), 1);
+    // without a chain the .crtca goes
+    t.call("cert.install", args(&cert, "", &key)).unwrap();
+    assert!(t.read("httpd-cert/u1/example.uz_le3.crtca").is_none());
+
+    let other_key = pem("RSA PRIVATE KEY", "pubB");
+    for (a, why) in [
+        (args(&cert, "", &other_key), "a key of another certificate"),
+        (args(&cert, "", "not pem"), "a key that is not PEM"),
+        (args(&(cert.clone() + &cert), "", &key), "two certificates"),
+        (args(&cert, &key, &key), "a key in the chain"),
+        (
+            args(&(cert.clone() + "include /etc/x;\n"), "", &key),
+            "text outside the blocks",
+        ),
+        (
+            args(&pem("CERTIFICATE", "nopub"), "", &key),
+            "an unreadable certificate",
+        ),
+        (
+            json!({"account": "u1", "name": "../x", "cert": cert, "key": key}),
+            "a path as name",
+        ),
+    ] {
+        assert_eq!(t.code("cert.install", a), Code::Invalid, "{why}");
+    }
+    assert_eq!(
+        t.read("httpd-cert/u1/example.uz_le3.key").unwrap(),
+        key,
+        "a refused install left the files alone"
+    );
+    assert_eq!(
+        t.code(
+            "cert.install",
+            json!({"account": "root", "name": "x", "cert": cert, "key": key})
+        ),
+        Code::Refused
+    );
 }
