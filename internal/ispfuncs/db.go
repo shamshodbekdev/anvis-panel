@@ -21,6 +21,7 @@ type DBAgent interface {
 	SuspendDBs(ctx context.Context, account string, suspended bool) error
 	ReleaseDBs(ctx context.Context, account string) (agent.DBRelease, error)
 	DBSizes(ctx context.Context, account string) (map[string]uint64, error)
+	DBVersion(ctx context.Context) (string, error)
 }
 
 // MySQL is the only database server of this version ("name->MySQL" pairs, as listed).

@@ -493,17 +493,27 @@ func (f *Funcs) dbList(ctx context.Context, c *ispmgr.Call) (*ispmgr.Doc, error)
 	}
 	// sizes come from the server itself; without the node the list still answers
 	var sizes map[string]uint64
+	version := ""
 	if da, err := f.dbAgent(); err == nil && len(dbs) > 0 {
 		sizes, _ = da.DBSizes(ctx, c.Acting.Name)
+		// as the live panel shows it: "mysql-8.0.46" for the server's "8.0.46-cll-lve"
+		if v, err := da.DBVersion(ctx); err == nil && v != "" {
+			version = "mysql-" + strings.SplitN(v, "-", 2)[0]
+		}
 	}
 	rows := make([]ispmgr.Elem, 0, len(dbs))
 	for _, d := range dbs {
-		rows = append(rows, ispmgr.Elem{
+		row := ispmgr.Elem{
 			{Key: "name", Val: s(d.Name)}, {Key: "pair", Val: s(d.Name + "->" + d.Server)},
 			{Key: "server", Val: s(d.Server)}, {Key: "server_host", Val: s("localhost")},
+			{Key: "server_hostandport", Val: s("127.0.0.1:3306")},
 			{Key: "size", Val: num(float64(sizes[d.Name]) / (1 << 20))},
 			{Key: "user_count", Val: s(strconv.Itoa(len(grants[d.Name])))},
-		})
+		}
+		if version != "" {
+			row = append(row, ispmgr.Field{Key: "version", Val: s(version)})
+		}
+		rows = append(rows, row)
 	}
 	return ispmgr.List("db", rows), nil
 }

@@ -55,6 +55,12 @@ func TestDatabasesAsTheMobilePanelCallsThem(t *testing.T) {
 		if strings.Contains(string(r["name"]), "uxs1_wp") && !strings.Contains(string(r["size"]), `"5"`) {
 			t.Errorf("size from the node: %s", r["size"])
 		}
+		// the server's version and address as the live panel shows them (the mobile
+		// panel lists the version)
+		if !strings.Contains(string(r["version"]), `"mysql-8.0.46"`) ||
+			!strings.Contains(string(r["server_hostandport"]), `"127.0.0.1:3306"`) {
+			t.Errorf("version %s, server_hostandport %s", r["version"], r["server_hostandport"])
+		}
 	}
 	// dbPassword: the users of the database, then db.users.edit with plid and elid
 	users := su("db.users", url.Values{"elid": {pair}})

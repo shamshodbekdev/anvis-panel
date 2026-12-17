@@ -325,6 +325,10 @@ func (f *fakeAgent) DBSizes(_ context.Context, account string) (map[string]uint6
 	return map[string]uint64{account + "_wp": 5 << 20}, nil
 }
 
+func (f *fakeAgent) DBVersion(context.Context) (string, error) {
+	return "8.0.46-cll-lve", f.note("db.version", "")
+}
+
 func (f *fakeAgent) OpenDBSession(_ context.Context, account, name, hash, db string) error {
 	return f.note("db.session.open", account+" "+name+" "+hash+" "+db)
 }

@@ -130,6 +130,15 @@ func (c *Client) DBSizes(ctx context.Context, account string) (map[string]uint64
 	return out, err
 }
 
+// DBVersion is the MySQL server's version as it reports it ("8.0.46-cll-lve").
+func (c *Client) DBVersion(ctx context.Context) (string, error) {
+	var out struct {
+		Version string `json:"version"`
+	}
+	err := c.Call(ctx, "db.version", map[string]any{}, &out)
+	return out.Version, err
+}
+
 // OpenDBSession makes a short-lived MySQL user for phpMyAdmin: name is
 // <account>_S + the expiry (8 upper-case hex, Unix seconds) + 4 random hex digits,
 // hash the mysql_native_password hash of a one-time password.
