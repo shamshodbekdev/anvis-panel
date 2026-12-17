@@ -43,6 +43,8 @@ go_job() {
       CGO_ENABLED=0 go build -trimpath -o /tmp/anvisd ./cmd/anvisd'
   step "go: ACME client against Pebble"
   deploy/tools/acme-it.sh
+  step "go: QR codes scan"
+  deploy/tools/qr-it.sh
 }
 
 agent_job() {

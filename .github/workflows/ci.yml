@@ -31,6 +31,8 @@ jobs:
         run: go tool cover -func=coverage.out | tail -1
       - name: ACME client against Pebble (real HTTP-01 validation)
         run: deploy/tools/acme-it.sh
+      - name: QR codes scan (zbar reads every version)
+        run: deploy/tools/qr-it.sh
       - name: build
         run: CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${GITHUB_SHA::7}" -o anvisd ./cmd/anvisd
 
