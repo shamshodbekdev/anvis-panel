@@ -20,6 +20,12 @@
   `internal/ui/static/js/i18n/{ru,en}.js` (`TestDictionariesCoverThePages` fails otherwise).
   Text set outside `h()` (`textContent`, `document.title`) goes through `t()`.
 
+- Releases come only from CI (`vX.Y.Z` tag → `.github/workflows/release.yml`), signed with the
+  release key held as the `ANVIS_RELEASE_KEY` secret. Its private half is never committed,
+  printed or put in a test; tests sign with throw-away keys (`deploy/tools/update-it.sh`).
+- The shadow run (`deploy/shadow/`) pins the hosting service's image by digest and the mobile
+  panel's commit: move them deliberately, to what runs live.
+
 ## Before every push: the whole CI, locally
 ```
 deploy/tools/ci-local.sh          # every job of .github/workflows/ci.yml on a copy of HEAD
