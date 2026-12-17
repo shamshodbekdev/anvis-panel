@@ -10,6 +10,7 @@ mod db;
 mod dns;
 mod files;
 mod ftp;
+mod guard;
 mod mail;
 mod maps;
 mod ops;

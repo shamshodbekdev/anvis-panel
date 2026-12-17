@@ -166,6 +166,7 @@ impl<S: Sys> Ops<S> {
             "mail.dkim" => self.mail_dkim(args(a)?),
             "mail.box.set" => self.mail_box_set(args(a)?),
             "mail.box.remove" => self.mail_box_remove(args(a)?),
+            "guard.usage" => self.guard_usage(args(a)?),
             _ => Err(OpError::new(
                 Code::Unsupported,
                 format!("unknown operation {op}"),
@@ -189,7 +190,7 @@ impl<S: Sys> Ops<S> {
 
     /// The account, if it exists and is one AnvisPanel manages (a regular uid, home in
     /// the account tree). Anything else with that name is refused, never adopted.
-    fn managed(&self, name: &str) -> Result<Option<User>, OpError> {
+    pub(crate) fn managed(&self, name: &str) -> Result<Option<User>, OpError> {
         self.check_account_name(name)?;
         let Some(u) = self.sys.user(name) else {
             return Ok(None);

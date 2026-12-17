@@ -27,6 +27,8 @@ struct State {
     /// SQL the agent sent to mysql, and canned answers (by a part of the statement)
     sql: Vec<String>,
     sql_replies: Vec<(String, String)>,
+    /// processes the guard sees
+    procs: Vec<crate::guard::ProcSample>,
 }
 
 struct Fake(Mutex<State>);
@@ -200,6 +202,14 @@ impl Sys for Fake {
             None => Box::new(std::io::sink()),
         };
         crate::files::exec(job, &mut inp, &mut out)
+    }
+
+    fn processes(&self) -> Vec<crate::guard::ProcSample> {
+        self.st().procs.clone()
+    }
+
+    fn clock_ticks(&self) -> u64 {
+        100
     }
 
     fn children(&self, pidfile: &str) -> Option<Vec<(u32, String)>> {
@@ -2767,4 +2777,66 @@ fn dns_zone_remove() {
         t.code("dns.zone.remove", json!({"zone": "a.uz'; DROP"})),
         Code::Invalid
     );
+}
+
+// ---- AnvisGuard (observe) ----------------------------------------------------------
+
+#[test]
+fn guard_parses_proc() {
+    use crate::guard::parse_proc;
+    // a command name with spaces and a parenthesis
+    let stat = "4242 (php-fpm: pool (x)) S 1 4242 4242 0 -1 4194560 1200 0 0 0 350 50 0 0 20 0 1 0 100 1000 200";
+    let status = "Name:\tphp-fpm\nUid:\t1001\t1001\t1001\t1001\nVmRSS:\t  20480 kB\n";
+    let io = "rchar: 10\nwchar: 20\nread_bytes: 4096\nwrite_bytes: 8192\n";
+    let p = parse_proc(stat, status, io).unwrap();
+    assert_eq!(
+        (p.uid, p.ticks, p.rss_kb, p.read_bytes, p.write_bytes),
+        (1001, 400, 20480, 4096, 8192)
+    );
+    // a kernel thread: no VmRSS; no io file (not readable): zeros
+    let k = parse_proc(
+        "2 (kthreadd) S 0 0 0 0 -1 0 0 0 0 0 7 3 0 0",
+        "Uid:\t0\t0\t0\t0\n",
+        "",
+    )
+    .unwrap();
+    assert_eq!((k.uid, k.ticks, k.rss_kb), (0, 10, 0));
+    assert!(parse_proc("garbage", "", "").is_none());
+}
+
+#[test]
+fn guard_usage_sums_per_account() {
+    let t = setup();
+    t.call("account.ensure", json!({"name": "u1"})).unwrap();
+    t.call("account.ensure", json!({"name": "u2"})).unwrap();
+    let uid1 = t.ops.sys.st().users["u1"].uid;
+    let uid2 = t.ops.sys.st().users["u2"].uid;
+    let p = |uid, rss, ticks| crate::guard::ProcSample {
+        uid,
+        rss_kb: rss,
+        ticks,
+        read_bytes: 1,
+        write_bytes: 2,
+    };
+    t.ops.sys.st().procs = vec![
+        p(uid1, 1000, 50),
+        p(uid1, 3000, 25),
+        p(uid2, 500, 5),
+        p(0, 99999, 99999),
+    ];
+    let r = t
+        .call(
+            "guard.usage",
+            json!({"accounts": ["u1", "u2", "root", "nosuch"]}),
+        )
+        .unwrap();
+    assert_eq!(r["clk_tck"], json!(100));
+    assert_eq!(
+        r["accounts"]["u1"],
+        json!({"procs": 2, "rss_kb": 4000, "ticks": 75, "read_bytes": 2, "write_bytes": 4})
+    );
+    assert_eq!(r["accounts"]["u2"]["procs"], json!(1));
+    // root's processes are nobody's account; names that are not hosting accounts are missing
+    assert!(r["accounts"].get("root").is_none());
+    assert_eq!(r["missing"], json!(["root", "nosuch"]));
 }

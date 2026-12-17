@@ -42,6 +42,10 @@ pub trait Sys: Send + Sync {
         input: Option<std::fs::File>,
         output: Option<std::fs::File>,
     ) -> Result<serde_json::Value, OpError>;
+    /// Every process's counters (AnvisGuard's observe mode).
+    fn processes(&self) -> Vec<crate::guard::ProcSample>;
+    /// Clock ticks per second (the unit of CPU time in /proc).
+    fn clock_ticks(&self) -> u64;
 }
 
 /// The real system.
@@ -149,6 +153,34 @@ impl Sys for RealSys {
 
     fn uid_of(&self, name: &str) -> Option<u32> {
         self.user(name).map(|u| u.uid)
+    }
+
+    fn processes(&self) -> Vec<crate::guard::ProcSample> {
+        let Ok(dir) = std::fs::read_dir("/proc") else {
+            return Vec::new();
+        };
+        dir.flatten()
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .bytes()
+                    .all(|b| b.is_ascii_digit())
+            })
+            .filter_map(|e| {
+                let p = e.path();
+                // a process that ends while it is read is simply skipped
+                let stat = std::fs::read_to_string(p.join("stat")).ok()?;
+                let status = std::fs::read_to_string(p.join("status")).ok()?;
+                let io = std::fs::read_to_string(p.join("io")).unwrap_or_default();
+                crate::guard::parse_proc(&stat, &status, &io)
+            })
+            .collect()
+    }
+
+    fn clock_ticks(&self) -> u64 {
+        // SAFETY: sysconf only reads a system constant
+        let n = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
+        if n > 0 { n as u64 } else { 100 }
     }
 
     fn children(&self, pidfile: &str) -> Option<Vec<(u32, String)>> {

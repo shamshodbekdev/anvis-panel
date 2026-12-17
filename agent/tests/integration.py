@@ -12,8 +12,8 @@ def call(op, **a):
     s = socket.socket(socket.AF_UNIX); s.connect(SOCK)
     s.sendall((json.dumps({"id": op, "op": op, "args": a}) + "\n").encode())
     r = json.loads(s.makefile().readline()); s.close(); return r
-def check(name, cond):
-    print(("PASS " if cond else "FAIL ") + name); 
+def check(name, cond, detail=""):
+    print(("PASS " if cond else "FAIL ") + name + ("" if cond else f"  [{detail}]"))
     if not cond: check.failed += 1
 check.failed = 0
 r = call("ping"); check("ping", r["ok"] and r["result"]["node"] == "local")
@@ -39,6 +39,17 @@ check("locked cannot verify", not call("account.verify_password", name="uxs1", p
 check("unlock", call("account.unlock", name="uxs1")["ok"])
 check("verify after unlock", call("account.verify_password", name="uxs1", password="New pass 2")["result"]["ok"])
 check("ensure again idempotent", call("account.ensure", name="uxs1")["result"]["uid"] == p.pw_uid)
+# AnvisGuard (observe): the account's processes as /proc counts them
+burner = subprocess.Popen(["setpriv", f"--reuid={p.pw_uid}", f"--regid={p.pw_gid}", "--clear-groups", "sh", "-c",
+                           "i=0; while [ $i -lt 400000 ]; do i=$((i+1)); done; sleep 30"])
+time.sleep(3)
+g = call("guard.usage", accounts=["uxs1", "root"])["result"]
+u = g["accounts"].get("uxs1", {})
+check("guard: the account's process counted", u.get("procs", 0) >= 1, g)
+check("guard: its memory and CPU time", u.get("rss_kb", 0) > 0 and u.get("ticks", 0) > 0, u)
+check("guard: root is no hosting account", "root" in g["missing"] and "root" not in g["accounts"], g)
+check("guard: clock ticks", g["clk_tck"] > 0)
+burner.kill(); burner.wait()
 r = call("account.ensure", name="root"); check("root refused", r["error"]["code"] == "refused")
 r = call("account.delete", name="nobody"); check("system account delete refused", not r["ok"])
 open("/var/www/uxs1/data/www/index.html", "w").write("x")
