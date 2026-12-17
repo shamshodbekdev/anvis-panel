@@ -2,6 +2,7 @@ package ispfuncs
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"mime"
 	"mime/multipart"
@@ -26,6 +27,11 @@ func TestFileManager(t *testing.T) {
 	}
 	ok("file.mkdir", url.Values{"path": {"/www"}})
 	ok("file.mkdir", url.Values{"path": {"www/a.uz/"}}) // cleaned to /www/a.uz
+	// the audit log names where the call came from (httptest's peer address)
+	if log, err := e.st.AuditLog(context.Background(), 1); err != nil || len(log) != 1 || log[0].IP != "192.0.2.1" ||
+		log[0].Action != "file.mkdir" {
+		t.Fatalf("%+v %v", log, err)
+	}
 	if d := e.call(t, u, "file.mkdir", url.Values{"path": {"/www"}}); errOf(d) != "exists/path" {
 		t.Errorf("twice: %s", errOf(d))
 	}

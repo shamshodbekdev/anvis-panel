@@ -78,7 +78,7 @@ func (f *Funcs) setQuota(ctx context.Context, name string, l store.Limits) error
 }
 
 func (f *Funcs) audit(ctx context.Context, c *ispmgr.Call, action, target string, params map[string]string, err error) {
-	e := store.AuditEntry{Actor: c.Caller.Name, Action: action, Target: target, Params: params}
+	e := store.AuditEntry{Actor: c.Caller.Name, IP: ispmgr.ClientIP(ctx), Action: action, Target: target, Params: params}
 	if c.Acting.Name != c.Caller.Name {
 		e.Actor += " as " + c.Acting.Name
 	}

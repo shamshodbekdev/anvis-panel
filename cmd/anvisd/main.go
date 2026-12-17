@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/pprof"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -52,6 +53,8 @@ type config struct {
 	pmaURL string
 	// where files move between the panel and the agent ("off": no file transfers)
 	spool string
+	// reverse proxies whose X-Real-IP names the caller (default: loopback)
+	proxies []netip.Prefix
 	// xosting.net extension: enabled when plansFile is set
 	xostingPlans, xostingResellers string
 }
@@ -77,6 +80,14 @@ func loadConfig() (config, error) {
 	c.homeBase = strings.TrimSuffix(c.homeBase, "/")
 	if c.acmeDir != "off" && !strings.HasPrefix(c.acmeDir, "https://") {
 		return c, fmt.Errorf("ANVIS_ACME_DIRECTORY: %q must be an https URL or off", c.acmeDir)
+	}
+	c.proxies = ispmgr.LoopbackProxies
+	if v := os.Getenv("ANVIS_TRUSTED_PROXIES"); v != "" {
+		p, err := ispmgr.ParseProxies(v)
+		if err != nil {
+			return c, fmt.Errorf("ANVIS_TRUSTED_PROXIES: %w", err)
+		}
+		c.proxies = p
 	}
 	if c.spool != "off" && (!strings.HasPrefix(c.spool, "/") || strings.Contains(c.spool, "..")) {
 		return c, fmt.Errorf("ANVIS_SPOOL: %q must be an absolute path or off", c.spool)
@@ -121,6 +132,9 @@ func newMux(log *slog.Logger, st *store.Store, php *ispfuncs.PHPInventory, opts 
 		auth.Accounts = &ispfuncs.AgentPasswords{Agent: o.agent, Rehash: o.rehash}
 	}
 	compat := ispmgr.NewServer(auth, log.With("component", "ispmgr"))
+	if o.proxies != nil {
+		compat.TrustedProxies = o.proxies
+	}
 	funcs.Register(compat)
 	auth.Register(compat)
 	if o.certs != nil {
@@ -171,6 +185,7 @@ type muxOptions struct {
 	xosting    *xosting.Ext
 	pmaURL     string
 	spool      string
+	proxies    []netip.Prefix
 }
 
 type muxOption func(*muxOptions)
@@ -188,6 +203,8 @@ func withCerts(w *certs.Worker) muxOption { return func(o *muxOptions) { o.certs
 func withXosting(x *xosting.Ext) muxOption { return func(o *muxOptions) { o.xosting = x } }
 
 func withPhpMyAdmin(url string) muxOption { return func(o *muxOptions) { o.pmaURL = url } }
+
+func withProxies(p []netip.Prefix) muxOption { return func(o *muxOptions) { o.proxies = p } }
 
 func withSpool(dir string) muxOption { return func(o *muxOptions) { o.spool = dir } }
 
@@ -267,7 +284,7 @@ func sweepDBSessions(cl *agent.Client, log *slog.Logger) func(context.Context) {
 // options turns the configuration into mux options (the agent client, extensions) and
 // the background work to run with the server.
 func (c config) options() ([]muxOption, []func(context.Context), func(), error) {
-	opts := []muxOption{withSites(c.siteIP, c.homeBase), withPhpMyAdmin(c.pmaURL)}
+	opts := []muxOption{withSites(c.siteIP, c.homeBase), withPhpMyAdmin(c.pmaURL), withProxies(c.proxies)}
 	var background []func(context.Context)
 	cleanup := func() {}
 	if c.agentSocket != "" {

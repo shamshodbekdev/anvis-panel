@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -173,5 +174,21 @@ func TestSpool(t *testing.T) {
 	t.Setenv("ANVIS_SPOOL", "off")
 	if c, err := loadConfig(); err != nil || c.spool != "off" {
 		t.Errorf("off: %v %q", err, c.spool)
+	}
+}
+
+func TestTrustedProxies(t *testing.T) {
+	t.Setenv("ANVIS_TRUSTED_PROXIES", "172.17.0.1, 10.0.0.0/8")
+	c, err := loadConfig()
+	if err != nil || len(c.proxies) != 2 || !c.proxies[1].Contains(netip.MustParseAddr("10.9.9.9")) {
+		t.Fatal(c.proxies, err)
+	}
+	t.Setenv("ANVIS_TRUSTED_PROXIES", "not an address")
+	if _, err := loadConfig(); err == nil || !strings.Contains(err.Error(), "ANVIS_TRUSTED_PROXIES") {
+		t.Fatal(err)
+	}
+	t.Setenv("ANVIS_TRUSTED_PROXIES", "")
+	if c, _ := loadConfig(); len(c.proxies) != 2 || !c.proxies[0].Contains(netip.MustParseAddr("127.0.0.1")) {
+		t.Fatal("default", c.proxies)
 	}
 }
