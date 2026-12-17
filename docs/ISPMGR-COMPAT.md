@@ -169,6 +169,28 @@ Measured on the production node against the live panel, after an import, with
 | Client: `preset_limits`, `web_domain_owner`, `certificate_state`, `site_certificate`, `issued_certificate`, `list_users` | all | identical return values |
 | Client (mobile): site detail | every site | identical |
 
+**Shadow run on the production node, 2026-12-17 (milestone 9).** A fresh import, an
+unprivileged `anvisd` on the loopback with no agent and ACME off, `shadow-diff.py --forms`
+over every account (`user`, `preset`, `webdomain`, `sslcert`, `domain`, `db`, `scheduler`,
+`userstat`, `webdomain.edit`, `preset.edit`): no errors, the same rows everywhere. Fixed from it:
+the database list's `version` (`mysql-8.0.46`, read by the mobile panel) and
+`server_hostandport`; sites on the system's own PHP through PHP-FPM ("native") are listed with
+`php`, `php_mode`, `php_version` and `handler` as the live panel lists them. 34 of 35 sites
+render to the same nginx and Apache configuration (`vhost-diff.py`); the one left is a disabled
+site whose Apache host the previous panel removed — it serves the disabled page either way.
+
+Differences that remain, none read by the clients:
+
+| Where | Difference | Why it stays |
+|---|---|---|
+| `user.traff_used`, `userstat` Traffic | AnvisPanel counts no traffic yet (0) | traffic accounting from the access logs comes after the cut-over; neither client acts on it |
+| `userstat` Cron jobs | the live panel reports a used count on accounts that have no jobs; AnvisPanel counts the jobs | AnvisPanel's number is the true one |
+| `scheduler` `key` | the live panel's key is the encoded schedule and command, AnvisPanel's a number | the clients pass back the key they were given; nothing stores it |
+| `db` `id`, `item`, `has_feature`, `allow_mysqlcheck`, `mysql_check_*` | not sent | the previous panel's own table checker; no client reads them |
+| `webdomain` of an application site (Python under PM2) | `handler`, `python*` not sent | display only; the site itself is rendered and served the same |
+| `user.letsencrypt_logs_view` | not sent | a page flag of the previous panel |
+| `db.size`, `quota_used`, mailbox use | measured at another moment, or not at all without the node's agent in this run | live numbers |
+
 ### Write functions (milestone 3)
 
 | Function | Behaviour (matches the live panel) |
