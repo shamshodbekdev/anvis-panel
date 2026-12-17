@@ -248,3 +248,59 @@ func (c *Client) Upload(ctx context.Context, account, path, spool string) (int64
 	err := c.Call(ctx, "file.upload", map[string]any{"account": account, "path": path, "spool": spool}, &out)
 	return out.Size, err
 }
+
+// DNSRecord is one record of a zone in PowerDNS.
+type DNSRecord struct {
+	ID      uint64 `json:"id,omitempty"`
+	Name    string `json:"name"`
+	Type    string `json:"type"`
+	Content string `json:"content"`
+	TTL     uint32 `json:"ttl"`
+	Prio    uint16 `json:"prio"`
+}
+
+// DNSZone returns a zone's records (the SOA included).
+func (c *Client) DNSZone(ctx context.Context, zone string) ([]DNSRecord, error) {
+	var out struct {
+		Records []DNSRecord `json:"records"`
+	}
+	err := c.Call(ctx, "dns.zone.get", map[string]any{"zone": zone}, &out)
+	return out.Records, err
+}
+
+// CreateDNSZone makes a zone with its SOA (primary name server, the responsible mailbox
+// as a name, the first serial) and records.
+func (c *Client) CreateDNSZone(ctx context.Context, zone, primary, hostmaster string, serial uint32, records []DNSRecord) error {
+	if records == nil {
+		records = []DNSRecord{}
+	}
+	for i := range records {
+		records[i].ID = 0
+	}
+	return c.Call(ctx, "dns.zone.create", map[string]any{"zone": zone, "primary": primary, "hostmaster": hostmaster,
+		"serial": serial, "records": records}, nil)
+}
+
+// RemoveDNSZone removes a zone and its records (none: nothing to do).
+func (c *Client) RemoveDNSZone(ctx context.Context, zone string) error {
+	return c.Call(ctx, "dns.zone.remove", map[string]any{"zone": zone}, nil)
+}
+
+// SetDNSRecord adds a record (id 0) or changes one; it returns the record's id.
+func (c *Client) SetDNSRecord(ctx context.Context, zone string, id uint64, r DNSRecord) (uint64, error) {
+	args := map[string]any{"zone": zone, "record": map[string]any{"name": r.Name, "type": r.Type,
+		"content": r.Content, "ttl": r.TTL, "prio": r.Prio}}
+	if id != 0 {
+		args["id"] = id
+	}
+	var out struct {
+		ID uint64 `json:"id"`
+	}
+	err := c.Call(ctx, "dns.record.set", args, &out)
+	return out.ID, err
+}
+
+// DeleteDNSRecord removes one record of a zone.
+func (c *Client) DeleteDNSRecord(ctx context.Context, zone string, id uint64) error {
+	return c.Call(ctx, "dns.record.delete", map[string]any{"zone": zone, "id": id}, nil)
+}

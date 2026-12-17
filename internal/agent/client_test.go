@@ -375,3 +375,62 @@ func TestFileHelpersSendTheOperationsFields(t *testing.T) {
 		t.Errorf("mode %v", a)
 	}
 }
+
+func TestDNSHelpersSendTheOperationsFields(t *testing.T) {
+	var got sync.Map
+	f := startFake(t, func(op string, args map[string]any) (any, *Error) {
+		got.Store(op, args)
+		switch op {
+		case "dns.zone.get":
+			return map[string]any{"records": []map[string]any{{"id": 7, "name": "a.uz", "type": "A", "content": "203.0.113.7", "ttl": 300, "prio": 0}}}, nil
+		case "dns.record.set":
+			return map[string]any{"id": 71}, nil
+		}
+		return map[string]any{}, nil
+	})
+	c := &Client{Socket: f.path}
+	defer c.Close()
+	ctx := context.Background()
+	recs, err := c.DNSZone(ctx, "a.uz")
+	if err != nil || len(recs) != 1 || recs[0] != (DNSRecord{ID: 7, Name: "a.uz", Type: "A", Content: "203.0.113.7", TTL: 300}) {
+		t.Fatal(recs, err)
+	}
+	if err := c.CreateDNSZone(ctx, "a.uz", "ns1.example.net", "hostmaster.a.uz", 2026121701,
+		[]DNSRecord{{ID: 5, Name: "a.uz", Type: "A", Content: "203.0.113.7", TTL: 3600}}); err != nil {
+		t.Fatal(err)
+	}
+	a, _ := got.Load("dns.zone.create")
+	m := a.(map[string]any)
+	if m["serial"] != float64(2026121701) || m["primary"] != "ns1.example.net" {
+		t.Fatal(m)
+	}
+	if rec := m["records"].([]any)[0].(map[string]any); rec["id"] != nil {
+		t.Fatal("an id sent with a new record", rec)
+	}
+	id, err := c.SetDNSRecord(ctx, "a.uz", 0, DNSRecord{Name: "www.a.uz", Type: "CNAME", Content: "a.uz", TTL: 3600})
+	if err != nil || id != 71 {
+		t.Fatal(id, err)
+	}
+	a, _ = got.Load("dns.record.set")
+	if _, has := a.(map[string]any)["id"]; has {
+		t.Fatal("a new record sent an id")
+	}
+	if _, err := c.SetDNSRecord(ctx, "a.uz", 71, DNSRecord{Name: "www.a.uz", Type: "A", Content: "203.0.113.8", TTL: 3600}); err != nil {
+		t.Fatal(err)
+	}
+	a, _ = got.Load("dns.record.set")
+	if a.(map[string]any)["id"] != float64(71) {
+		t.Fatal(a)
+	}
+	if err := c.DeleteDNSRecord(ctx, "a.uz", 71); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.RemoveDNSZone(ctx, "a.uz"); err != nil {
+		t.Fatal(err)
+	}
+	for _, op := range []string{"dns.record.delete", "dns.zone.remove"} {
+		if _, ok := got.Load(op); !ok {
+			t.Error(op, "not sent")
+		}
+	}
+}
