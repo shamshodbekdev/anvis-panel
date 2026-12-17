@@ -22,8 +22,9 @@
 - Releases come only from CI (`vX.Y.Z` tag → `.github/workflows/release.yml`), signed with the
   release key held as the `ANVIS_RELEASE_KEY` secret. Its private half is never committed,
   printed or put in a test; tests sign with throw-away keys (`deploy/tools/update-it.sh`).
-- The shadow run (`deploy/shadow/`) pins the hosting service's image by digest and the mobile
-  panel's commit: move them deliberately, to what runs live.
+- The shadow run (`deploy/shadow/`) pins the hosting service's image (by image id; it exists
+  only where it runs live, so ci-local requires it and GitHub's runners use
+  `order_direct.py`) and the mobile panel's commit: move them deliberately, to what runs live.
 
 ## Before every push: the whole CI, locally
 ```

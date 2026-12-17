@@ -129,10 +129,10 @@ Legend: **H** = hosting-service, **M** = mobile panel. `su` = called with `su=<a
    `Doc.err`, `flatten`) are re-implemented in tests and run against AnvisPanel's encoder.
 3. **Shadow diff** — before cut-over, every read function is called on both panels with the
    same arguments and the flattened answers are compared field by field.
-4. **Shadow run** (`make shadow`, `deploy/shadow/`, in CI) — the platform's own programs, not
+4. **Shadow run** (`make shadow`, `deploy/shadow/`, in CI and ci-local) — the platform's own programs, not
    re-implementations of them, against a disposable node (Rocky Linux 9, real nginx, Apache,
    MySQL, exim, Dovecot, proftpd, cronie, PowerDNS; certificates from Pebble):
-   - the hosting service's published image (the build that runs live, pinned by digest): its
+   - the hosting service's image (the build that runs live, pinned by its image id): its
      panel client through create → sign-in → password → plan change → suspend → resume →
      site with HTTPS and a certificate → delete; then its own `provision_account`,
      `sync_certificate` and `lifecycle.transition` with the database and the event stream
@@ -146,6 +146,11 @@ Legend: **H** = hosting-service, **M** = mobile panel. `su` = called with `su=<a
      elsewhere, issued when it points here, own certificates), databases, FTP, cron, mail —
      on the order the hosting service provisioned. Its sign-in service, phpMyAdmin and the
      insights service are outside the run (a token is signed with the panel's own secret).
+
+   The live build of the hosting service exists on the platform's server, not in a public
+   registry, so its part runs in ci-local (where a missing image is a failure). GitHub's
+   runners make the hosting order with the same panel calls instead
+   (`deploy/shadow/order_direct.py`) and run the whole mobile suite on it.
 
    The run fails on any failed check and on any error in the logs of anvisd, the mobile
    panel or the file agent. Last result: 149 checks, all passed.

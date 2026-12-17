@@ -71,7 +71,7 @@ plan and dates: **[docs/ROADMAP.md](docs/ROADMAP.md)**
 | Panel UI: mail, DNS, databases, FTP, files, cron, plans, resellers, branding, first-run setup; Uzbek, Russian, English | ✅ done (day 8), tested in Chromium in CI |
 | DNS zones (PowerDNS), resellers with totals, per-reseller branding | ✅ done (day 8) |
 | AnvisGuard | observe mode ✅ (day 8): use per account against the plan, history, what enforcement would set; enforcement after cut-over |
-| Shadow run: the hosting service's image and the mobile panel against a real node, in CI; field-by-field diff against the live panel | ✅ done (day 9) |
+| Shadow run: the hosting service's live build and the mobile panel against a real node; field-by-field diff against the live panel | ✅ done (day 9) |
 | `anvisctl update` / `backup` / `restore`; releases built and signed (Ed25519) by CI | ✅ done (day 9), update with rollback tested on a real installation in CI |
 
 ## Compatibility, proven
@@ -86,10 +86,10 @@ hosting-service  user (list_users)  -> ISPManagerError code='auth' obj='badpassw
 mobile panel     webdomain          -> ispmanager: auth: Invalid username or password  IsType(auth)=true
 ```
 
-Beyond the decoders, the platform's own programs run against a disposable node in CI
-([shadow run](deploy/shadow/)): the hosting service's published image with its provisioning,
-certificate and lifecycle code, and the mobile panel built from its source, through every
-section of its API — 149 checks.
+Beyond the decoders, the platform's own programs run against a disposable node
+([shadow run](deploy/shadow/)): the hosting service's live build with its provisioning,
+certificate and lifecycle code (before every push), and the mobile panel built from its
+source through every section of its API (also in CI) — 149 checks.
 
 The error document is compared with a sample captured from the panel being replaced
 ([`testdata/`](internal/compat/ispmgr/testdata)). Field-name references of the live panel's
