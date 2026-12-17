@@ -67,7 +67,8 @@ plan and dates: **[docs/ROADMAP.md](docs/ROADMAP.md)**
 | Sites, SSL (ACME) | ✅ done (day 4) |
 | Mail, databases, FTP, phpMyAdmin sign-in | ✅ done (day 5) |
 | File manager (as the account), cron, one-time login | ✅ done (day 6) |
-| Panel UI | planned (days 7–8) |
+| Panel UI: shell, sign-in with two-factor codes, dashboards, accounts, sites, SSL, journal | ✅ done (day 7), tested in Chromium in CI |
+| Panel UI: mail, DNS, databases, FTP, files, cron, resellers, branding | planned (day 8) |
 | AnvisGuard | designed; observe mode day 8 |
 
 ## Compatibility, proven

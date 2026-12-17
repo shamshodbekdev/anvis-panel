@@ -15,7 +15,7 @@ its functions pass the compatibility tests against the shapes of the live panel.
 | 4 ✅ | Dec 18–19 | **Web + SSL** | Vhost renderer (nginx + Apache, existing layout), `webdomain.edit/suspend/resume/delete`, ACME client, `letsencrypt.generate`, `sslcert`, `sslcert.setcrt`, `sslcert.delete`, job states |
 | 5 ✅ | Dec 19–20 | **Mail · DB · FTP** | exim/dovecot maps, `emaildomain.*`, `email.*`; MySQL `db.*`, `db.users*`, phpMyAdmin SSO; proftpd `ftp.user*` |
 | 6 ✅ | Dec 20–21 | **Files · cron · sessions** | UID-dropped file agent: `file`, `file.download/upload/save/rename/mkdir/copy/chmod/delete/zip/extract`; `cron*`; `session.newkey`, `auth` key login (`su`, `logon` came with day 5) |
-| 7 | Dec 21–22 | **Panel UI I** | Shell (navigation tree, lists, forms), sign-in + TOTP, dashboard, accounts, sites, SSL |
+| 7 ✅ | Dec 21–22 | **Panel UI I** | Shell (navigation tree, lists, forms), sign-in + TOTP, dashboard, accounts, sites, SSL |
 | 8 | Dec 22–23 | **Panel UI II + AnvisGuard** | Mail, DNS, databases, FTP, file manager, cron, reseller views, branding, i18n. AnvisGuard in observe mode |
 | 9 | Dec 23–24 | **Shadow run** | Staging copies of `hosting-service` and the mobile panel pointed at AnvisPanel; the platform's e2e suites (mobile 68 checks, reseller, provisioning) run green with temporary test accounts; parity fixes |
 | 10 | Dec 24–25 | **Cut-over** | Rehearsal, then cut-over: freeze, final import, stop the old panel daemon, switch base URLs, e2e suites, monitoring. Rollback ready until Dec 28 |
