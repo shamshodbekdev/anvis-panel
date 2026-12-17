@@ -9,6 +9,7 @@ import "./views/sites.js";
 import "./views/ssl.js";
 import "./views/later.js";
 import "./views/mail.js";
+import "./views/db.js";
 import "./views/journal.js";
 import "./views/profile.js";
 
