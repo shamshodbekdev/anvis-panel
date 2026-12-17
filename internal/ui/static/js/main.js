@@ -2,6 +2,7 @@
 import { api, session, val, whenExpired } from "./api.js";
 import { render } from "./shell.js";
 import { toast } from "./ui.js";
+import { loadBrand, loadPublicBrand } from "./brand.js";
 import "./views/login.js";
 import "./views/dashboard.js";
 import "./views/users.js";
@@ -10,12 +11,13 @@ import "./views/ssl.js";
 import "./views/later.js";
 import "./views/mail.js";
 import "./views/db.js";
+import "./views/dns.js";
 import "./views/ftp.js";
 import "./views/cron.js";
 import "./views/files.js";
-import "./views/dns.js";
 import "./views/resources.js";
 import "./views/resellers.js";
+import "./views/branding.js";
 import "./views/journal.js";
 import "./views/profile.js";
 
@@ -41,4 +43,5 @@ async function keySignIn() {
 }
 
 window.addEventListener("hashchange", render);
-keySignIn().then(render);
+// the look first (by the address), then the account's own once signed in
+loadPublicBrand().then(keySignIn).then(() => (session.id ? loadBrand() : null)).then(render);

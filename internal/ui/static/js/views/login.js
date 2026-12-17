@@ -2,14 +2,15 @@
 // code from the authenticator app (or a recovery code).
 import { h, icon } from "../dom.js";
 import { api, session, val, errText } from "../api.js";
+import { brand, loadBrand } from "../brand.js";
 import { page, render } from "../shell.js";
 
 function card(...kids) {
   return h("div", { class: "login" },
     h("div", { class: "login-art", "aria-hidden": "true" }, h("i", { class: "o1" }), h("i", { class: "o2" }), h("i", { class: "o3" })),
     h("div", { class: "login-card" },
-      h("div", { class: "brand big" }, h("img", { src: "/logo.svg", alt: "" }),
-        h("div", {}, "AnvisPanel", h("small", {}, "Hosting boshqaruv paneli"))), kids));
+      h("div", { class: "brand big" }, h("img", { src: brand.logo, alt: "" }),
+        h("div", {}, brand.name, h("small", {}, "Hosting boshqaruv paneli"))), kids));
 }
 
 function view() {
@@ -36,6 +37,7 @@ async function attempt(username, password, totp, btn, err, show) {
   try {
     const d = await api("auth", { username, password, totp: totp || undefined });
     session.start(val(d.auth), val(d.user), val(d.level));
+    await loadBrand();
     if (!location.hash || location.hash === "#/login") location.hash = "#/";
     render();
   } catch (x) {
@@ -84,7 +86,7 @@ function codeStep(username, password) {
     code.select();
   });
   requestAnimationFrame(() => code.focus());
-  return [h("div", { class: "brand big" }, h("img", { src: "/logo.svg", alt: "" }), h("div", {}, "AnvisPanel", h("small", {}, username))), form];
+  return [h("div", { class: "brand big" }, h("img", { src: brand.logo, alt: "" }), h("div", {}, brand.name, h("small", {}, username))), form];
 }
 
 page("login", { title: "Kirish", render: view });

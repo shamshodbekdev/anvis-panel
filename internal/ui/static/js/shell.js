@@ -3,6 +3,7 @@
 import { h, icon } from "./dom.js";
 import { api, session, errText } from "./api.js";
 import { skeleton } from "./ui.js";
+import { brand, loadPublicBrand } from "./brand.js";
 
 /** pages register here: id → {title, icon, group, when(), render(el, ctx)} */
 export const pages = new Map();
@@ -56,7 +57,7 @@ function toggleTheme() {
 
 async function signOut() {
   try { await api("logout", {}, ""); } catch (e) { /* the session ends here either way */ }
-  session.clear(); location.hash = ""; render();
+  session.clear(); location.hash = ""; await loadPublicBrand(); render();
 }
 
 function topBar(p, openMenu) {
@@ -89,10 +90,10 @@ export function render() {
   if (!session.id) { app.replaceChildren(pages.get("login").render()); return; }
   let p = pages.get(r.id);
   if (!p || p.id === "login" || (p.when && !p.when())) p = pages.get("");
-  document.title = p.title + " · AnvisPanel";
+  document.title = p.title + " · " + brand.name;
   const content = h("div", { class: "content", id: "main", tabindex: "-1" }, skeleton());
   const side = h("aside", { class: "side", "aria-label": "Bo'limlar" },
-    h("a", { class: "brand", href: "#/" }, h("img", { src: "/logo.svg", alt: "" }), h("span", {}, "AnvisPanel")),
+    h("a", { class: "brand", href: "#/" }, h("img", { src: brand.logo, alt: "" }), h("span", {}, brand.name)),
     h("nav", {}, nav(p.id)));
   const shell = h("div", { class: "shell" },
     h("a", { class: "skip", href: "#main", onclick: (e) => { e.preventDefault(); content.focus(); } }, "Asosiy qismga o'tish"),
