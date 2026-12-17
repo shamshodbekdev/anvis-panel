@@ -11,6 +11,9 @@ if [ -z "${CI_LOCAL_TREE:-}" ]; then
   tree=$(mktemp -d /tmp/anvis-ci-XXXXXX)
   trap 'rm -rf "$tree"' EXIT
   git archive HEAD | tar -x -C "$tree"
+  # the archive dates files to the commit: newer dates make cargo rebuild the agent
+  # instead of taking a binary built earlier from other sources
+  find "$tree" -type f -exec touch {} +
   printf '== testing %s\n' "$(git log -1 --format='%h %s')"
   (cd "$tree" && CI_LOCAL_TREE=1 deploy/tools/ci-local.sh "$@")
   exit
