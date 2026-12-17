@@ -42,6 +42,7 @@ func (f *Funcs) Register(srv *ispmgr.Server) {
 	srv.Handle("user", f.userList)
 	srv.Handle("preset", f.presetList)
 	srv.Handle("preset.edit", f.presetEdit)
+	srv.Handle("preset.delete", f.presetDelete)
 	srv.Handle("webdomain.edit", f.webdomainEdit)
 	srv.Handle("webdomain", f.webdomainList)
 	srv.Handle("sslcert", f.sslcertList)
@@ -201,7 +202,10 @@ func (f *Funcs) presetEdit(ctx context.Context, c *ispmgr.Call) (*ispmgr.Doc, er
 		return nil, ispmgr.ErrAccess("preset")
 	}
 	if c.Req.Submit {
-		return nil, ispmgr.ErrNoFunc("preset.edit (save)") // preset editing: milestone 3
+		return f.presetSave(ctx, c)
+	}
+	if c.Req.ElID == "" { // the form of a new preset
+		return ispmgr.Form("preset.edit", ispmgr.Field{Key: "name"}, ispmgr.Field{Key: "level", Val: s("16")}), nil
 	}
 	p, err := f.Store.Preset(ctx, c.Req.ElID)
 	if err == store.ErrNotFound {

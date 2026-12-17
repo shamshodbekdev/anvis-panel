@@ -69,6 +69,8 @@ Legend: **H** = hosting-service, **M** = mobile panel. `su` = called with `su=<a
 | `reseller.suspend` / `reseller.resume` / `reseller.delete` | H | action | cascades to the reseller's clients |
 | `preset` | — | list | |
 | `preset.edit` | H | form | the preset's `limit_*` values; error `missed` when absent |
+| `preset.edit` + `sok=ok` | H | submit | AnvisPanel: without `elid` makes a preset (`name`, `level` 16 or 24, `limit_*`); with `elid` changes the `limit_*` sent (empty = unlimited) and `comment`. Counts must be whole numbers, switches `on`/`off`. Accounts keep their limits until moved to the preset again. Errors `exists/preset`, `value/<field>` |
+| `preset.delete` | H | submit | AnvisPanel: `elid`; refused with `value/elid` while an account uses the preset |
 | `userstat` | M (su) | form | the account's usage counters |
 
 ### Sites and certificates

@@ -484,3 +484,63 @@ func TestNewSiteForm(t *testing.T) {
 		t.Fatalf("%+v owner=%q", d.Error, formValue(d, "owner"))
 	}
 }
+
+func TestPresetSaveAndDelete(t *testing.T) {
+	srv := newServer(t)
+	get := func(name, key string) string {
+		v, _, _ := field(call(t, srv, admin(), "preset.edit", url.Values{"elid": {name}}).raw, key)
+		return v
+	}
+	errOf := func(d doc) string {
+		if d.Error == nil {
+			return ""
+		}
+		return d.Error.Type + "/" + d.Error.Object
+	}
+	// a new preset
+	if d := call(t, srv, admin(), "preset.edit", url.Values{"sok": {"ok"}, "name": {"mini"}, "limit_quota": {"1024"},
+		"limit_webdomains": {"3"}, "limit_shell": {"off"}}); d.Error != nil {
+		t.Fatalf("%+v", d.Error)
+	}
+	if get("mini", "limit_quota") != "1024" || get("mini", "limit_shell") != "off" {
+		t.Fatalf("saved: %q %q", get("mini", "limit_quota"), get("mini", "limit_shell"))
+	}
+	if d := call(t, srv, admin(), "preset.edit", url.Values{"sok": {"ok"}, "name": {"mini"}}); errOf(d) != "exists/preset" {
+		t.Errorf("twice: %s", errOf(d))
+	}
+	if d := call(t, srv, admin(), "preset.edit", url.Values{"sok": {"ok"}, "name": {"bad name"}}); errOf(d) != "value/name" {
+		t.Errorf("name: %s", errOf(d))
+	}
+	if d := call(t, srv, admin(), "preset.edit", url.Values{"sok": {"ok"}, "name": {"r2"}, "level": {"30"}}); errOf(d) != "value/level" {
+		t.Errorf("level: %s", errOf(d))
+	}
+	// a change: one limit changed, one cleared (unlimited), the rest kept
+	if d := call(t, srv, admin(), "preset.edit", url.Values{"sok": {"ok"}, "elid": {"mini"}, "limit_quota": {"4096"},
+		"limit_webdomains": {""}}); d.Error != nil {
+		t.Fatalf("%+v", d.Error)
+	}
+	if get("mini", "limit_quota") != "4096" || get("mini", "limit_webdomains") != "" || get("mini", "limit_shell") != "off" {
+		t.Errorf("changed: %q %q %q", get("mini", "limit_quota"), get("mini", "limit_webdomains"), get("mini", "limit_shell"))
+	}
+	for k, v := range map[string]string{"limit_quota": "-1", "limit_shell": "yes", "limit_BAD": "1", "limit_cl_cpu": "1.5"} {
+		if d := call(t, srv, admin(), "preset.edit", url.Values{"sok": {"ok"}, "elid": {"mini"}, k: {v}}); errOf(d) != "value/"+k {
+			t.Errorf("%s=%s: %s", k, v, errOf(d))
+		}
+	}
+	if d := call(t, srv, admin(), "preset.edit", url.Values{"sok": {"ok"}, "elid": {"ghost"}}); errOf(d) != "value/elid" {
+		t.Errorf("unknown: %s", errOf(d))
+	}
+	if d := call(t, srv, "uxs1:u1 secret", "preset.edit", url.Values{"sok": {"ok"}, "name": {"mine"}}); errOf(d) != "access/preset" {
+		t.Errorf("account: %s", errOf(d))
+	}
+	// deleting: refused while accounts use it
+	if d := call(t, srv, admin(), "preset.delete", url.Values{"elid": {"nano"}}); errOf(d) != "value/elid" {
+		t.Errorf("in use: %s", errOf(d))
+	}
+	if d := call(t, srv, admin(), "preset.delete", url.Values{"elid": {"mini"}}); d.Error != nil {
+		t.Fatalf("%+v", d.Error)
+	}
+	if d := call(t, srv, admin(), "preset.delete", url.Values{"elid": {"mini"}}); errOf(d) != "value/elid" {
+		t.Errorf("gone: %s", errOf(d))
+	}
+}
