@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# Every step of .github/workflows/ci.yml, run here before a push, so that a push only goes
+# out when CI will pass. Needs docker. Images come from mirror.gcr.io like in CI.
+#   deploy/tools/ci-local.sh          all jobs
+#   deploy/tools/ci-local.sh go       only the Go job
+#   deploy/tools/ci-local.sh agent    only the Rust agent job
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+GO_IMAGE=${GO_IMAGE:-mirror.gcr.io/library/golang:1.27}
+ROCKY=${ROCKY_IMAGE:-mirror.gcr.io/library/rockylinux:9}
+RUST_IMAGE=${RUST_IMAGE:-anvis-rust}
+export GO_IMAGE
+what=${1:-all}
+
+step() { printf '\n== %s\n' "$*"; }
+
+go_job() {
+  step "go: gofmt, vet, test -race, build"
+  docker run --rm -v "$PWD":/src -v anvis-gomod:/go/pkg/mod -w /src -e GOCACHE=/tmp/gocache \
+    -e GOFLAGS=-buildvcs=false "$GO_IMAGE" sh -ec '
+      test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+      go vet ./...
+      go test -race -count=1 ./...
+      CGO_ENABLED=0 go build -trimpath -o /tmp/anvisd ./cmd/anvisd'
+  step "go: ACME client against Pebble"
+  deploy/tools/acme-it.sh
+}
+
+agent_job() {
+  # CI installs the newest stable toolchain: keep the local image on it, or new clippy
+  # lints would only show up in CI.
+  step "agent: update the stable toolchain"
+  local c=anvis-rust-up-$$
+  docker run --name "$c" "$RUST_IMAGE" sh -c 'rustup update stable --no-self-update >/dev/null && rustc --version'
+  docker commit "$c" "$RUST_IMAGE" >/dev/null
+  docker rm "$c" >/dev/null
+  step "agent: fmt, clippy, test, static build"
+  docker run --rm -v "$PWD/agent":/src -w /src -v anvis-cargo:/usr/local/cargo/registry "$RUST_IMAGE" sh -ec '
+    cargo fmt --check
+    cargo clippy --all-targets -- -D warnings
+    cargo test -q
+    cargo build -q --release --target x86_64-unknown-linux-musl'
+  local bin="$PWD/agent/target/x86_64-unknown-linux-musl/release/anvis-agent"
+  step "agent: integration"
+  docker run --rm -v "$bin":/usr/sbin/anvis-agent:ro -v "$PWD/agent/tests/integration.py":/it.py:ro "$ROCKY" sh -c '
+    dnf -q -y install python3 procps-ng util-linux >/dev/null 2>&1; groupadd -r anvisweb; useradd -r apache
+    mkdir -p /run/anvis /var/www; (/usr/sbin/anvis-agent --max-in-flight 64 2>/tmp/agent.log &); sleep 0.5; python3 /it.py'
+  step "agent: nginx -t / httpd -t"
+  docker run --rm -v "$bin":/usr/sbin/anvis-agent:ro -v "$PWD/agent/tests/render_check.py":/rc.py:ro "$ROCKY" sh -c '
+    dnf -q -y install python3 nginx httpd openssl >/dev/null 2>&1 && python3 /rc.py'
+  step "agent: web operations"
+  docker run --rm -v "$bin":/usr/sbin/anvis-agent:ro -v "$PWD/agent/tests/web_it.py":/wit.py:ro "$ROCKY" sh -c '
+    dnf -q -y install python3 nginx httpd openssl procps-ng util-linux >/dev/null 2>&1 && python3 /wit.py'
+  step "agent: mail, FTP and MySQL"
+  docker run --rm -v "$bin":/usr/sbin/anvis-agent:ro -v "$PWD/agent/tests/mail_it.py":/mit.py:ro "$ROCKY" sh -c '
+    dnf -q -y install epel-release dnf-plugins-core >/dev/null 2>&1 && dnf config-manager --set-enabled crb &&
+    dnf -q -y install --allowerasing python3 procps-ng util-linux openssl curl mysql-server dovecot exim proftpd libcap >/dev/null 2>&1 &&
+    setcap -r /usr/libexec/mysqld && python3 /mit.py'
+}
+
+case "$what" in
+  go) go_job ;;
+  agent) agent_job ;;
+  all) go_job; agent_job ;;
+  *) echo "usage: $0 [all|go|agent]" >&2; exit 2 ;;
+esac
+printf '\n== ci-local: all passed\n'

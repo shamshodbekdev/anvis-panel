@@ -2,7 +2,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X main.version=$(VERSION)
 GO_IMAGE := golang:1.27
 
-.PHONY: agent-render-check agent-web-it agent-mail-it test build run fmt docker-test clean
+.PHONY: ci-local agent-render-check agent-web-it agent-mail-it test build run fmt docker-test clean
 
 test:
 	@test -z "$$(gofmt -l .)" || { echo "gofmt needed:"; gofmt -l .; exit 1; }
@@ -58,6 +58,9 @@ agent-it: agent-build ## integration test: the agent as root in a disposable Roc
 	  -v $(CURDIR)/agent/tests/integration.py:/it.py:ro rockylinux:9 sh -c '\
 	  dnf -q -y install python3 procps-ng util-linux >/dev/null 2>&1; groupadd -r anvisweb; useradd -r apache; \
 	  mkdir -p /run/anvis /var/www; (/usr/sbin/anvis-agent --max-in-flight 64 2>/tmp/agent.log &); sleep 0.5; python3 /it.py'
+
+ci-local: ## every CI step, locally; run before each push
+	deploy/tools/ci-local.sh
 
 acme-it: ## ACME client against Pebble (Let's Encrypt's test CA), real HTTP-01 validation
 	deploy/tools/acme-it.sh
