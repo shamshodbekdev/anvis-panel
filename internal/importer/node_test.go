@@ -61,11 +61,13 @@ func TestMySQLGrants(t *testing.T) {
 }
 
 func TestApplyCrontabs(t *testing.T) {
-	sn := &store.Snapshot{Accounts: []store.Account{{Name: "u1"}, {Name: "u2"}, {Name: "u3"}}}
+	sn := &store.Snapshot{Accounts: []store.Account{{Name: "u1", Level: 16}, {Name: "u2", Level: 16}, {Name: "u3", Level: 16},
+		{Name: "root", Level: 30}, {Name: "res1", Level: 24}}}
 	spool := fstest.MapFS{
+		"res1": {Data: []byte("* * * * *\treseller\n")},
 		"u1":   {Data: []byte("MAILTO=\"\"\n## weekly scan\n0 0 * * 1\tscan /var/www/u1\n#@daily\ttrue\n5/10 * * * *\tbad\n")},
 		"u2":   {Data: []byte("")},
-		"root": {Data: []byte("* * * * *\troot-only\n")}, // not an account: never read
+		"root": {Data: []byte("* * * * *\troot-only\n")}, // the system's, never read
 	}
 	jobs, skipped, err := ApplyCrontabs(sn, spool)
 	if err != nil || jobs != 2 || skipped != 1 {

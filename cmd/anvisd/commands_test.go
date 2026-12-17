@@ -15,7 +15,7 @@ func TestImportCronJobs(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "u1"), []byte("## d\n*/5 * * * *\tsecret-looking --token x\n61 * * * *\tbad\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	sn := &store.Snapshot{Accounts: []store.Account{{Name: "u1"}}}
+	sn := &store.Snapshot{Accounts: []store.Account{{Name: "u1", Level: 16}}}
 	var out bytes.Buffer
 	if err := cronJobs(sn, dir, &out); err != nil {
 		t.Fatal(err)

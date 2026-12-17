@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"strings"
 
+	"github.com/shamshodbekdev/anvis-panel/internal/compat/ispmgr"
 	"github.com/shamshodbekdev/anvis-panel/internal/crontab"
 	"github.com/shamshodbekdev/anvis-panel/internal/store"
 )
@@ -142,11 +143,15 @@ func ApplyMySQLGrants(sn *store.Snapshot, r io.Reader) (int, error) {
 	return len(sn.DBGrants), nil
 }
 
-// ApplyCrontabs takes each account's jobs from its crontab in cronie's spool
-// (/var/spool/cron/<account>; files of other users are not read). It returns how many
-// jobs it took and how many lines it skipped because the node would refuse them.
+// ApplyCrontabs takes each hosting account's jobs from its crontab in cronie's spool
+// (/var/spool/cron/<account>). Only user-level accounts are read: root's and the
+// panel's own jobs are the system's, not an account's. It returns how many jobs it
+// took and how many lines it skipped because the node would refuse them.
 func ApplyCrontabs(sn *store.Snapshot, spool fs.FS) (jobs, skipped int, err error) {
 	for _, a := range sn.Accounts {
+		if a.Level != ispmgr.LevelUser {
+			continue
+		}
 		f, err := spool.Open(a.Name)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
