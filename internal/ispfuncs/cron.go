@@ -9,6 +9,7 @@ import (
 
 	"github.com/shamshodbekdev/anvis-panel/internal/agent"
 	"github.com/shamshodbekdev/anvis-panel/internal/compat/ispmgr"
+	"github.com/shamshodbekdev/anvis-panel/internal/crontab"
 	"github.com/shamshodbekdev/anvis-panel/internal/store"
 )
 
@@ -39,79 +40,6 @@ func (f *Funcs) registerCron(srv *ispmgr.Server) {
 	srv.Handle("scheduler.resume", func(ctx context.Context, c *ispmgr.Call) (*ispmgr.Doc, error) {
 		return f.cronActive(ctx, c, true)
 	})
-}
-
-// Limits the node agent applies too (agent/src/cron.rs).
-const (
-	cronMaxCommand     = 4096
-	cronMaxDescription = 512
-)
-
-var (
-	cronMonths  = []string{"jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"}
-	cronDays    = []string{"sun", "mon", "tue", "wed", "thu", "fri", "sat"}
-	cronSpecial = map[string]bool{"@reboot": true, "@yearly": true, "@annually": true, "@monthly": true,
-		"@weekly": true, "@daily": true, "@midnight": true, "@hourly": true}
-)
-
-func cronValue(v string, lo, hi int, names []string) (int, bool) {
-	if v != "" && len(v) <= 2 && strings.Trim(v, "0123456789") == "" {
-		n, _ := strconv.Atoi(v)
-		return n, n >= lo && n <= hi
-	}
-	for i, n := range names {
-		if strings.EqualFold(n, v) {
-			if len(names) == 12 {
-				return i + 1, true
-			}
-			return i, true
-		}
-	}
-	return 0, false
-}
-
-// cronField is the agent's rule: a comma list of *, n or n-m, the first and the last
-// with an optional /step (cronie 1.5 takes no step after a single value).
-func cronField(f string, lo, hi int, names []string) bool {
-	if f == "" || len(f) > 128 {
-		return false
-	}
-	for _, part := range strings.Split(f, ",") {
-		rng, step, stepped := strings.Cut(part, "/")
-		switch {
-		case rng == "*":
-		case strings.Contains(rng, "-"):
-			a, b, _ := strings.Cut(rng, "-")
-			x, ok1 := cronValue(a, lo, hi, names)
-			y, ok2 := cronValue(b, lo, hi, names)
-			if !ok1 || !ok2 || x > y {
-				return false
-			}
-		default:
-			if _, ok := cronValue(rng, lo, hi, names); !ok || stepped {
-				return false
-			}
-		}
-		if stepped {
-			n, err := strconv.Atoi(step)
-			if step == "" || len(step) > 2 || strings.Trim(step, "0123456789") != "" || err != nil || n < 1 || n > hi {
-				return false
-			}
-		}
-	}
-	return true
-}
-
-// cronSchedule returns the schedule as it is written (five fields joined by one space,
-// or a special such as @daily) and whether the node accepts it.
-func cronSchedule(v string) (string, bool) {
-	f := strings.Fields(v)
-	if len(f) == 1 && cronSpecial[f[0]] {
-		return f[0], true
-	}
-	ok := len(f) == 5 && cronField(f[0], 0, 59, nil) && cronField(f[1], 0, 23, nil) &&
-		cronField(f[2], 1, 31, nil) && cronField(f[3], 1, 12, cronMonths) && cronField(f[4], 0, 7, cronDays)
-	return strings.Join(f, " "), ok
 }
 
 func cronOneLine(v string, max int) bool {
@@ -265,13 +193,13 @@ func (f *Funcs) cronEdit(ctx context.Context, c *ispmgr.Call) (doc *ispmgr.Doc, 
 
 	if create || has("command") {
 		j.Command = strings.TrimSpace(p.Get("command"))
-		if j.Command == "" || !cronOneLine(j.Command, cronMaxCommand) {
+		if j.Command == "" || !cronOneLine(j.Command, crontab.MaxCommand) {
 			return nil, ispmgr.ErrValueAs("command", "Command", "", "One line of up to 4096 characters")
 		}
 	}
 	if has("description") {
 		j.Description = strings.TrimSpace(p.Get("description"))
-		if !cronOneLine(j.Description, cronMaxDescription) {
+		if !cronOneLine(j.Description, crontab.MaxDescription) {
 			return nil, ispmgr.ErrValueAs("description", "Description", "", "One line of up to 512 characters")
 		}
 	}
@@ -288,7 +216,7 @@ func (f *Funcs) cronEdit(ctx context.Context, c *ispmgr.Call) (doc *ispmgr.Doc, 
 				parts = append(parts, v)
 			}
 		}
-		sched, ok := cronSchedule(strings.Join(parts, " "))
+		sched, ok := crontab.Schedule(strings.Join(parts, " "))
 		if !ok {
 			return nil, ispmgr.ErrValueAs("input_min", "Schedule", sched, "Five crontab fields, e.g. */5 * * * *")
 		}

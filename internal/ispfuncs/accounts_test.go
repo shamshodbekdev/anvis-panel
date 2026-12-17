@@ -16,6 +16,7 @@ import (
 
 	"github.com/shamshodbekdev/anvis-panel/internal/agent"
 	"github.com/shamshodbekdev/anvis-panel/internal/compat/ispmgr"
+	"github.com/shamshodbekdev/anvis-panel/internal/crontab"
 	"github.com/shamshodbekdev/anvis-panel/internal/store"
 	"github.com/shamshodbekdev/anvis-panel/internal/web"
 )
@@ -189,7 +190,7 @@ func (f *fakeAgent) SetCron(_ context.Context, account string, jobs []agent.Cron
 		return &agent.Error{Op: "cron.set", Code: "not_found", Message: "no such account: " + account}
 	}
 	for _, j := range jobs {
-		if _, ok := cronSchedule(j.Schedule); !ok || j.Command == "" {
+		if _, ok := crontab.Schedule(j.Schedule); !ok || j.Command == "" {
 			return &agent.Error{Op: "cron.set", Code: "invalid", Message: "invalid job"}
 		}
 	}
