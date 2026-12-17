@@ -31,6 +31,7 @@ pub struct Config {
     pub mail: crate::mail::MailConfig,
     pub ftp: crate::ftp::FtpConfig,
     pub db: crate::db::DbConfig,
+    pub cron: crate::cron::CronConfig,
 }
 
 impl Default for Config {
@@ -82,6 +83,7 @@ impl Default for Config {
             mail: crate::mail::MailConfig::default(),
             ftp: crate::ftp::FtpConfig::default(),
             db: crate::db::DbConfig::default(),
+            cron: crate::cron::CronConfig::default(),
         }
     }
 }
@@ -147,6 +149,8 @@ impl<S: Sys> Ops<S> {
             "db.sizes" => self.db_sizes(args(a)?),
             "db.session.open" => self.db_session_open(args(a)?),
             "db.session.sweep" => self.db_session_sweep(args(a)?),
+            "cron.set" => self.cron_set(args(a)?),
+            "cron.remove" => self.cron_remove(args(a)?),
             "ftp.user.set" => self.ftp_user_set(args(a)?),
             "ftp.user.remove" => self.ftp_user_remove(args(a)?),
             "mail.dkim" => self.mail_dkim(args(a)?),
@@ -163,7 +167,7 @@ impl<S: Sys> Ops<S> {
         self.cfg.home_base.join(name).join("data")
     }
 
-    fn check_name(&self, name: &str) -> Result<(), OpError> {
+    pub(crate) fn check_account_name(&self, name: &str) -> Result<(), OpError> {
         if !valid_name(name) {
             return Err(invalid(format!("invalid account name {name:?}")));
         }
@@ -176,7 +180,7 @@ impl<S: Sys> Ops<S> {
     /// The account, if it exists and is one AnvisPanel manages (a regular uid, home in
     /// the account tree). Anything else with that name is refused, never adopted.
     fn managed(&self, name: &str) -> Result<Option<User>, OpError> {
-        self.check_name(name)?;
+        self.check_account_name(name)?;
         let Some(u) = self.sys.user(name) else {
             return Ok(None);
         };

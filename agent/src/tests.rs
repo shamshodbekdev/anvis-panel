@@ -225,6 +225,7 @@ fn setup() -> T {
             reload_delay_ms: 0,
             ..Default::default()
         },
+        cron: crate::cron::CronConfig { spool: p("cron") },
         ftp: crate::ftp::FtpConfig {
             passwd: p("proftpd.passwd"),
             ..Default::default()
@@ -2039,4 +2040,174 @@ fn phpmyadmin_session_users_hold_one_database_and_expire() {
             .iter()
             .any(|q| q.contains("DROP USER IF EXISTS 'u1_SFFFFFFFF0000'@'localhost';"))
     );
+}
+
+// ---- cron ----------------------------------------------------------------------------
+
+fn cron_setup() -> T {
+    let t = setup();
+    t.call("account.ensure", json!({"name": "u1"})).unwrap();
+    t
+}
+
+#[test]
+fn crontab_in_the_previous_panels_layout() {
+    let t = cron_setup();
+    let r = t
+        .call(
+            "cron.set",
+            json!({"account": "u1", "jobs": [
+                {"schedule": "*/5  *  * * *", "command": "php /var/www/u1/data/www/x.uz/cron.php", "description": "site jobs"},
+                {"schedule": "0 3 * * mon-fri", "command": "  /usr/bin/true  ", "active": false},
+                {"schedule": "@daily", "command": "echo 50% > /dev/null"}
+            ]}),
+        )
+        .unwrap();
+    assert_eq!(r, json!({"jobs": 3, "active": 2}));
+    assert_eq!(
+        read(&t, "cron/u1"),
+        "# Written by AnvisPanel: changes made here are replaced.\nMAILTO=\"\"\n\
+         ## site jobs\n*/5 * * * *\tphp /var/www/u1/data/www/x.uz/cron.php\n\
+         #0 3 * * mon-fri\t/usr/bin/true\n\
+         @daily\techo 50% > /dev/null\n"
+    );
+    assert_eq!(t.mode("cron/u1"), 0o600);
+    assert_eq!(t.mode("cron"), 0o700, "the spool made as cronie makes it");
+    // suspended: every job commented out, kept
+    let r = t
+        .call(
+            "cron.set",
+            json!({"account": "u1", "suspended": true, "jobs": [
+                {"schedule": "*/5 * * * *", "command": "a"}, {"schedule": "@hourly", "command": "b"}
+            ]}),
+        )
+        .unwrap();
+    assert_eq!(r["active"], 0);
+    assert!(read(&t, "cron/u1").ends_with("#*/5 * * * *\ta\n#@hourly\tb\n"));
+    // no jobs: the header only
+    t.call("cron.set", json!({"account": "u1", "jobs": []}))
+        .unwrap();
+    assert_eq!(read(&t, "cron/u1").lines().count(), 2);
+    t.call("cron.remove", json!({"account": "u1"})).unwrap();
+    assert!(!t.dir.path().join("cron/u1").exists());
+    // twice is the same as once; an account that is gone is fine
+    t.call("cron.remove", json!({"account": "u1"})).unwrap();
+    t.call("cron.remove", json!({"account": "gone"})).unwrap();
+}
+
+#[test]
+fn cron_schedules_cronie_accepts() {
+    use crate::cron::schedule;
+    for ok in [
+        "* * * * *",
+        "0 0 1 1 0",
+        "59 23 31 12 7",
+        "*/15 0-6,22-23 */2 jan-mar SUN",
+        "1-5/2 * * * *",
+        "1,2,3 4 5 6 sat",
+        "@reboot",
+        "@hourly",
+    ] {
+        assert!(schedule(ok).is_some(), "{ok}");
+    }
+    for bad in [
+        "",
+        "* * * *",
+        "* * * * * *",
+        "60 * * * *",
+        "* 24 * * *",
+        "* * 0 * *",
+        "* * 32 * *",
+        "* * * 13 *",
+        "* * * * 8",
+        "5-1 * * * *",
+        "*/0 * * * *",
+        "*/ * * * *",
+        "a * * * *",
+        "* * * * mon,",
+        "-1 * * * *",
+        "* * * jan- *",
+        "@every",
+        "@daily extra",
+        "* * * * * ;rm",
+        "1;2 * * * *",
+        "*/100 * * * *",
+        "001 * * * *",
+        "5/10 * * * *",
+        "* * * * */0",
+        "1-5/0 * * * *",
+    ] {
+        assert!(schedule(bad).is_none(), "{bad:?}");
+    }
+    assert_eq!(schedule(" 1  2 3 4 5 ").as_deref(), Some("1 2 3 4 5"));
+}
+
+#[test]
+fn cron_refuses_bad_jobs_and_other_files() {
+    let t = cron_setup();
+    let set = |acct: &str, job: Value| {
+        t.call("cron.set", json!({"account": acct, "jobs": [job]}))
+            .map(|_| ())
+            .map_err(|e| e.code)
+    };
+    let job = |s: &str, c: &str| json!({"schedule": s, "command": c});
+    assert_eq!(set("u1", job("61 * * * *", "x")), Err(Code::Invalid));
+    assert_eq!(set("u1", job("* * * * *", "")), Err(Code::Invalid));
+    assert_eq!(set("u1", job("* * * * *", "   ")), Err(Code::Invalid));
+    assert_eq!(
+        set("u1", job("* * * * *", "a\n* * * * * root-job")),
+        Err(Code::Invalid),
+        "a second line"
+    );
+    assert_eq!(set("u1", job("* * * * *", "a\rb")), Err(Code::Invalid));
+    assert_eq!(set("u1", job("* * * * *", "a\0b")), Err(Code::Invalid));
+    assert_eq!(
+        set("u1", job("* * * * *", &"x".repeat(4097))),
+        Err(Code::Invalid)
+    );
+    assert_eq!(
+        set(
+            "u1",
+            json!({"schedule": "* * * * *", "command": "x", "description": "a\nMAILTO=x"})
+        ),
+        Err(Code::Invalid)
+    );
+    assert_eq!(
+        set(
+            "u1",
+            json!({"schedule": "* * * * *", "command": "x", "user": "root"})
+        ),
+        Err(Code::Invalid),
+        "unknown fields"
+    );
+    assert_eq!(set("root", job("* * * * *", "x")), Err(Code::Refused));
+    assert_eq!(
+        set("legacy", job("* * * * *", "x")),
+        Err(Code::Exists),
+        "a system user that is not a panel account"
+    );
+    assert_eq!(set("nobody2", job("* * * * *", "x")), Err(Code::NotFound));
+    assert_eq!(set("../u1", job("* * * * *", "x")), Err(Code::Invalid));
+    let many: Vec<Value> = (0..501).map(|_| job("* * * * *", "x")).collect();
+    assert_eq!(
+        t.code("cron.set", json!({"account": "u1", "jobs": many})),
+        Code::Invalid
+    );
+    assert!(
+        !t.dir.path().join("cron/u1").exists(),
+        "nothing written on a refusal"
+    );
+    assert_eq!(
+        t.code("cron.remove", json!({"account": "root"})),
+        Code::Refused
+    );
+    // a planted symlink is neither followed nor removed
+    std::fs::create_dir(t.dir.path().join("cron")).unwrap();
+    std::os::unix::fs::symlink("/etc/passwd", t.dir.path().join("cron/u1")).unwrap();
+    assert_eq!(set("u1", job("* * * * *", "x")), Err(Code::Failed));
+    assert_eq!(
+        t.code("cron.remove", json!({"account": "u1"})),
+        Code::Failed
+    );
+    assert!(t.dir.path().join("cron/u1").is_symlink());
 }
