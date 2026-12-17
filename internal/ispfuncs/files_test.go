@@ -1,6 +1,12 @@
 package ispfuncs
 
 import (
+	"bytes"
+	"encoding/json"
+	"mime"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"strings"
@@ -113,5 +119,100 @@ func TestFileManagerChecks(t *testing.T) {
 	e.funcs.Spool = ""
 	if d := e.call(t, u, "file.save", url.Values{"path": {"/x"}, "content": {"x"}}); errOf(d) != "error/spool" {
 		t.Errorf("no spool: %s", errOf(d))
+	}
+}
+
+// upload sends a file as a browser does: the fields, then the file.
+func upload(t *testing.T, e *writeEnv, auth string, fields url.Values, name string, data []byte) doc {
+	t.Helper()
+	var b bytes.Buffer
+	mw := multipart.NewWriter(&b)
+	_ = mw.WriteField("func", "file.upload")
+	_ = mw.WriteField("out", "json")
+	_ = mw.WriteField("authinfo", auth)
+	for k, vs := range fields {
+		for _, v := range vs {
+			_ = mw.WriteField(k, v)
+		}
+	}
+	fw, _ := mw.CreateFormFile("file", name)
+	_, _ = fw.Write(data)
+	_ = mw.Close()
+	r := httptest.NewRequest(http.MethodPost, "/ispmgr", &b)
+	r.Header.Set("Content-Type", mw.FormDataContentType())
+	w := httptest.NewRecorder()
+	e.srv.ServeHTTP(w, r)
+	var env struct {
+		Doc json.RawMessage `json:"doc"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &env); err != nil {
+		t.Fatal(err, w.Body.String())
+	}
+	var d doc
+	_ = json.Unmarshal(env.Doc, &d)
+	_ = json.Unmarshal(env.Doc, &d.raw)
+	return d
+}
+
+func download(e *writeEnv, auth, path string) *httptest.ResponseRecorder {
+	form := url.Values{"func": {"file.download"}, "out": {"json"}, "authinfo": {auth}, "path": {path}}
+	w := httptest.NewRecorder()
+	e.srv.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/ispmgr?"+form.Encode(), nil))
+	return w
+}
+
+func TestFileUploadAndDownload(t *testing.T) {
+	e := newWriteEnv(t)
+	u := "uxs1:uxs1 pw"
+	e.agent.tree("uxs1")["/www"] = &fakeFile{dir: true, mode: 0o755}
+	d := upload(t, e, u, url.Values{"path": {"/www"}}, `C:\Users\me\rasm.png`, []byte("PNG..."))
+	if d.Error != nil || formValue(d, "path") != "/www/rasm.png" || formValue(d, "size") != "6" {
+		t.Fatalf("%s %v", errOf(d), d.raw)
+	}
+	if string(e.agent.tree("uxs1")["/www/rasm.png"].data) != "PNG..." {
+		t.Fatal("not uploaded")
+	}
+	// a name of the caller's choosing; the same name again replaces the file
+	if d = upload(t, e, u, url.Values{"path": {"/www"}, "name": {"rasm.png"}}, "x", []byte("v2")); d.Error != nil {
+		t.Fatal(errOf(d))
+	}
+	w := download(e, u, "/www/rasm.png")
+	_, p, _ := mime.ParseMediaType(w.Header().Get("Content-Disposition"))
+	if w.Code != 200 || w.Body.String() != "v2" || p["filename"] != "rasm.png" {
+		t.Fatalf("%d %q %v", w.Code, w.Body.String(), w.Header())
+	}
+	if spooled, _ := os.ReadDir(e.agent.spool); len(spooled) != 0 {
+		t.Errorf("the spool keeps %d files", len(spooled))
+	}
+	for name, c := range map[string]struct {
+		fields url.Values
+		file   string
+		want   string
+	}{
+		"dot dot":      {url.Values{"path": {"/www"}}, "..", "value/name"},
+		"climbing out": {url.Values{"path": {"/../x"}}, "a", "value/path"},
+		"no directory": {url.Values{"path": {"/none"}}, "a", "missed/path"},
+		"staff":        {url.Values{}, "a", "access/file"},
+	} {
+		auth := u
+		if name == "staff" {
+			auth = admin()
+		}
+		if d := upload(t, e, auth, c.fields, c.file, []byte("x")); errOf(d) != c.want {
+			t.Errorf("%s: %s, want %s", name, errOf(d), c.want)
+		}
+	}
+	// an upload without a file, and a download of nothing, answer documents
+	if d := e.call(t, u, "file.upload", url.Values{"path": {"/www"}}); errOf(d) != "value/file" {
+		t.Errorf("no file: %s", errOf(d))
+	}
+	if w := download(e, u, "/none"); !strings.Contains(w.Body.String(), `"missed"`) {
+		t.Errorf("missing: %s", w.Body.String())
+	}
+	if w := download(e, admin(), "/www/rasm.png"); !strings.Contains(w.Body.String(), `"access"`) {
+		t.Errorf("staff: %s", w.Body.String())
+	}
+	if spooled, _ := os.ReadDir(e.agent.spool); len(spooled) != 0 {
+		t.Errorf("failures left %d spool files", len(spooled))
 	}
 }

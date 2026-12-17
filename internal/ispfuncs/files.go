@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -60,6 +61,8 @@ func (f *Funcs) registerFiles(srv *ispmgr.Server) {
 	srv.Handle("file.extract", f.fileExtract)
 	srv.Handle("file.edit", f.fileEdit)
 	srv.Handle("file.save", f.fileSave)
+	srv.Handle("file.download", f.fileDownload)
+	srv.Handle("file.upload", f.fileUpload)
 }
 
 // fileAccount is the account whose files the call works on: a hosting account acting
@@ -369,4 +372,93 @@ func (f *Funcs) fileSave(ctx context.Context, c *ispmgr.Call) (*ispmgr.Doc, erro
 		return nil, fileError(err, "path", p)
 	}
 	return ispmgr.Done("file.save"), nil
+}
+
+// fileDownload sends a file of the account to the browser.
+func (f *Funcs) fileDownload(ctx context.Context, c *ispmgr.Call) (*ispmgr.Doc, error) {
+	fa, account, err := f.fileAccount(c)
+	if err != nil {
+		return nil, err
+	}
+	p, err := pathParam(c, "path")
+	if err != nil {
+		return nil, err
+	}
+	dir, err := f.spoolDir()
+	if err != nil {
+		return nil, err
+	}
+	name := spoolName("dl")
+	spooled := filepath.Join(dir, name)
+	defer os.Remove(spooled) // the open file stays readable; nothing is left behind
+	size, err := fa.Download(ctx, account, p, name)
+	if err != nil {
+		return nil, fileError(err, "path", p)
+	}
+	file, err := os.Open(spooled)
+	if err != nil {
+		return nil, err
+	}
+	return &ispmgr.Doc{Func: "file.download", File: &ispmgr.FileBody{Name: filepath.Base(p), Size: size, Body: file}}, nil
+}
+
+// uploadName is the name an uploaded file gets: the browser's, without any directory.
+func uploadName(v string) (string, bool) {
+	v = strings.TrimSpace(v[strings.LastIndexAny(v, `/\`)+1:])
+	if v == "" || v == "." || v == ".." || len(v) > 255 || strings.ContainsRune(v, 0) || !utf8.ValidString(v) {
+		return "", false
+	}
+	return v, true
+}
+
+// fileUpload puts the request's file into the directory path (as name, or under the
+// browser's file name), in place of a file of that name.
+func (f *Funcs) fileUpload(ctx context.Context, c *ispmgr.Call) (*ispmgr.Doc, error) {
+	fa, account, err := f.fileAccount(c)
+	if err != nil {
+		return nil, err
+	}
+	dir := "/"
+	if c.Req.Get("path") != "" {
+		if dir, err = pathParam(c, "path"); err != nil {
+			return nil, err
+		}
+	}
+	up := c.Req.Upload
+	if up == nil {
+		return nil, ispmgr.ErrValueAs("file", "File", "", "Send the file as multipart/form-data")
+	}
+	raw := up.Name
+	if c.Req.Get("name") != "" {
+		raw = c.Req.Get("name")
+	}
+	name, ok := uploadName(raw)
+	if !ok {
+		return nil, ispmgr.ErrValueAs("name", "File name", raw, "A file name")
+	}
+	spoolDir, err := f.spoolDir()
+	if err != nil {
+		return nil, err
+	}
+	sname := spoolName("up")
+	spooled := filepath.Join(spoolDir, sname)
+	out, err := os.OpenFile(spooled, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	defer os.Remove(spooled) // the agent spends it; this is for a failure before that
+	_, err = io.Copy(out, up.Body)
+	if cerr := out.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return nil, ispmgr.ErrValueAs("file", "File", name, "The upload was cut off or is too large")
+	}
+	target := filepath.Join(dir, name)
+	size, err := fa.Upload(ctx, account, target, sname)
+	f.audit(ctx, c, "file.upload", account+" "+target, nil, err)
+	if err != nil {
+		return nil, fileError(err, "path", target)
+	}
+	return ispmgr.Done("file.upload").Set("path", s(target)).Set("size", s(strconv.FormatInt(size, 10))), nil
 }

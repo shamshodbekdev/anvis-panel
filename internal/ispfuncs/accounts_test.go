@@ -1008,6 +1008,9 @@ func (f *fakeAgent) Upload(_ context.Context, account, path, spool string) (int6
 	if e := t[path]; e != nil && e.dir {
 		return 0, fileErr("file.upload", "invalid")
 	}
+	if d := t[filepath.Dir(path)]; d == nil || !d.dir {
+		return 0, fileErr("file.upload", "not_found")
+	}
 	mode := uint32(0o644)
 	if e := t[path]; e != nil {
 		mode = e.mode
