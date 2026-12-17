@@ -22,7 +22,9 @@ func TestSessions(t *testing.T) {
 	if stored == id {
 		t.Fatal("the session id itself is stored")
 	}
-	for _, bad := range []string{"", "x", id[:63] + "0"} {
+	// the same length, the last digit always different
+	other := id[:63] + map[bool]string{true: "1", false: "0"}[id[63] == '0']
+	for _, bad := range []string{"", "x", other} {
 		if _, _, err := st.Session(ctx, bad); !errors.Is(err, ErrNotFound) {
 			t.Errorf("%q: %v", bad, err)
 		}
