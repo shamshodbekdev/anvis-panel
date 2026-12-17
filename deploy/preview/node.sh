@@ -28,6 +28,31 @@ for name, quota, sites, cpu, mem in (("nano", "2048", "1", "50", "512"), ("mini"
 db.commit()
 PY
 fi
+# the services of day 8 (mail, databases, FTP, DNS tables): added to older previews too.
+# crond is not started: visitors' jobs are kept, never run.
+if [ ! -f /var/lib/anvis/.services ]; then
+  dnf -q -y install epel-release dnf-plugins-core >/dev/null 2>&1 && dnf config-manager --set-enabled crb
+  dnf -q -y install --allowerasing mysql-server exim dovecot proftpd cronie pdns libcap >/dev/null 2>&1
+  dnf -q -y --setopt=tsflags= install pdns-backend-mysql >/dev/null 2>&1
+  setcap -r /usr/libexec/mysqld 2>/dev/null || true
+  /usr/libexec/mysqld --initialize-insecure --user=mysql
+  printf '[client]\nuser=root\nsocket=/var/lib/mysql/mysql.sock\n' > /root/.my.cnf; chmod 600 /root/.my.cnf
+  mkdir -p /etc/exim/ssl /var/spool/cron
+fi
+/usr/libexec/mysqld --user=mysql >>/var/log/mysqld.log 2>&1 &
+for _ in $(seq 60); do mysql -e 'SELECT 1' >/dev/null 2>&1 && break; sleep 1; done
+if [ ! -f /var/lib/anvis/.services ]; then
+  mysql -e 'CREATE DATABASE IF NOT EXISTS powerdns'
+  mysql powerdns < "$(ls /usr/share/doc/pdns-backend-mysql*/schema.mysql.sql /usr/share/doc/pdns*/schema.mysql.sql 2>/dev/null | head -1)"
+  python3 - <<'PY'
+import sqlite3, json
+db = sqlite3.connect("/var/lib/anvis/anvis.db")
+db.execute("INSERT OR IGNORE INTO presets(name, level, limits) VALUES (?,?,?)", ("reseller-start", 24, json.dumps({
+    "limit_users": "10", "limit_quota": "51200", "limit_webdomains": "30", "limit_emails": "100", "limit_db": "30"})))
+db.commit()
+PY
+  touch /var/lib/anvis/.services
+fi
 mkdir -p /run/anvis; chown root:anvis /run/anvis; chmod 750 /run/anvis
 nginx; httpd
 $BIN/anvis-agent --allow-uid "$(id -u anvis)" --socket-gid "$(id -g anvis)" \
@@ -40,6 +65,7 @@ PROXIES=$(python3 -c 'import ipaddress,socket; print(ipaddress.ip_network(socket
 ANVIS_DB=/var/lib/anvis/anvis.db ANVIS_AGENT_SOCKET=/run/anvis/agent.sock ANVIS_QUOTA_MOUNT=off \
 ANVIS_LISTEN=0.0.0.0:1600 ANVIS_ALLOW_PUBLIC_LISTEN=1 ANVIS_TRUSTED_PROXIES="$PROXIES" \
 ANVIS_ACME_DIRECTORY=https://pebble:14000/dir ANVIS_ACME_INSECURE=1 ANVIS_ACME_PROBE=off \
+ANVIS_DNS_NS=ns1.anvis-preview.uz,ns2.anvis-preview.uz \
   runuser -u anvis -- $BIN/anvisd >>/var/log/anvisd.log 2>&1 &
 if [ ! -f /var/lib/anvis/.ready ]; then
   # the customer account, made through the panel itself as the billing system does

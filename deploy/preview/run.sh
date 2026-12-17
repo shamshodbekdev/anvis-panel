@@ -18,7 +18,7 @@ if [ "${1:-}" = destroy ]; then
 fi
 
 make -s agent-build >/dev/null
-docker run --rm -v "$PWD":/src -w /src -e CGO_ENABLED=0 golang:1.27 \
+docker run --rm -v "$PWD":/src -w /src -e CGO_ENABLED=0 mirror.gcr.io/library/golang:1.27 \
   go build -trimpath -ldflags "-s -w -X main.version=$(git rev-parse --short HEAD)" -o .bin/anvisd ./cmd/anvisd
 install -d -m 755 "$BIN"
 install -m 755 .bin/anvisd agent/target/x86_64-unknown-linux-musl/release/anvis-agent "$BIN/"
@@ -39,8 +39,8 @@ else
   docker run -d --name "$NODE" --network "$NET" --restart unless-stopped --hostname anvis-preview \
     -p "127.0.0.1:$PORT:1600" -e ADMIN_PW="$ADMIN_PW" -e DEMO_PW="$DEMO_PW" \
     -v "$BIN:/opt/anvis/bin:ro" -v "$PWD/deploy/preview/node.sh:/node.sh:ro" \
-    rockylinux:9 bash /node.sh >/dev/null
+    mirror.gcr.io/library/rockylinux:9 bash /node.sh >/dev/null
 fi
-for _ in $(seq 240); do docker exec "$NODE" test -f /var/lib/anvis/.ready 2>/dev/null && break; sleep 1; done
-for _ in $(seq 60); do curl -fsS "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1 && break; sleep 0.5; done
+for _ in $(seq 600); do docker exec "$NODE" test -f /var/lib/anvis/.ready 2>/dev/null && break; sleep 1; done
+for _ in $(seq 1200); do curl -fsS "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1 && break; sleep 0.5; done
 curl -fsS "http://127.0.0.1:$PORT/healthz" >/dev/null && echo "preview up on 127.0.0.1:$PORT (accounts in $CREDS)"
