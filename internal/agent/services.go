@@ -145,3 +145,25 @@ func (c *Client) SweepDBSessions(ctx context.Context, before time.Time) ([]strin
 	err := c.Call(ctx, "db.session.sweep", map[string]any{"before": before.Unix()}, &out)
 	return out.Dropped, err
 }
+
+// CronJob is one line of an account's crontab.
+type CronJob struct {
+	Schedule    string `json:"schedule"` // five crontab fields, or @daily, @reboot, …
+	Command     string `json:"command"`
+	Description string `json:"description,omitempty"`
+	Active      bool   `json:"active"`
+}
+
+// SetCron writes the account's whole crontab; a suspended account's jobs are kept
+// commented out.
+func (c *Client) SetCron(ctx context.Context, account string, jobs []CronJob, suspended bool) error {
+	if jobs == nil {
+		jobs = []CronJob{}
+	}
+	return c.Call(ctx, "cron.set", map[string]any{"account": account, "jobs": jobs, "suspended": suspended}, nil)
+}
+
+// RemoveCron removes the account's crontab.
+func (c *Client) RemoveCron(ctx context.Context, account string) error {
+	return c.Call(ctx, "cron.remove", map[string]any{"account": account}, nil)
+}
