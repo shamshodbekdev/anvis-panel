@@ -49,7 +49,38 @@ sites keep serving. The old panel can then be stopped.
 
 ## Updates and removal
 
-- `anvisctl update` — downloads the next release, verifies the signature, migrates the store
-  (with an automatic backup first) and restarts with zero downtime for hosted sites.
-- `anvisctl backup` / `anvisctl restore` — the panel's own state.
-- Uninstalling removes the panel; hosted sites, mail and databases are left in place.
+```
+anvisctl update -check          # is there a newer release?
+anvisctl update                 # install the latest release
+anvisctl update -version v1.2.0 # a given one
+anvisctl backup                 # the panel's own state, into /var/lib/anvis/backups
+anvisctl restore <file>         # put a backup back
+```
+
+`anvisctl update` downloads `SHA256SUMS` and its signature from the project's GitHub release
+and checks the signature with the Ed25519 key built into `anvisctl` before it trusts anything;
+then the archive against its checksum, and that the new `anvisd` names the version it claims.
+Only then does it change the server:
+
+1. a backup (as `anvisctl backup`);
+2. the three programs (`anvisd`, `anvis-agent`, `anvisctl`) are swapped in place, the current
+   ones kept as `*.prev`;
+3. `anvis-agent`, then `anvisd` restart; `anvisd` migrates its database on start;
+4. the panel must answer on its health address with the new version within 90 seconds —
+   otherwise the previous programs and the database from the backup are put back and restarted.
+
+nginx, Apache, PHP, mail, DNS, FTP and MySQL keep running throughout: hosted sites do not
+notice an update.
+
+A backup (`anvis-<time>-<version>.tar.gz`, 0600) holds a consistent copy of the database taken
+while the panel runs, the files of `/etc/anvis` and the ACME account key, with a manifest of
+checksums; the newest 20 are kept. It holds password hashes and two-factor secrets: keep copies
+where only root can read them. `anvisctl restore` checks every checksum first, stops the panel,
+keeps the current database next to it (`anvis.db.pre-restore-<time>`) and starts the panel
+again.
+
+Releases are built by CI from a `vX.Y.Z` tag (`.github/workflows/release.yml`); the key's
+private half exists only as a CI secret and with the maintainer. `anvisctl release-verify
+<directory>` checks downloaded release files by hand.
+
+Uninstalling removes the panel; hosted sites, mail and databases are left in place.

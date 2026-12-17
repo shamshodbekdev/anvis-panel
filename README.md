@@ -71,6 +71,8 @@ plan and dates: **[docs/ROADMAP.md](docs/ROADMAP.md)**
 | Panel UI: mail, DNS, databases, FTP, files, cron, plans, resellers, branding, first-run setup; Uzbek, Russian, English | ✅ done (day 8), tested in Chromium in CI |
 | DNS zones (PowerDNS), resellers with totals, per-reseller branding | ✅ done (day 8) |
 | AnvisGuard | observe mode ✅ (day 8): use per account against the plan, history, what enforcement would set; enforcement after cut-over |
+| Shadow run: the hosting service's image and the mobile panel against a real node, in CI; field-by-field diff against the live panel | ✅ done (day 9) |
+| `anvisctl update` / `backup` / `restore`; releases built and signed (Ed25519) by CI | ✅ done (day 9), update with rollback tested on a real installation in CI |
 
 ## Compatibility, proven
 
@@ -83,6 +85,11 @@ are run against a live `anvisd`:
 hosting-service  user (list_users)  -> ISPManagerError code='auth' obj='badpassword'
 mobile panel     webdomain          -> ispmanager: auth: Invalid username or password  IsType(auth)=true
 ```
+
+Beyond the decoders, the platform's own programs run against a disposable node in CI
+([shadow run](deploy/shadow/)): the hosting service's published image with its provisioning,
+certificate and lifecycle code, and the mobile panel built from its source, through every
+section of its API — 148 checks.
 
 The error document is compared with a sample captured from the panel being replaced
 ([`testdata/`](internal/compat/ispmgr/testdata)). Field-name references of the live panel's
@@ -102,7 +109,7 @@ answers (names only, no values) are kept in [`docs/compat/`](docs/compat).
 
 ```sh
 make test      # gofmt check, go vet, race-enabled tests
-make build     # static binary in .bin/anvisd
+make build     # static binaries in .bin/ (anvisd, anvisctl)
 make run       # anvisd on 127.0.0.1:1600
 ```
 
@@ -112,7 +119,7 @@ Without a local Go toolchain, `make docker-test` runs the same checks in `golang
 
 ```
 cmd/anvisd/              panel daemon
-cmd/anvisctl/            command-line tool (planned)
+cmd/anvisctl/            backups, signed updates with rollback
 internal/compat/ispmgr/  ISPmanager 6 wire protocol: parser, encoder, dispatcher, auth ordering
 internal/store/          SQLite store and migrations
 internal/importer/       state import from the previous panel
