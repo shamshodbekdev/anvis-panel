@@ -3,6 +3,7 @@ package ispfuncs
 import (
 	"context"
 	"strconv"
+	"strings"
 
 	"github.com/shamshodbekdev/anvis-panel/internal/compat/ispmgr"
 )
@@ -10,6 +11,30 @@ import (
 func (f *Funcs) registerSessions(srv *ispmgr.Server) {
 	srv.Handle("su", f.su)
 	srv.Handle("logon", f.logon)
+	srv.Handle("session.newkey", f.newKey)
+}
+
+// newKey (session.newkey) registers a one-time key with which the account signs in
+// through func=auth: the billing system's "open the panel" link. Administrators, and
+// resellers for their own clients.
+func (f *Funcs) newKey(ctx context.Context, c *ispmgr.Call) (doc *ispmgr.Doc, err error) {
+	name, key := strings.TrimSpace(c.Req.Get("username")), c.Req.Get("key")
+	if !isAdmin(c.Acting) && !isReseller(c.Acting) {
+		return nil, ispmgr.ErrAccess("session.newkey")
+	}
+	acc, err := f.Store.Account(ctx, name)
+	if err != nil || !mayManage(c.Acting, acc) {
+		return nil, ispmgr.ErrMissed("users", name)
+	}
+	if !LoginKey.MatchString(key) {
+		return nil, ispmgr.ErrValueAs("key", "Key", "", "32-256 letters, digits, '-' or '_'")
+	}
+	err = f.Store.AddLoginKey(ctx, acc.Name, key)
+	f.audit(ctx, c, "session.newkey", acc.Name, nil, err) // never the key
+	if err != nil {
+		return nil, err
+	}
+	return ispmgr.Done("session.newkey"), nil
 }
 
 // su opens a session of an account for its administrator (or reseller): the

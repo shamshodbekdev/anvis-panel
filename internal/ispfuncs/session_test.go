@@ -2,7 +2,10 @@ package ispfuncs
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 )
 
@@ -99,5 +102,91 @@ func TestSuOpensAnAccountSession(t *testing.T) {
 	}
 	if d := e.call(t, admin(), "su", url.Values{"elid": {"uxs2"}}); errOf(d) != "access/" && d.Error == nil {
 		t.Errorf("suspended account: %s", errOf(d))
+	}
+}
+
+// hosting-service (app/ispmanager.py new_session_key): session.newkey as the
+// administrator with username and key = secrets.token_hex(32), then the customer's
+// browser opens /ispmgr?func=auth&username=<u>&key=<key>.
+func TestOneTimeKeySignIn(t *testing.T) {
+	e := newWriteEnv(t)
+	key := strings.Repeat("ab12", 16)
+	if d := e.call(t, admin(), "session.newkey", url.Values{"username": {"uxs1"}, "key": {key}}); d.Error != nil {
+		t.Fatalf("%+v", d.Error)
+	}
+	// the browser: sent on to the panel's page, the key in the fragment, nothing spent
+	browser := func() *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		e.srv.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/ispmgr?func=auth&username=uxs1&key="+key, nil))
+		return w
+	}
+	for range 2 {
+		w := browser()
+		if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/#key="+key+"&username=uxs1" ||
+			w.Header().Get("Set-Cookie") != "" {
+			t.Fatalf("%d %v", w.Code, w.Header())
+		}
+	}
+	// the page spends the key once
+	spend := func(user, k string) (doc, string) {
+		d := e.call(t, "", "auth", url.Values{"username": {user}, "key": {k}})
+		return d, formValue(d, "auth")
+	}
+	if d, _ := spend("uxs2", key); errOf(d) != "auth/badpassword" {
+		t.Errorf("another name: %s", errOf(d))
+	}
+	d, id := spend("uxs1", key)
+	if d.Error != nil || len(id) != 64 || formValue(d, "user") != "uxs1" || formValue(d, "level") != "16" {
+		t.Fatalf("%s %v", errOf(d), d.raw)
+	}
+	if l := e.call(t, "", "webdomain", url.Values{"auth": {id}}); l.Error != nil {
+		t.Errorf("the session: %s", errOf(l))
+	}
+	if d, _ := spend("uxs1", key); errOf(d) != "auth/badpassword" {
+		t.Error("a key worked twice")
+	}
+
+	// a suspended account cannot use its key
+	e.call(t, admin(), "session.newkey", url.Values{"username": {"uxs2"}, "key": {key}})
+	if d, _ := spend("uxs2", key); errOf(d) != "auth/badpassword" {
+		t.Error("suspended account signed in")
+	}
+	// bad shapes are refused before the store is asked
+	for _, k := range []string{"short", strings.Repeat("x", 257), key + "!", key + " "} {
+		if d, _ := spend("uxs1", k); errOf(d) != "auth/badpassword" {
+			t.Errorf("%q: %s", k, errOf(d))
+		}
+		if d := e.call(t, admin(), "session.newkey", url.Values{"username": {"uxs1"}, "key": {k}}); errOf(d) != "value/key" {
+			t.Errorf("newkey %q: %s", k, errOf(d))
+		}
+	}
+	w := httptest.NewRecorder()
+	e.srv.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/ispmgr?func=auth&username=uxs1&key=short", nil))
+	if w.Code == http.StatusSeeOther {
+		t.Error("a bad key was sent on")
+	}
+}
+
+func TestNewKeyWhoMay(t *testing.T) {
+	e := newWriteEnv(t)
+	key := strings.Repeat("cd34", 16)
+	// unknown account: the answer hosting-service's tests expect
+	if d := e.call(t, admin(), "session.newkey", url.Values{"username": {"nobody"}, "key": {key}}); errOf(d) != "missed/users" {
+		t.Errorf("unknown: %s", errOf(d))
+	}
+	// an account cannot make keys, for itself or another
+	if d := e.call(t, "uxs1:uxs1 pw", "session.newkey", url.Values{"username": {"uxs1"}, "key": {key}}); errOf(d) != "access/session.newkey" {
+		t.Errorf("account: %s", errOf(d))
+	}
+	// staff accounts and administrators are not reached this way
+	if d := e.call(t, admin(), "session.newkey", url.Values{"username": {"billing"}, "key": {key}}); errOf(d) != "missed/users" {
+		t.Errorf("staff: %s", errOf(d))
+	}
+	// a reseller, for its own clients only (uxs2 is res1's, uxs1 is not)
+	if d := e.call(t, "res1:res1 pw", "session.newkey", url.Values{"username": {"uxs2"}, "key": {key}}); d.Error != nil {
+		t.Errorf("reseller's client: %s", errOf(d))
+	}
+	if d := e.call(t, "res1:res1 pw", "session.newkey", url.Values{"username": {"uxs1"}, "key": {key}}); errOf(d) != "missed/users" {
+		t.Errorf("another client: %s", errOf(d))
 	}
 }

@@ -6,6 +6,8 @@ package ispfuncs
 import (
 	"context"
 	"errors"
+	"net/url"
+	"regexp"
 	"strconv"
 
 	"github.com/shamshodbekdev/anvis-panel/internal/compat/ispmgr"
@@ -82,9 +84,13 @@ func (a *Auth) Session(ctx context.Context, id string) (ispmgr.Principal, error)
 
 // SignIn is func=auth with username and password: a session id for auth=<id>. The
 // answer for a wrong password, an unknown user and a suspended account is the same.
+// With username and key (session.newkey) instead of a password, see keySignIn.
 func (a *Auth) SignIn(ctx context.Context, c *ispmgr.Call) (*ispmgr.Doc, error) {
 	p := c.Req.Params
 	user, password := p.Get("username"), p.Get("password")
+	if key := p.Get("key"); key != "" && password == "" {
+		return a.keySignIn(ctx, c, user, key)
+	}
 	if user == "" || password == "" || len(user) > 64 || len(password) > 1024 {
 		return nil, ispmgr.ErrAuth()
 	}
@@ -102,6 +108,39 @@ func (a *Auth) SignIn(ctx context.Context, c *ispmgr.Call) (*ispmgr.Doc, error) 
 	}
 	return ispmgr.Done("auth").Set("auth", ispmgr.S(id)).Set("user", ispmgr.S(who.Name)).
 		Set("level", ispmgr.S(strconv.Itoa(who.Level))), nil
+}
+
+// LoginKey is the shape of a one-time sign-in key: what a random token of 128 bits or
+// more looks like in hex or base64url.
+var LoginKey = regexp.MustCompile(`^[A-Za-z0-9_-]{32,256}$`)
+
+// keySignIn signs in with a one-time key. A browser opening the link the billing system
+// made (no out=json) is sent on to the panel's page with the name and the key in the
+// address's fragment, which reaches neither a server nor a Referer; the page then
+// spends the key here with out=json and gets a session as a password sign-in does. So
+// a session id never travels in an address, and following the link twice spends
+// nothing.
+func (a *Auth) keySignIn(ctx context.Context, c *ispmgr.Call, user, key string) (*ispmgr.Doc, error) {
+	if !ispmgr.ValidAccount(user) || !LoginKey.MatchString(key) {
+		return nil, ispmgr.ErrAuth()
+	}
+	if c.Req.Out != "json" {
+		return &ispmgr.Doc{Func: "auth", Redirect: "/#" + url.Values{"username": {user}, "key": {key}}.Encode()}, nil
+	}
+	ok, err := a.Store.UseLoginKey(ctx, user, key)
+	if err != nil {
+		return nil, err
+	}
+	acc, aerr := a.Store.Account(ctx, user)
+	if !ok || aerr != nil || !acc.Active {
+		return nil, ispmgr.ErrAuth()
+	}
+	id, err := a.Store.CreateSession(ctx, acc.Name, "account")
+	if err != nil {
+		return nil, err
+	}
+	return ispmgr.Done("auth").Set("auth", ispmgr.S(id)).Set("user", ispmgr.S(acc.Name)).
+		Set("level", ispmgr.S(strconv.Itoa(acc.Level))), nil
 }
 
 // SignOut is func=logout: the session ends.
