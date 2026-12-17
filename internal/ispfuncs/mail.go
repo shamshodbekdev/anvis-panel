@@ -216,6 +216,10 @@ func (f *Funcs) emaildomainForm(ctx context.Context, c *ispmgr.Call) (*ispmgr.Do
 		ispmgr.Field{Key: "redirval", Val: s(o["redirval"])}, ispmgr.Field{Key: "dkim", Val: s(o["dkim"])},
 		ispmgr.Field{Key: "dmarc", Val: s(o["dmarc"])}, ispmgr.Field{Key: "secure", Val: s("off")},
 	)
+	if o["dkim"] == "on" && o["dkim_txt"] != "" {
+		// the zone record to publish (the public key): the panel's page shows it to copy
+		doc.Fields = append(doc.Fields, ispmgr.Field{Key: "dkim_txt", Val: s(o["dkim_txt"])})
+	}
 	doc.SLists = append(doc.SLists, ispmgr.SList{Name: "defaction", Options: []ispmgr.Option{
 		{Key: "ignore", Label: "Ignore"}, {Key: "error", Label: "Return error"},
 		{Key: "redir_email", Label: "Redirect to email"},

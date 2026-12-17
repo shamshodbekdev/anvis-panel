@@ -38,6 +38,10 @@ func TestMailAsTheMobilePanelCallsIt(t *testing.T) {
 	if d, _ := e.st.MailDomain(ctx, "mail.uz"); !strings.HasPrefix(d.Options["dkim_txt"], "v=DKIM1") {
 		t.Errorf("dkim record not kept: %v", d.Options)
 	}
+	// the form shows the record to publish
+	if v, _, _ := field(su("emaildomain.edit", url.Values{"elid": {"mail.uz"}}).raw, "dkim_txt"); !strings.HasPrefix(v, "v=DKIM1") {
+		t.Errorf("form dkim_txt: %q", v)
+	}
 	if d := su("emaildomain.edit", url.Values{"sok": {"ok"}, "name": {"mail.uz"}}); errOf(d) != "exists/emaildomain" {
 		t.Errorf("twice: %s", errOf(d))
 	}

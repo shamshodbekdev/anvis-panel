@@ -253,7 +253,8 @@ Recorded with a temporary account on the live node (created, inspected, deleted)
 
 Map files are `exim:exim 0600`, `dovecot.passwd` is `root:dovecot 0640`. DKIM: `/etc/exim/ssl/<dom>.private`
 (PKCS#8 PEM) and `<dom>.txt` (zone fragment, selector `dkim`), both `exim 0600`; the exim transport signs
-when the files exist. `email` list rows: `name` (address), `active`, `aliases` (count), `forward`
+when the files exist. The `emaildomain.edit` form of a domain with DKIM on also carries `dkim_txt`, the TXT
+record to publish (`dkim._domainkey`). `email` list rows: `name` (address), `active`, `aliases` (count), `forward`
 (`a, b`), `size_total`, `size_used`, `responder`, `dontsave`. Mailbox limit error:
 `limit/limit_emails` "You have exceeded the limit for user <u> on the maximum number of mailboxes. (limit: N)".
 
