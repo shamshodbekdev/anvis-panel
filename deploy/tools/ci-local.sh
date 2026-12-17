@@ -6,6 +6,18 @@
 #   deploy/tools/ci-local.sh agent    only the Rust agent job
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+# Test what is committed, as CI does: a copy of HEAD, without uncommitted changes.
+if [ -z "${CI_LOCAL_TREE:-}" ]; then
+  tree=$(mktemp -d /tmp/anvis-ci-XXXXXX)
+  trap 'rm -rf "$tree"' EXIT
+  git archive HEAD | tar -x -C "$tree"
+  printf '== testing %s\n' "$(git log -1 --format='%h %s')"
+  (cd "$tree" && CI_LOCAL_TREE=1 deploy/tools/ci-local.sh "$@")
+  exit
+fi
+# the agent's build cache outlives the copy
+TARGET=${CI_LOCAL_TARGET:-/var/cache/anvis-ci/target}
+mkdir -p "$TARGET"
 GO_IMAGE=${GO_IMAGE:-mirror.gcr.io/library/golang:1.27}
 ROCKY=${ROCKY_IMAGE:-mirror.gcr.io/library/rockylinux:9}
 RUST_IMAGE=${RUST_IMAGE:-anvis-rust}
@@ -35,12 +47,12 @@ agent_job() {
   docker commit "$c" "$RUST_IMAGE" >/dev/null
   docker rm "$c" >/dev/null
   step "agent: fmt, clippy, test, static build"
-  docker run --rm -v "$PWD/agent":/src -w /src -v anvis-cargo:/usr/local/cargo/registry "$RUST_IMAGE" sh -ec '
+  docker run --rm -v "$PWD/agent":/src -v "$TARGET":/src/target -w /src -v anvis-cargo:/usr/local/cargo/registry "$RUST_IMAGE" sh -ec '
     cargo fmt --check
     cargo clippy --all-targets -- -D warnings
     cargo test -q
     cargo build -q --release --target x86_64-unknown-linux-musl'
-  local bin="$PWD/agent/target/x86_64-unknown-linux-musl/release/anvis-agent"
+  local bin="$TARGET/x86_64-unknown-linux-musl/release/anvis-agent"
   step "agent: integration"
   docker run --rm -v "$bin":/usr/sbin/anvis-agent:ro -v "$PWD/agent/tests/integration.py":/it.py:ro "$ROCKY" sh -c '
     dnf -q -y install python3 procps-ng util-linux >/dev/null 2>&1; groupadd -r anvisweb; useradd -r apache
