@@ -101,9 +101,17 @@ func (a *Auth) checkPassword(ctx context.Context, user, password string) (ispmgr
 	}
 	acc, err := a.Store.Account(ctx, user)
 	// a suspended account cannot sign in; the check runs anyway so timing is uniform
-	ok := a.Creds.Check(ctx, "account", user, password, func() bool {
-		return a.Accounts.Verify(ctx, user, password)
-	})
+	var ok bool
+	if hash, _ := a.Store.PanelPasswordHash(ctx, user); hash != "" {
+		// a panel-only account (a reseller): its hash is in the store, as staff's
+		ok = a.Creds.Check(ctx, "panel\x00"+hash, user, password, func() bool {
+			return store.VerifyPassword(hash, password)
+		})
+	} else {
+		ok = a.Creds.Check(ctx, "account", user, password, func() bool {
+			return a.Accounts.Verify(ctx, user, password)
+		})
+	}
 	if err != nil || !ok || !acc.Active {
 		return ispmgr.Principal{}, errDenied
 	}

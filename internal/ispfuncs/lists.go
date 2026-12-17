@@ -47,6 +47,7 @@ func (f *Funcs) Register(srv *ispmgr.Server) {
 	srv.Handle("ftp.user", f.ftpList)
 	srv.Handle("userstat", f.userstat)
 	f.registerAccounts(srv)
+	f.registerResellers(srv)
 	f.registerMail(srv)
 	f.registerFTP(srv)
 	f.registerDB(srv)

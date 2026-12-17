@@ -45,6 +45,12 @@ func (f *Funcs) registerAccounts(srv *ispmgr.Server) {
 	srv.Handle("sslcert.delete", f.sslcertDelete)
 }
 
+// mayManageUser: the user.* functions work on hosting accounts only (resellers have
+// reseller.*).
+func mayManageUser(p ispmgr.Principal, a store.Account) bool {
+	return a.Level == ispmgr.LevelUser && mayManage(p, a)
+}
+
 // mayManage: staff manage every account, a reseller its own clients.
 func mayManage(p ispmgr.Principal, a store.Account) bool {
 	if isAdmin(p) {
@@ -143,7 +149,7 @@ func (f *Funcs) userForm(ctx context.Context, c *ispmgr.Call) (*ispmgr.Doc, erro
 			ispmgr.Field{Key: "confirm"}, ispmgr.Field{Key: "preset"}, ispmgr.Field{Key: "level", Val: s("16")}), nil
 	}
 	a, err := f.Store.Account(ctx, c.Req.ElID)
-	if err != nil || !mayManage(c.Acting, a) {
+	if err != nil || !mayManageUser(c.Acting, a) {
 		return nil, ispmgr.ErrBadElid(c.Req.ElID)
 	}
 	d := ispmgr.Form("user.edit",
@@ -202,6 +208,9 @@ func (f *Funcs) userCreate(ctx context.Context, c *ispmgr.Call) (doc *ispmgr.Doc
 	owner := ""
 	if isReseller(c.Acting) {
 		owner = c.Acting.Name
+		if err := f.resellerRoom(ctx, owner, "", limits); err != nil {
+			return nil, err
+		}
 	}
 
 	// the system first: a retry after a failure converges (ensure is idempotent) and the
@@ -234,7 +243,7 @@ func (f *Funcs) userUpdate(ctx context.Context, c *ispmgr.Call) (doc *ispmgr.Doc
 	changed := map[string]string{}
 	defer func() { f.audit(ctx, c, "user.edit", name, changed, err) }()
 	a, err := f.Store.Account(ctx, name)
-	if err != nil || !mayManage(c.Acting, a) {
+	if err != nil || !mayManageUser(c.Acting, a) {
 		return nil, ispmgr.ErrBadElid(name)
 	}
 	if pw := p.Get("passwd"); pw != "" {
@@ -275,6 +284,12 @@ func (f *Funcs) userUpdate(ctx context.Context, c *ispmgr.Call) (doc *ispmgr.Doc
 		changed["limits"] = strconv.Itoa(len(reqLimits))
 	}
 
+	if a.Owner != "" && (presetName != a.Preset || len(reqLimits) > 0) {
+		// a reseller's client: the reseller's totals hold
+		if err := f.resellerRoom(ctx, a.Owner, a.Name, limits); err != nil {
+			return nil, err
+		}
+	}
 	if shell := shellFor(limits); shell != a.Shell {
 		if _, err := f.Agent.EnsureAccount(ctx, name, shell, ""); err != nil {
 			return nil, agentError(err, "limit_shell", limits["limit_shell"])
@@ -333,7 +348,7 @@ func (f *Funcs) setActive(ctx context.Context, c *ispmgr.Call, active bool) (*is
 	accounts := make([]store.Account, 0, len(names))
 	for _, n := range names { // all or nothing: check every name first
 		a, err := f.Store.Account(ctx, n)
-		if err != nil || !mayManage(c.Acting, a) {
+		if err != nil || !mayManageUser(c.Acting, a) {
 			return nil, ispmgr.ErrMissedAs("elid", "", n)
 		}
 		accounts = append(accounts, a)
@@ -402,7 +417,7 @@ func (f *Funcs) userDelete(ctx context.Context, c *ispmgr.Call) (*ispmgr.Doc, er
 		if err != nil {
 			return nil, err
 		}
-		if !mayManage(c.Acting, a) {
+		if !mayManageUser(c.Acting, a) {
 			return nil, ispmgr.ErrAccess("user")
 		}
 		if err := f.deleteAccount(ctx, c, a); err != nil {
