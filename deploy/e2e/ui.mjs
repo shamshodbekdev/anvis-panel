@@ -359,7 +359,10 @@ await step("plans: create one, change a limit, delete it", async () => {
   await drawerButton("Yaratish").click();
   await toast("Tarif yaratildi");
   await row("e2e-plan").dblclick();
-  check("  saved limit", (await page.inputValue(".drawer [name=limit_quota]")) === "3072");
+  // the toast comes before the new plan's drawer closes: wait for the drawer that shows the plan
+  const saved = await page.waitForFunction(() => [...document.querySelectorAll(".drawer [name=limit_quota]")]
+    .some((i) => i.value === "3072"), null, { timeout: 15000 }).then(() => true, () => false);
+  check("  saved limit", saved);
   await fill("limit_quota", "4096");
   await picture("21-plan-edit");
   await drawerButton("Saqlash").click();
