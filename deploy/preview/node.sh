@@ -5,7 +5,7 @@
 set -e
 BIN=/opt/anvis/bin
 if [ ! -f /var/lib/anvis/.ready ]; then
-  dnf -q -y install python3 procps-ng util-linux nginx httpd openssl >/dev/null 2>&1
+  dnf -q -y install python3 procps-ng util-linux nginx httpd openssl zip unzip tar >/dev/null 2>&1
   groupadd -r anvisweb; useradd -r -M -s /sbin/nologin anvis
   mkdir -p /etc/nginx/vhosts /etc/nginx/vhosts-includes /etc/httpd/conf/vhosts /usr/share/anvis/disabled \
            /var/lib/anvis/acme-challenge /run/anvis /var/www
