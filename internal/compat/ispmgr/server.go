@@ -3,9 +3,12 @@ package ispmgr
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"log/slog"
+	"mime"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -177,6 +180,25 @@ func (s *Server) authenticate(ctx context.Context, req *Request) (Principal, err
 }
 
 func (s *Server) write(w http.ResponseWriter, doc *Doc) {
+	if doc.File != nil {
+		defer doc.File.Body.Close()
+		if doc.Err == nil {
+			h := w.Header()
+			h.Set("Content-Type", "application/octet-stream")
+			cd := mime.FormatMediaType("attachment", map[string]string{"filename": doc.File.Name})
+			if cd == "" { // a name it cannot encode
+				cd = "attachment"
+			}
+			h.Set("Content-Disposition", cd)
+			h.Set("Content-Length", strconv.FormatInt(doc.File.Size, 10))
+			h.Set("Cache-Control", "no-store")
+			h.Set("X-Content-Type-Options", "nosniff")
+			h.Set("Content-Security-Policy", "sandbox")
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.CopyN(w, doc.File.Body, doc.File.Size)
+			return
+		}
+	}
 	if doc.Err == nil && localPath(doc.Redirect) {
 		h := w.Header()
 		h.Set("Location", doc.Redirect)

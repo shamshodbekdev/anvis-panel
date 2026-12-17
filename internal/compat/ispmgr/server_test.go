@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"mime"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -277,5 +278,31 @@ func TestRedirect(t *testing.T) {
 			w.Header().Get("Referrer-Policy") != "no-referrer" || w.Header().Get("Cache-Control") != "no-store") {
 			t.Errorf("%q: %v", c.to, w.Header())
 		}
+	}
+}
+
+type closeCounter struct {
+	io.Reader
+	closed *int
+}
+
+func (c closeCounter) Close() error { *c.closed++; return nil }
+
+func TestFileDownload(t *testing.T) {
+	s := NewServer(fakeAuth{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	closed := 0
+	s.HandlePublic("dl", func(context.Context, *Call) (*Doc, error) {
+		return &Doc{Func: "dl", File: &FileBody{Name: "hisobot \"2026\".txt", Size: 5,
+			Body: closeCounter{strings.NewReader("hello and more"), &closed}}}, nil
+	})
+	w := httptest.NewRecorder()
+	s.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/ispmgr?func=dl&out=json", nil))
+	h := w.Header()
+	if w.Code != 200 || w.Body.String() != "hello" || h.Get("Content-Type") != "application/octet-stream" ||
+		h.Get("Content-Length") != "5" || h.Get("Content-Security-Policy") != "sandbox" || closed != 1 {
+		t.Fatalf("%d %q %v closed=%d", w.Code, w.Body.String(), h, closed)
+	}
+	if _, p, err := mime.ParseMediaType(h.Get("Content-Disposition")); err != nil || p["filename"] != "hisobot \"2026\".txt" {
+		t.Fatalf("%q %v", h.Get("Content-Disposition"), err)
 	}
 }

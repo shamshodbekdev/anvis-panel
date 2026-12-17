@@ -6,6 +6,7 @@ package ispmgr
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"unicode/utf8"
 )
 
@@ -104,6 +105,15 @@ type Doc struct {
 	// Redirect sends a browser on to a path of this site (303) instead of a document:
 	// the one-time key sign-in. Only a path starting with a single "/" is followed.
 	Redirect string
+	// File is sent as a download instead of a document (file.download).
+	File *FileBody
+}
+
+// FileBody is a file sent to the browser as an attachment; the server closes Body.
+type FileBody struct {
+	Name string
+	Size int64
+	Body io.ReadCloser
 }
 
 // List makes a list answer. A list with no rows still sends "elem": [] so that
