@@ -1,0 +1,76 @@
+// The only way pages are built: elements and text nodes. Data never becomes markup
+// (ui_test.go checks no script parses strings as HTML), so nothing typed can run.
+
+const SVGNS = "http://www.w3.org/2000/svg";
+
+function apply(el, attrs) {
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k === "class") el.setAttribute("class", v);
+    else if (k.startsWith("on") && typeof v === "function") el.addEventListener(k.slice(2), v);
+    else if (k === "style") { // through CSSOM: the policy forbids style attributes
+      for (const decl of String(v).split(";")) {
+        const i = decl.indexOf(":");
+        if (i > 0) el.style.setProperty(decl.slice(0, i).trim(), decl.slice(i + 1).trim());
+      }
+    } else el.setAttribute(k, v === true ? "" : v);
+  }
+}
+
+function append(el, kids) {
+  for (const kid of kids.flat(Infinity)) {
+    if (kid === undefined || kid === null || kid === false) continue;
+    el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  }
+  return el;
+}
+
+/** h("div", {class: "x", onclick: fn}, "text", child, [more]) */
+export function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  apply(el, attrs);
+  return append(el, kids);
+}
+
+/** svg("path", {d: "…"}) — SVG elements, built the same way */
+export function svg(tag, attrs, ...kids) {
+  const el = document.createElementNS(SVGNS, tag);
+  apply(el, attrs);
+  return append(el, kids);
+}
+
+// Icons: simple strokes drawn here (24×24, currentColor).
+const ICONS = {
+  home: "M3 11l9-8 9 8M5 9v11h5v-6h4v6h5V9",
+  users: "M16 20v-1a4 4 0 00-4-4H6a4 4 0 00-4 4v1M9 11a4 4 0 100-8 4 4 0 000 8M22 20v-1a4 4 0 00-3-3.9M16 3.1a4 4 0 010 7.8",
+  layers: "M12 2l10 5-10 5L2 7l10-5zM2 17l10 5 10-5M2 12l10 5 10-5",
+  globe: "M12 22a10 10 0 100-20 10 10 0 000 20zM2 12h20M12 2a15 15 0 010 20M12 2a15 15 0 000 20",
+  lock: "M5 11h14v10H5zM8 11V7a4 4 0 018 0v4",
+  mail: "M3 5h18v14H3zM3 6l9 7 9-7",
+  db: "M12 8c4.4 0 8-1.3 8-3s-3.6-3-8-3-8 1.3-8 3 3.6 3 8 3zM4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3",
+  dns: "M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01",
+  ftp: "M7 17V3M3 7l4-4 4 4M17 7v14M13 17l4 4 4-4",
+  folder: "M3 6a2 2 0 012-2h4l2 2h8a2 2 0 012 2v10a2 2 0 01-2 2H5a2 2 0 01-2-2z",
+  clock: "M12 22a10 10 0 100-20 10 10 0 000 20zM12 6v6l4 2",
+  shield: "M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10zM9 12l2 2 4-4",
+  list: "M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01",
+  menu: "M3 6h18M3 12h18M3 18h18",
+  x: "M18 6L6 18M6 6l12 12",
+  sun: "M12 17a5 5 0 100-10 5 5 0 000 10zM12 1v2M12 21v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M1 12h2M21 12h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4",
+  moon: "M21 12.8A9 9 0 1111.2 3a7 7 0 009.8 9.8z",
+  logout: "M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4M16 17l5-5-5-5M21 12H9",
+  plus: "M12 5v14M5 12h14",
+  search: "M11 19a8 8 0 100-16 8 8 0 000 16zM21 21l-4.3-4.3",
+  chevron: "M9 18l6-6-6-6",
+  external: "M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6M15 3h6v6M10 14L21 3",
+  copy: "M9 9h11v11H9zM5 15H4a1 1 0 01-1-1V4a1 1 0 011-1h10a1 1 0 011 1v1",
+  key: "M21 2l-2 2m-7.6 7.6a5.5 5.5 0 11-7.8 7.8 5.5 5.5 0 017.8-7.8zM15.5 7.5l3 3L22 7l-3-3",
+  refresh: "M23 4v6h-6M1 20v-6h6M3.5 9a9 9 0 0114.9-3.4L23 10M1 14l4.6 4.4A9 9 0 0020.5 15",
+  activity: "M22 12h-4l-3 9L9 3l-3 9H2",
+};
+
+export function icon(name, size = 18) {
+  return svg("svg", { viewBox: "0 0 24 24", width: size, height: size, fill: "none", stroke: "currentColor",
+    "stroke-width": 1.8, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true", class: "ico" },
+  svg("path", { d: ICONS[name] || ICONS.list }));
+}
