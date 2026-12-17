@@ -30,6 +30,8 @@ type Funcs struct {
 	// Spool is the directory files move through between the panel and the node's
 	// agent (the editor, downloads, uploads); "" = file transfers are off.
 	Spool string
+	// DNS: the name servers new zones get.
+	DNS DNSConfig
 }
 
 // Register adds the implemented functions to srv.
@@ -48,6 +50,7 @@ func (f *Funcs) Register(srv *ispmgr.Server) {
 	srv.Handle("userstat", f.userstat)
 	f.registerAccounts(srv)
 	f.registerResellers(srv)
+	f.registerDNS(srv)
 	f.registerMail(srv)
 	f.registerFTP(srv)
 	f.registerDB(srv)

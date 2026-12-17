@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/url"
@@ -39,6 +40,8 @@ type fakeAgent struct {
 	dbUsers  map[string][]string // user -> granted databases
 	dbHosts  map[string]string   // user -> "localhost" | "dsbl_localhost"
 	users    map[string]*fakeUser
+	zones    map[string][]agent.DNSRecord // PowerDNS: zone -> records
+	nextRec  uint64
 	calls    []string
 	nextUID  int
 	failNext string // operation that fails once with an agent error code ("op:code")
@@ -56,7 +59,7 @@ type fakeUser struct {
 func newFakeAgent() *fakeAgent {
 	return &fakeAgent{users: map[string]*fakeUser{}, nextUID: 1001, sites: map[string]web.Site{}, certs: map[string][]string{},
 		mail: map[string]agent.MailDomain{}, boxes: map[string]agent.Mailbox{}, ftp: map[string]agent.FTPUser{},
-		crontabs: map[string]fakeCrontab{}, dbs: map[string]string{}, dbUsers: map[string][]string{}, dbHosts: map[string]string{}}
+		crontabs: map[string]fakeCrontab{}, zones: map[string][]agent.DNSRecord{}, nextRec: 100, dbs: map[string]string{}, dbUsers: map[string][]string{}, dbHosts: map[string]string{}}
 }
 
 func (f *fakeAgent) WebApply(_ context.Context, site web.Site) (bool, error) {
@@ -330,6 +333,91 @@ func (f *fakeAgent) SweepDBSessions(_ context.Context, before time.Time) ([]stri
 	return nil, f.note("db.session.sweep", strconv.FormatInt(before.Unix(), 10))
 }
 
+func (f *fakeAgent) DNSZone(_ context.Context, zone string) ([]agent.DNSRecord, error) {
+	if err := f.note("dns.zone.get", zone); err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	recs, ok := f.zones[zone]
+	if !ok {
+		return nil, &agent.Error{Op: "dns.zone.get", Code: agent.CodeNotFound, Message: "no zone"}
+	}
+	return append([]agent.DNSRecord(nil), recs...), nil
+}
+
+func (f *fakeAgent) CreateDNSZone(_ context.Context, zone, primary, hostmaster string, serial uint32, records []agent.DNSRecord) error {
+	if err := f.note("dns.zone.create", zone); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := f.zones[zone]; ok {
+		return &agent.Error{Op: "dns.zone.create", Code: agent.CodeExists, Message: "exists"}
+	}
+	recs := []agent.DNSRecord{{ID: f.nextRec, Name: zone, Type: "SOA", Content: fmt.Sprintf("%s %s %d 10800 3600 604800 3600", primary, hostmaster, serial), TTL: 3600}}
+	f.nextRec++
+	for _, r := range records {
+		r.ID = f.nextRec
+		f.nextRec++
+		recs = append(recs, r)
+	}
+	f.zones[zone] = recs
+	return nil
+}
+
+func (f *fakeAgent) RemoveDNSZone(_ context.Context, zone string) error {
+	if err := f.note("dns.zone.remove", zone); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.zones, zone)
+	return nil
+}
+
+func (f *fakeAgent) SetDNSRecord(_ context.Context, zone string, id uint64, r agent.DNSRecord) (uint64, error) {
+	if err := f.note("dns.record.set", zone+" "+r.Type+" "+r.Name+" "+r.Content); err != nil {
+		return 0, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	recs, ok := f.zones[zone]
+	if !ok {
+		return 0, &agent.Error{Op: "dns.record.set", Code: agent.CodeNotFound, Message: "no zone"}
+	}
+	if id == 0 {
+		r.ID = f.nextRec
+		f.nextRec++
+		f.zones[zone] = append(recs, r)
+		return r.ID, nil
+	}
+	for i := range recs {
+		if recs[i].ID == id && recs[i].Type != "SOA" {
+			r.ID = id
+			recs[i] = r
+			return id, nil
+		}
+	}
+	return 0, &agent.Error{Op: "dns.record.set", Code: agent.CodeNotFound, Message: "no record"}
+}
+
+func (f *fakeAgent) DeleteDNSRecord(_ context.Context, zone string, id uint64) error {
+	if err := f.note("dns.record.delete", zone); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	recs := f.zones[zone]
+	for i := range recs {
+		if recs[i].ID == id && recs[i].Type != "SOA" {
+			f.zones[zone] = append(recs[:i], recs[i+1:]...)
+			return nil
+		}
+	}
+	return &agent.Error{Op: "dns.record.delete", Code: agent.CodeNotFound, Message: "no record"}
+}
+
 func (f *fakeAgent) note(op, name string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -485,7 +573,8 @@ func newWriteEnv(t *testing.T) *writeEnv {
 	srv := ispmgr.NewServer(auth, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	auth.Register(srv)
 	fa.spool = t.TempDir()
-	funcs := &Funcs{Store: st, PHP: testPHP(), Agent: fa, SiteIP: "203.0.113.7", Spool: fa.spool}
+	funcs := &Funcs{Store: st, PHP: testPHP(), Agent: fa, SiteIP: "203.0.113.7", Spool: fa.spool,
+		DNS: DNSConfig{NameServers: []string{"ns1.example.net", "ns2.example.net"}}}
 	funcs.Register(srv)
 	return &writeEnv{srv: srv, st: st, agent: fa, funcs: funcs, auth: auth}
 }
@@ -745,17 +834,25 @@ func TestDelete(t *testing.T) {
 	if d := e.call(t, admin(), "user.delete", url.Values{"elid": {"uxs9"}}); d.Error != nil {
 		t.Errorf("missing: %+v", d.Error)
 	}
-	// an account that still has sites is not removed half-way
-	d := e.call(t, admin(), "user.delete", url.Values{"elid": {"uxs1"}})
-	if errOf(d) != "error/user" {
-		t.Errorf("account with sites: %s", errOf(d))
+	// an account whose zone the node will not remove stays (with its system user); a
+	// retry finishes the job
+	e.agent.failNext = "dns.zone.remove:failed"
+	if d := e.call(t, admin(), "user.delete", url.Values{"elid": {"uxs1"}}); errOf(d) == "" {
+		t.Error("no error")
 	}
 	if e.agent.user("uxs1") == nil {
-		t.Error("the system user of an account with a database was removed")
+		t.Error("the system user went while its zone stayed")
 	}
-	if n := e.agent.callCount("web.remove"); n != 0 {
-		t.Errorf("a refused delete removed %d sites", n)
+	if _, err := e.st.DNSDomainByName(ctx, "a.uz"); err != nil {
+		t.Error("the zone's record went while the node kept it")
 	}
+	if d := e.call(t, admin(), "user.delete", url.Values{"elid": {"uxs1"}}); d.Error != nil {
+		t.Fatalf("retry: %+v", d.Error)
+	}
+	if _, err := e.st.DNSDomainByName(ctx, "a.uz"); err == nil || e.agent.user("uxs1") != nil {
+		t.Error("zone or user left after the retry")
+	}
+	before := e.agent.callCount("web.remove")
 	// sites go with their account
 	e.call(t, admin(), "user.edit", url.Values{"sok": {"ok"}, "name": {"uxs8"}, "passwd": {"pw"}, "preset": {"empty"}})
 	for _, s := range []string{"s1.uz", "s2.uz"} {
@@ -766,7 +863,7 @@ func TestDelete(t *testing.T) {
 	if d := e.call(t, admin(), "user.delete", url.Values{"elid": {"uxs8"}}); d.Error != nil {
 		t.Fatal(errOf(d))
 	}
-	if _, ok := e.agent.site("s1.uz"); ok || e.agent.callCount("web.remove") != 2 || e.agent.user("uxs8") != nil {
+	if _, ok := e.agent.site("s1.uz"); ok || e.agent.callCount("web.remove") != before+2 || e.agent.user("uxs8") != nil {
 		t.Error("sites or user left on the node")
 	}
 	if _, err := e.st.SiteFor(ctx, "www.s2.uz"); !errors.Is(err, store.ErrNotFound) {

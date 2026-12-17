@@ -192,3 +192,19 @@ func TestTrustedProxies(t *testing.T) {
 		t.Fatal("default", c.proxies)
 	}
 }
+
+func TestNameServers(t *testing.T) {
+	t.Setenv("ANVIS_DNS_NS", "NS1.example.net., ns2.example.net")
+	c, err := loadConfig()
+	if err != nil || len(c.nameServers) != 2 || c.nameServers[0] != "ns1.example.net" || c.nameServers[1] != "ns2.example.net" {
+		t.Fatal(c.nameServers, err)
+	}
+	t.Setenv("ANVIS_DNS_NS", "ns1.example.net,bad_name")
+	if _, err := loadConfig(); err == nil || !strings.Contains(err.Error(), "ANVIS_DNS_NS") {
+		t.Fatal(err)
+	}
+	t.Setenv("ANVIS_DNS_NS", "")
+	if c, _ := loadConfig(); c.nameServers != nil {
+		t.Fatal("default", c.nameServers)
+	}
+}

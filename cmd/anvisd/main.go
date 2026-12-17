@@ -55,8 +55,29 @@ type config struct {
 	spool string
 	// reverse proxies whose X-Real-IP names the caller (default: loopback)
 	proxies []netip.Prefix
+	// the name servers new DNS zones are delegated to (none: no zones are made)
+	nameServers []string
 	// xosting.net extension: enabled when plansFile is set
 	xostingPlans, xostingResellers string
+}
+
+// validHost: a name server's name (letters, digits, '-', at least two labels).
+func validHost(h string) bool {
+	labels := strings.Split(h, ".")
+	if len(h) > 253 || len(labels) < 2 {
+		return false
+	}
+	for _, l := range labels {
+		if l == "" || len(l) > 63 || strings.HasPrefix(l, "-") || strings.HasSuffix(l, "-") {
+			return false
+		}
+		for _, r := range l {
+			if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-') {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func loadConfig() (config, error) {
@@ -88,6 +109,13 @@ func loadConfig() (config, error) {
 			return c, fmt.Errorf("ANVIS_TRUSTED_PROXIES: %w", err)
 		}
 		c.proxies = p
+	}
+	for _, ns := range strings.FieldsFunc(os.Getenv("ANVIS_DNS_NS"), func(r rune) bool { return r == ',' || r == ' ' }) {
+		ns = strings.TrimSuffix(strings.ToLower(ns), ".")
+		if !validHost(ns) {
+			return c, fmt.Errorf("ANVIS_DNS_NS: %q is not a host name", ns)
+		}
+		c.nameServers = append(c.nameServers, ns)
 	}
 	if c.spool != "off" && (!strings.HasPrefix(c.spool, "/") || strings.Contains(c.spool, "..")) {
 		return c, fmt.Errorf("ANVIS_SPOOL: %q must be an absolute path or off", c.spool)
@@ -126,7 +154,7 @@ func newMux(log *slog.Logger, st *store.Store, php *ispfuncs.PHPInventory, opts 
 	creds := ispfuncs.NewCredCache(time.Minute, 0)
 	auth := &ispfuncs.Auth{Store: st, Creds: creds, Throttle: ispfuncs.NewThrottle(), Log: log.With("component", "auth")}
 	funcs := &ispfuncs.Funcs{Store: st, PHP: php, QuotaMount: o.quotaMount, Creds: creds,
-		SiteIP: o.siteIP, HomeBase: o.homeBase, Spool: o.spool}
+		SiteIP: o.siteIP, HomeBase: o.homeBase, Spool: o.spool, DNS: ispfuncs.DNSConfig{NameServers: o.nameServers}}
 	if o.agent != nil {
 		funcs.Agent = o.agent
 		auth.Accounts = &ispfuncs.AgentPasswords{Agent: o.agent, Rehash: o.rehash}
@@ -176,16 +204,17 @@ func servePprof(log *slog.Logger, addr string) {
 }
 
 type muxOptions struct {
-	agent      ispfuncs.NodeAgent
-	quotaMount string
-	rehash     bool
-	certs      *certs.Worker
-	siteIP     string
-	homeBase   string
-	xosting    *xosting.Ext
-	pmaURL     string
-	spool      string
-	proxies    []netip.Prefix
+	agent       ispfuncs.NodeAgent
+	quotaMount  string
+	rehash      bool
+	certs       *certs.Worker
+	siteIP      string
+	homeBase    string
+	xosting     *xosting.Ext
+	pmaURL      string
+	spool       string
+	proxies     []netip.Prefix
+	nameServers []string
 }
 
 type muxOption func(*muxOptions)
@@ -205,6 +234,8 @@ func withXosting(x *xosting.Ext) muxOption { return func(o *muxOptions) { o.xost
 func withPhpMyAdmin(url string) muxOption { return func(o *muxOptions) { o.pmaURL = url } }
 
 func withProxies(p []netip.Prefix) muxOption { return func(o *muxOptions) { o.proxies = p } }
+
+func withNameServers(ns []string) muxOption { return func(o *muxOptions) { o.nameServers = ns } }
 
 func withSpool(dir string) muxOption { return func(o *muxOptions) { o.spool = dir } }
 
@@ -284,7 +315,7 @@ func sweepDBSessions(cl *agent.Client, log *slog.Logger) func(context.Context) {
 // options turns the configuration into mux options (the agent client, extensions) and
 // the background work to run with the server.
 func (c config) options() ([]muxOption, []func(context.Context), func(), error) {
-	opts := []muxOption{withSites(c.siteIP, c.homeBase), withPhpMyAdmin(c.pmaURL), withProxies(c.proxies)}
+	opts := []muxOption{withSites(c.siteIP, c.homeBase), withPhpMyAdmin(c.pmaURL), withProxies(c.proxies), withNameServers(c.nameServers)}
 	var background []func(context.Context)
 	cleanup := func() {}
 	if c.agentSocket != "" {

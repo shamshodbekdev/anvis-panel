@@ -385,3 +385,21 @@ client and when a client's preset or limits change: `limit_users` (how many clie
 limits; a client without a limit counts as unlimited). Over a total:
 `limit/<limit>` "The reseller r… may give its clients N in all …". The `user.*` functions
 work on hosting accounts only.
+
+### DNS (milestone 8)
+
+Zones are served by the node's PowerDNS (generic MySQL backend). PowerDNS holds the
+records; the store holds which account owns which zone. The agent keeps every name inside
+its zone, refuses a record id of another zone, checks each value by type, keeps a CNAME
+alone, and owns the SOA (its serial goes up with every change).
+
+| Function | Notes |
+|---|---|
+| `domain` | the account's zones (as before) |
+| `domain.edit` | form: `name`, `ip`, `ns`; submit: `name` (IDN accepted), `ip` (IPv4, default `ANVIS_SITE_IP`), `owner` for staff and resellers. The zone gets NS for each of `ANVIS_DNS_NS` (the first is the SOA's primary), A for the name, `www.` and `mail.`, MX 10 `mail.<zone>`, SPF TXT. `limit_domains` counts zones. Without `ANVIS_DNS_NS`: `error/dns` |
+| `domain.delete` | `elid` (several, comma-separated); the zone and its records |
+| `domain.record` | `elid=<zone>`: rows `rkey` (the record's id), `name` (full name), `rtype`, `value`, `ttl`, `prio`; the SOA is not listed |
+| `domain.record.edit` | `plid=<zone>`, `elid=<rkey>` to change one (none: a new record); `name` (`@`, a short name or the full one), `rtype` (A, AAAA, CNAME, MX, TXT, NS, SRV, CAA), `value` (a short host name is one in the zone; TXT is quoted and split into 255-byte strings), `ttl` (60–604800, default 3600), `prio` (MX, SRV). A name with other records cannot take a CNAME: `exists/name` |
+| `domain.record.delete` | `plid=<zone>`, `elid=<rkey>[, …]` |
+
+Deleting an account removes its zones. Another account's zone answers `missed/elid`.

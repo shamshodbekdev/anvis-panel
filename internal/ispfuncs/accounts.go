@@ -430,27 +430,15 @@ func (f *Funcs) userDelete(ctx context.Context, c *ispmgr.Call) (*ispmgr.Doc, er
 // deleteAccount removes one hosting account with everything it has.
 func (f *Funcs) deleteAccount(ctx context.Context, c *ispmgr.Call, a store.Account) error {
 	n := a.Name
-	// sites, mail, FTP, databases and cron go with the account; an account that still
-	// has what this version cannot remove (DNS zones) is not touched at all
-	res, err := f.Store.AccountResources(ctx, n)
-	if err != nil {
-		return err
-	}
-	for _, k := range []string{"sites", "mail_domains", "ftp_users", "databases"} {
-		delete(res, k)
-	}
-	if len(res) > 0 {
-		err := &ispmgr.Error{Type: ispmgr.TypeError, Object: "user", Value: n,
-			Msg: fmt.Sprintf("The account %s still has %s; they cannot be removed by this version yet", n, describe(res))}
-		f.audit(ctx, c, "user.delete", n, nil, err)
-		return err
-	}
+	// sites, mail, FTP, databases, DNS zones and cron go with the account
+	var err error
 	for _, remove := range []func() error{
 		func() error { return f.removeSites(ctx, n) },
 		func() error { return f.removeAccountCron(ctx, a) },
 		func() error { return f.removeAccountDBs(ctx, a) },
 		func() error { return f.removeAccountFTP(ctx, a) },
 		func() error { return f.removeAccountMail(ctx, a) },
+		func() error { return f.removeAccountZones(ctx, n) },
 	} {
 		if err := remove(); err != nil {
 			f.audit(ctx, c, "user.delete", n, nil, err)
@@ -468,16 +456,6 @@ func (f *Funcs) deleteAccount(ctx context.Context, c *ispmgr.Call, a store.Accou
 		return agentError(err, "elid", n)
 	}
 	return nil
-}
-
-func describe(res map[string]int) string {
-	var parts []string
-	for _, k := range []string{"sites", "mail_domains", "databases", "dns_domains", "ftp_users"} {
-		if n := res[k]; n > 0 {
-			parts = append(parts, fmt.Sprintf("%d %s", n, strings.ReplaceAll(k, "_", " ")))
-		}
-	}
-	return strings.Join(parts, ", ")
 }
 
 // agentError turns an agent refusal into the panel's error types; anything else (the
