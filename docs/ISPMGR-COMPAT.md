@@ -330,6 +330,25 @@ customer planted. Contents move through the panel's spool (`ANVIS_SPOOL`, defaul
 0700, the panel's user): an upload is spooled only after sign-in and spent by the agent; a download's copy is
 unlinked as soon as it is opened; anything left by a failure goes after an hour.
 
+### Two-factor sign-in and the throttle (milestone 7)
+
+| Function | Answer |
+|---|---|
+| `auth` (`username`, `password`, `totp`) | with two-factor sign-in on and no `totp`: `auth`/`totp` (ask for the code); a wrong or used code: `auth`/`totp` again. `totp` is a six-digit code (each works once) or a recovery code (`XXXX-XXXX`, spent) |
+| `totp` | form `enabled` (`on`/`off`), `recovery` (unused recovery codes) of the acting name |
+| `totp.setup` | own name only; form `secret` (base32), `uri` (`otpauth://totp/…`), `qr` (the QR code of `uri`: rows of `0`/`1`, `\n`-separated). `exists` while on |
+| `totp.enable` (`code`) | own name only; `ok`, `recovery` = ten codes, space-separated, shown this once. `value`/`code` for a wrong code |
+| `totp.disable` (`code`) | own name: needs a current or recovery code. Staff, or a reseller, acting for an account (`su`): no code (a lost phone); audited |
+
+A name with two-factor sign-in on cannot use `authinfo=user:password`: a password alone is not enough for it
+anywhere. The platform's clients sign in as staff without it, so they are not affected. A one-time key
+(`session.newkey`) is not asked for a code: the billing system made it for a customer it has signed in.
+
+Failed passwords and codes are counted per address and name (5) and per address (30) in 15 minutes; past that the
+pair or the address is refused for 15 minutes, its credentials not even checked (`auth`/`throttle` from `func=auth`,
+with the minutes left). The address is the peer's, or `X-Real-IP` from a trusted proxy (`ANVIS_TRUSTED_PROXIES`,
+loopback by default). Failures are logged (`sign-in failed`, `ip`, `user`) for fail2ban.
+
 ### One-time sign-in (milestone 6)
 
 `session.newkey` keeps a hash of the key for ten minutes. The browser that opens
