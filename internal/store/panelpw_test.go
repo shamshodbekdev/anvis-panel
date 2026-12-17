@@ -79,3 +79,20 @@ func TestDeletePreset(t *testing.T) {
 		t.Fatal("the used one stays")
 	}
 }
+
+func TestSetMeta(t *testing.T) {
+	ctx := context.Background()
+	st := openTest(t)
+	if err := st.SetMeta(ctx, "dns.ns", "a.example b.example"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetMeta(ctx, "dns.ns", "c.example d.example"); err != nil {
+		t.Fatal(err)
+	}
+	if v := st.Meta(ctx, "dns.ns"); v != "c.example d.example" {
+		t.Fatalf("%q", v)
+	}
+	if err := st.SetMeta(ctx, "dns.ns", ""); err != nil || st.Meta(ctx, "dns.ns") != "" {
+		t.Fatalf("cleared: %v %q", err, st.Meta(ctx, "dns.ns"))
+	}
+}

@@ -389,3 +389,14 @@ func (s *Store) Meta(ctx context.Context, key string) string {
 	_ = s.db.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, key).Scan(&v)
 	return v
 }
+
+// SetMeta sets a meta value; "" removes it.
+func (s *Store) SetMeta(ctx context.Context, key, value string) error {
+	if value == "" {
+		_, err := s.db.ExecContext(ctx, `DELETE FROM meta WHERE key = ?`, key)
+		return err
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES (?, ?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, value)
+	return err
+}
