@@ -105,6 +105,7 @@ type AuditEntry struct {
 	Actor, IP, Action, Target string
 	Params                    map[string]string
 	Result                    string // "ok" or the error
+	At                        string // RFC 3339, UTC (set by the store)
 }
 
 // Audit appends to the audit log.
@@ -121,7 +122,7 @@ func (s *Store) Audit(ctx context.Context, e AuditEntry) error {
 
 // AuditLog returns the newest entries first.
 func (s *Store) AuditLog(ctx context.Context, limit int) ([]AuditEntry, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT actor, ip, action, target, params, result FROM audit_log
+	rows, err := s.db.QueryContext(ctx, `SELECT at, actor, ip, action, target, params, result FROM audit_log
 		ORDER BY id DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
@@ -131,7 +132,7 @@ func (s *Store) AuditLog(ctx context.Context, limit int) ([]AuditEntry, error) {
 	for rows.Next() {
 		var e AuditEntry
 		var p string
-		if err := rows.Scan(&e.Actor, &e.IP, &e.Action, &e.Target, &p, &e.Result); err != nil {
+		if err := rows.Scan(&e.At, &e.Actor, &e.IP, &e.Action, &e.Target, &p, &e.Result); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal([]byte(p), &e.Params)

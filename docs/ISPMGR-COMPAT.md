@@ -349,6 +349,12 @@ pair or the address is refused for 15 minutes, its credentials not even checked 
 with the minutes left). The address is the peer's, or `X-Real-IP` from a trusted proxy (`ANVIS_TRUSTED_PROXIES`,
 loopback by default). Failures are logged (`sign-in failed`, `ip`, `user`) for fail2ban.
 
+### Journal (milestone 7)
+
+`journal` (`limit` 1–500, default 50; administrators only, not through `su`): the newest audit log entries,
+rows `time` (UTC), `user` (`billing` or `billing as uxs1`), `ip`, `func`, `target`, `result` (`ok` or the error).
+Parameters are never shown: the log keeps no secrets, but the list stays short.
+
 ### One-time sign-in (milestone 6)
 
 `session.newkey` keeps a hash of the key for ten minutes. The browser that opens
