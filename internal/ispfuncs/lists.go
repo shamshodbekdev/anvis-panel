@@ -361,7 +361,7 @@ func phpHandler(mode string) string {
 	case "php_mode_lsapi":
 		return "PHP LSAPI"
 	case "php_mode_fcgi_nginxfpm":
-		return "PHP-FPM"
+		return "PHP FastCGI (Nginx + PHP-FPM)"
 	case "php_mode_cgi":
 		return "PHP CGI"
 	case "php_mode_mod":

@@ -544,3 +544,40 @@ func TestPresetSaveAndDelete(t *testing.T) {
 		t.Errorf("gone: %s", errOf(d))
 	}
 }
+
+// A site the previous panel runs on the system's own PHP through PHP-FPM ("native"): listed
+// as the live panel lists it, and the system's PHP is not offered as a version for sites.
+func TestNativePHPSite(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	sn := snapshot()
+	sn.Sites = append(sn.Sites, store.Site{Name: "fpm.uz", Account: "uxs1", Docroot: "/var/www/uxs1/data/www/fpm.uz",
+		PHP: true, PHPMode: "php_mode_fcgi_nginxfpm", PHPVersion: "native", Active: true, Options: map[string]string{}})
+	if err := st.ReplaceSnapshot(ctx, sn); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetStaff(ctx, "billing", ispmgr.LevelAdmin, staffPW); err != nil {
+		t.Fatal(err)
+	}
+	srv := ispmgr.NewServer(&Auth{Store: st}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	php := NewPHPInventory(PHP{Short: "7.4", Full: "7.4.33", Flavor: "alt", Binary: "/opt/alt/php74/usr/bin/php"},
+		PHP{Short: "8.0", Full: "8.0.30", Flavor: "native", Binary: "/usr/bin/php"})
+	(&Funcs{Store: st, PHP: php}).Register(srv)
+
+	rows := byName(call(t, srv, admin(), "webdomain", url.Values{"su": {"uxs1"}}).Elem, "name")
+	for k, want := range map[string]string{
+		"php": "Path to PHP: /usr/bin/php.", "php_version": "8.0.30 (native)", "php_mode": "php_mode_fcgi_nginxfpm",
+		"handler": "PHP FastCGI (Nginx + PHP-FPM) 8.0.30 (native)",
+	} {
+		if v, _, _ := field(rows["fpm.uz"], k); v != want {
+			t.Errorf("fpm.uz %s = %q want %q", k, v, want)
+		}
+	}
+	if l := php.List(); len(l) != 1 || l[0].Short != "7.4" {
+		t.Errorf("versions offered: %+v", l)
+	}
+}

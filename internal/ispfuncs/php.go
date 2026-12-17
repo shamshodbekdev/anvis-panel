@@ -26,10 +26,17 @@ type PHPInventory struct {
 	list    []PHP
 }
 
-// NewPHPInventory makes an inventory from a fixed list (tests, configuration).
+// NewPHPInventory makes an inventory from a fixed list (tests, configuration). The system's
+// own PHP (Flavor "native") is known by the name "native", as the previous panel stored it
+// for sites on PHP-FPM, and is not one of the versions offered for a site.
 func NewPHPInventory(list ...PHP) *PHPInventory {
 	inv := &PHPInventory{byShort: map[string]PHP{}}
 	for _, p := range list {
+		if p.Flavor == "native" {
+			p.Short = "native"
+			inv.byShort["native"] = p
+			continue
+		}
 		inv.byShort[p.Short] = p
 		inv.list = append(inv.list, p)
 	}
@@ -37,7 +44,8 @@ func NewPHPInventory(list ...PHP) *PHPInventory {
 	return inv
 }
 
-// DiscoverPHP finds the builds under /opt/alt/phpXY and /opt/remi/phpXY whose binary runs.
+// DiscoverPHP finds the builds under /opt/alt/phpXY and /opt/remi/phpXY whose binary runs,
+// and the system's own /usr/bin/php.
 func DiscoverPHP(ctx context.Context) *PHPInventory {
 	var found []PHP
 	for _, flavor := range []struct{ glob, bin, name string }{
@@ -58,6 +66,9 @@ func DiscoverPHP(ctx context.Context) *PHPInventory {
 			found = append(found, PHP{Short: parts[0] + "." + parts[1], Full: full, Flavor: flavor.name, Binary: bin})
 		}
 	}
+	if full := phpVersion(ctx, "/usr/bin/php"); full != "" {
+		found = append(found, PHP{Short: "native", Full: full, Flavor: "native", Binary: "/usr/bin/php"})
+	}
 	return NewPHPInventory(found...)
 }
 
@@ -77,7 +88,7 @@ func (inv *PHPInventory) Get(short string) (PHP, bool) {
 	return p, ok
 }
 
-// List returns every build, oldest first.
+// List returns every build a site can choose, oldest first (not the system's own).
 func (inv *PHPInventory) List() []PHP { return inv.list }
 
 func versionLess(a, b string) bool {
