@@ -84,6 +84,20 @@ slice by `pam_systemd`. Plans without SSH get SFTP only (`ForceCommand internal-
 4. **Verify**: limits hit on a test account (CPU burner, memory hog, fork bomb, IO flood) are
    contained; other accounts unaffected; the platform's e2e suites green.
 
+### 3.1 Observe mode in the panel (built, milestone 8)
+
+- The agent's `guard.usage` reads every process in `/proc` (stat, status, io) and sums
+  them per hosting account: processes, resident memory, CPU ticks, storage bytes. It works
+  on any kernel — the CloudLinux node included — and changes nothing.
+- anvisd samples once a minute, turns counters into rates (CPU as % of one core, IO as
+  KB/s) and stores one row per account per minute for a week, marked with the plan limits
+  it was above. CPU and IO of processes that ended between two samples are not counted
+  (their counters leave `/proc` with them), so observe mode reads low on short-lived
+  bursts; cgroup counters in enforce mode do not have that gap.
+- The panel shows each account's use against its plan, the last day's peaks and the
+  minutes above a limit, and the exact properties enforcement would set
+  (`anvisguard`, `anvisguard.history`, `userstat`).
+
 ## 4. Requirements
 
 - Linux with the cgroups v2 unified hierarchy (AlmaLinux 9 default; CloudLinux 9 runs hybrid

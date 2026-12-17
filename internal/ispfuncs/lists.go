@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/shamshodbekdev/anvis-panel/internal/compat/ispmgr"
 	"github.com/shamshodbekdev/anvis-panel/internal/store"
@@ -32,6 +33,8 @@ type Funcs struct {
 	Spool string
 	// DNS: the name servers new zones get.
 	DNS DNSConfig
+	// Now is the clock (tests); nil = time.Now.
+	Now func() time.Time
 }
 
 // Register adds the implemented functions to srv.
@@ -51,6 +54,7 @@ func (f *Funcs) Register(srv *ispmgr.Server) {
 	f.registerAccounts(srv)
 	f.registerResellers(srv)
 	f.registerDNS(srv)
+	f.registerGuard(srv)
 	f.registerMail(srv)
 	f.registerFTP(srv)
 	f.registerDB(srv)
@@ -580,6 +584,7 @@ func (f *Funcs) userstat(ctx context.Context, c *ispmgr.Call) (*ispmgr.Doc, erro
 		"limit_ftp_users":    count(len(ftp), e7),
 		"limit_scheduler":    count(cron, e8),
 	}
+	f.guardUsed(ctx, name, used)
 	rows := make([]ispmgr.Elem, 0, len(usageRows))
 	for _, u := range usageRows {
 		name := ispmgr.L(u.label, u.key)

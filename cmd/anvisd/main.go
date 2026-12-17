@@ -26,6 +26,7 @@ import (
 	"github.com/shamshodbekdev/anvis-panel/internal/certs"
 	"github.com/shamshodbekdev/anvis-panel/internal/compat/ispmgr"
 	"github.com/shamshodbekdev/anvis-panel/internal/ext/xosting"
+	"github.com/shamshodbekdev/anvis-panel/internal/guard"
 	"github.com/shamshodbekdev/anvis-panel/internal/ispfuncs"
 	"github.com/shamshodbekdev/anvis-panel/internal/store"
 	"github.com/shamshodbekdev/anvis-panel/internal/ui"
@@ -57,6 +58,8 @@ type config struct {
 	proxies []netip.Prefix
 	// the name servers new DNS zones are delegated to (none: no zones are made)
 	nameServers []string
+	// AnvisGuard's usage sampler (observe mode); ANVIS_GUARD=off stops it
+	guard bool
 	// xosting.net extension: enabled when plansFile is set
 	xostingPlans, xostingResellers string
 }
@@ -90,7 +93,7 @@ func loadConfig() (config, error) {
 		acmeKey:     env("ANVIS_ACME_ACCOUNT_KEY", "/var/lib/anvis/acme-account.key"),
 		acmeEmail:   os.Getenv("ANVIS_ACME_EMAIL"), acmeInsecure: os.Getenv("ANVIS_ACME_INSECURE") == "1",
 		acmeNoProbe: os.Getenv("ANVIS_ACME_PROBE") == "off", pmaURL: os.Getenv("ANVIS_PHPMYADMIN_URL"),
-		spool:        env("ANVIS_SPOOL", "/var/lib/anvis/spool"),
+		spool: env("ANVIS_SPOOL", "/var/lib/anvis/spool"), guard: os.Getenv("ANVIS_GUARD") != "off",
 		xostingPlans: os.Getenv("ANVIS_XOSTING_PLANS"), xostingResellers: os.Getenv("ANVIS_XOSTING_RESELLERS")}
 	if c.siteIP != "" && net.ParseIP(c.siteIP) == nil {
 		return c, fmt.Errorf("ANVIS_SITE_IP: %q is not an IP address", c.siteIP)
@@ -314,7 +317,7 @@ func sweepDBSessions(cl *agent.Client, log *slog.Logger) func(context.Context) {
 
 // options turns the configuration into mux options (the agent client, extensions) and
 // the background work to run with the server.
-func (c config) options() ([]muxOption, []func(context.Context), func(), error) {
+func (c config) options(st *store.Store) ([]muxOption, []func(context.Context), func(), error) {
 	opts := []muxOption{withSites(c.siteIP, c.homeBase), withPhpMyAdmin(c.pmaURL), withProxies(c.proxies), withNameServers(c.nameServers)}
 	var background []func(context.Context)
 	cleanup := func() {}
@@ -323,6 +326,11 @@ func (c config) options() ([]muxOption, []func(context.Context), func(), error) 
 		opts = append(opts, withAgent(cl, c.quotaMount, c.rehash))
 		cleanup = cl.Close
 		background = append(background, sweepDBSessions(cl, slog.Default().With("component", "dbadmin")))
+		if c.guard {
+			// AnvisGuard, observe mode: a sample of every account a minute
+			s := &guard.Sampler{Store: st, Agent: cl, Log: slog.Default().With("component", "anvisguard")}
+			background = append(background, func(ctx context.Context) { s.Run(ctx, time.Minute) })
+		}
 		if c.spool != "off" {
 			if err := prepareSpool(c.spool); err != nil {
 				return nil, nil, cleanup, fmt.Errorf("ANVIS_SPOOL: %w", err)
@@ -417,7 +425,7 @@ func main() {
 	defer st.Close()
 	php := ispfuncs.DiscoverPHP(context.Background())
 	log.Info("php builds", "count", len(php.List()))
-	opts, background, cleanup, err := cfg.options()
+	opts, background, cleanup, err := cfg.options(st)
 	if err != nil {
 		log.Error("configuration", "err", err)
 		os.Exit(2)

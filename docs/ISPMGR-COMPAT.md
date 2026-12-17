@@ -229,7 +229,8 @@ Known differences, closed by later milestones:
 
 | Field | Why | Milestone |
 |---|---|---|
-| `user.traff_used`, `userstat` CPU/memory/process usage | needs the usage collector | AnvisGuard (8) |
+| `user.traff_used` | needs a traffic counter | later |
+| `userstat` CPU/memory/process usage | ✅ filled by AnvisGuard's sampler (milestone 8): `limit_cl_cpu` (% of one core), `limit_cl_pmem` and `limit_memory` (MiB), `limit_cl_nproc` and `limit_process`, `limit_cl_io` (KB/s), from a sample of the last five minutes | — |
 | `user.quota_used` | the old panel caches quota; AnvisPanel reads it live | — (expected) |
 | `webdomain.handler`/`python*` for Python sites | Python apps are handled with the runtime work | 4 |
 | `db` size, user count, server version | read from MySQL with the DB milestone | 5 |
@@ -403,3 +404,16 @@ alone, and owns the SOA (its serial goes up with every change).
 | `domain.record.delete` | `plid=<zone>`, `elid=<rkey>[, …]` |
 
 Deleting an account removes its zones. Another account's zone answers `missed/elid`.
+
+### AnvisGuard, observe mode (milestone 8)
+
+The panel samples every hosting account once a minute (`guard.usage` of the agent: the
+account's processes in `/proc` — count, resident memory, CPU time, storage bytes),
+turns the counters into rates and compares them with the plan's `limit_cl_*`. Samples
+are kept for a week. Nothing is limited yet (docs/ANVISGUARD.md, rollout step 1).
+`ANVIS_GUARD=off` stops the sampler.
+
+| Function | Who | Notes |
+|---|---|---|
+| `anvisguard` | administrator (every hosting account), reseller (its clients) | rows: `name`, `owner`, `preset`, `active`, now: `cpu`, `mem_mb`, `procs`, `io_kbs`, `over_now`, `sampled_at`; the last day's peaks: `cpu_max`, `mem_max`, `procs_max`, `io_max`, `minutes` sampled, `over_minutes` (above a limit); the plan: `limit_cl_cpu`, `limit_cl_pmem`, `limit_cl_nproc`, `limit_cl_io`; `enforce`: the slice and pool settings enforcement would set (`CPUQuota=50%; MemoryMax=512M; …`). The list carries `mode=observe` |
+| `anvisguard.history` | the account; staff or its reseller with `elid` | `hours` (default 24, at most 168): rows `at` (unix seconds), `cpu`, `mem_mb`, `procs`, `io_kbs`, `over`; the plan's limits as fields |
