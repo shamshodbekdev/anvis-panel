@@ -124,7 +124,7 @@ func newMux(log *slog.Logger, st *store.Store, php *ispfuncs.PHPInventory, opts 
 		f(&o)
 	}
 	creds := ispfuncs.NewCredCache(time.Minute, 0)
-	auth := &ispfuncs.Auth{Store: st, Creds: creds}
+	auth := &ispfuncs.Auth{Store: st, Creds: creds, Throttle: ispfuncs.NewThrottle(), Log: log.With("component", "auth")}
 	funcs := &ispfuncs.Funcs{Store: st, PHP: php, QuotaMount: o.quotaMount, Creds: creds,
 		SiteIP: o.siteIP, HomeBase: o.homeBase, Spool: o.spool}
 	if o.agent != nil {

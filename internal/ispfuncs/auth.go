@@ -6,9 +6,12 @@ package ispfuncs
 import (
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 	"net/url"
 	"regexp"
 	"strconv"
+	"time"
 
 	"github.com/shamshodbekdev/anvis-panel/internal/compat/ispmgr"
 	"github.com/shamshodbekdev/anvis-panel/internal/store"
@@ -26,12 +29,58 @@ type Auth struct {
 	Accounts AccountPasswords
 	// Creds remembers verified logins for a short time (nil: every request is checked).
 	Creds *CredCache
+	// Throttle refuses an address after too many failures (nil: no limit).
+	Throttle *Throttle
+	// Issuer names the panel in authenticator apps (default "AnvisPanel").
+	Issuer string
+	// Log receives failed sign-ins (for fail2ban); nil: not logged.
+	Log *slog.Logger
+	// Now is the clock of two-factor codes (nil: time.Now).
+	Now func() time.Time
 }
 
-var errDenied = errors.New("denied")
+var (
+	errDenied    = errors.New("denied")
+	errThrottled = errors.New("throttled")
+)
 
-// Password implements ispmgr.Auth.
+// Password implements ispmgr.Auth: authinfo=user:password. A name with two-factor
+// sign-in on cannot use it: a password alone is not enough for it anywhere.
 func (a *Auth) Password(ctx context.Context, user, password string) (ispmgr.Principal, error) {
+	who, err := a.credentials(ctx, user, password)
+	if err != nil {
+		return who, err
+	}
+	if on, err := a.Store.TOTPEnabled(ctx, who.Name); err != nil || on {
+		return ispmgr.Principal{}, errDenied
+	}
+	return who, nil
+}
+
+// credentials checks a name and password under the throttle, and logs a failure.
+func (a *Auth) credentials(ctx context.Context, user, password string) (ispmgr.Principal, error) {
+	ip := ispmgr.ClientIP(ctx)
+	if _, blocked := a.Throttle.Blocked(ip, user); blocked {
+		return ispmgr.Principal{}, errThrottled
+	}
+	who, err := a.checkPassword(ctx, user, password)
+	switch {
+	case err == nil:
+		a.Throttle.Success(ip, user)
+	case errors.Is(err, errDenied):
+		a.failed(ip, user, "password")
+	}
+	return who, err
+}
+
+func (a *Auth) failed(ip, user, what string) {
+	a.Throttle.Fail(ip, user)
+	if a.Log != nil {
+		a.Log.Warn("sign-in failed", "ip", ip, "user", user, "check", what)
+	}
+}
+
+func (a *Auth) checkPassword(ctx context.Context, user, password string) (ispmgr.Principal, error) {
 	st, hash, err := a.Store.StaffRecord(ctx, user)
 	switch {
 	case err == nil:
@@ -94,9 +143,17 @@ func (a *Auth) SignIn(ctx context.Context, c *ispmgr.Call) (*ispmgr.Doc, error) 
 	if user == "" || password == "" || len(user) > 64 || len(password) > 1024 {
 		return nil, ispmgr.ErrAuth()
 	}
-	who, err := a.Password(ctx, user, password)
+	who, err := a.credentials(ctx, user, password)
+	if errors.Is(err, errThrottled) {
+		left, _ := a.Throttle.Blocked(ispmgr.ClientIP(ctx), user)
+		return nil, &ispmgr.Error{Type: ispmgr.TypeAuth, Object: "throttle",
+			Msg: fmt.Sprintf("Too many failed sign-ins: try again in %d min", int((left+time.Minute-1)/time.Minute))}
+	}
 	if err != nil {
 		return nil, ispmgr.ErrAuth()
+	}
+	if err := a.secondFactor(ctx, who.Name, p.Get("totp")); err != nil {
+		return nil, err
 	}
 	kind := "account"
 	if _, _, err := a.Store.StaffRecord(ctx, who.Name); err == nil {
@@ -170,4 +227,5 @@ func principalOf(a store.Account) ispmgr.Principal {
 func (a *Auth) Register(srv *ispmgr.Server) {
 	srv.HandlePublic("auth", a.SignIn)
 	srv.Handle("logout", a.SignOut)
+	a.registerTwoFactor(srv)
 }

@@ -459,6 +459,7 @@ type writeEnv struct {
 	st    *store.Store
 	agent *fakeAgent
 	funcs *Funcs
+	auth  *Auth
 }
 
 func newWriteEnv(t *testing.T) *writeEnv {
@@ -486,7 +487,7 @@ func newWriteEnv(t *testing.T) *writeEnv {
 	fa.spool = t.TempDir()
 	funcs := &Funcs{Store: st, PHP: testPHP(), Agent: fa, SiteIP: "203.0.113.7", Spool: fa.spool}
 	funcs.Register(srv)
-	return &writeEnv{srv: srv, st: st, agent: fa, funcs: funcs}
+	return &writeEnv{srv: srv, st: st, agent: fa, funcs: funcs, auth: auth}
 }
 
 func testPHP() *PHPInventory {
