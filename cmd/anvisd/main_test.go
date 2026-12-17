@@ -8,8 +8,10 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/shamshodbekdev/anvis-panel/internal/ispfuncs"
 	"github.com/shamshodbekdev/anvis-panel/internal/store"
@@ -138,5 +140,38 @@ func TestDBAdminIsServedAndClosedWithoutASession(t *testing.T) {
 	testMux().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/mancgi/dbadmin?elid=a_b-%3EMySQL", nil))
 	if w.Code != http.StatusForbidden || w.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+}
+
+func TestSpool(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "spool")
+	if err := prepareSpool(dir); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := os.Stat(dir); st.Mode().Perm() != 0o700 {
+		t.Errorf("mode %v", st.Mode())
+	}
+	old, fresh := filepath.Join(dir, "dlold0123456789abcdef"), filepath.Join(dir, "dlnew0123456789abcdef")
+	_ = os.WriteFile(old, []byte("x"), 0o600)
+	_ = os.WriteFile(fresh, []byte("x"), 0o600)
+	_ = os.Chtimes(old, time.Now().Add(-2*SpoolMaxAge), time.Now().Add(-2*SpoolMaxAge))
+	if n := cleanSpool(dir, time.Now().Add(-SpoolMaxAge)); n != 1 {
+		t.Errorf("removed %d", n)
+	}
+	if _, err := os.Stat(fresh); err != nil {
+		t.Error("a file in use was removed")
+	}
+	file := filepath.Join(t.TempDir(), "f")
+	_ = os.WriteFile(file, nil, 0o600)
+	if err := prepareSpool(file); err == nil {
+		t.Error("a file taken for the spool")
+	}
+	t.Setenv("ANVIS_SPOOL", "relative/dir")
+	if _, err := loadConfig(); err == nil || !strings.Contains(err.Error(), "ANVIS_SPOOL") {
+		t.Errorf("relative spool: %v", err)
+	}
+	t.Setenv("ANVIS_SPOOL", "off")
+	if c, err := loadConfig(); err != nil || c.spool != "off" {
+		t.Errorf("off: %v %q", err, c.spool)
 	}
 }

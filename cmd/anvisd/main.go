@@ -15,6 +15,7 @@ import (
 	"net/http/pprof"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -49,6 +50,8 @@ type config struct {
 	homeBase                                 string // the parent of the account directories
 	// phpMyAdmin's address for the sign-in form of /mancgi/dbadmin
 	pmaURL string
+	// where files move between the panel and the agent ("off": no file transfers)
+	spool string
 	// xosting.net extension: enabled when plansFile is set
 	xostingPlans, xostingResellers string
 }
@@ -63,6 +66,7 @@ func loadConfig() (config, error) {
 		acmeKey:     env("ANVIS_ACME_ACCOUNT_KEY", "/var/lib/anvis/acme-account.key"),
 		acmeEmail:   os.Getenv("ANVIS_ACME_EMAIL"), acmeInsecure: os.Getenv("ANVIS_ACME_INSECURE") == "1",
 		acmeNoProbe: os.Getenv("ANVIS_ACME_PROBE") == "off", pmaURL: os.Getenv("ANVIS_PHPMYADMIN_URL"),
+		spool:        env("ANVIS_SPOOL", "/var/lib/anvis/spool"),
 		xostingPlans: os.Getenv("ANVIS_XOSTING_PLANS"), xostingResellers: os.Getenv("ANVIS_XOSTING_RESELLERS")}
 	if c.siteIP != "" && net.ParseIP(c.siteIP) == nil {
 		return c, fmt.Errorf("ANVIS_SITE_IP: %q is not an IP address", c.siteIP)
@@ -73,6 +77,9 @@ func loadConfig() (config, error) {
 	c.homeBase = strings.TrimSuffix(c.homeBase, "/")
 	if c.acmeDir != "off" && !strings.HasPrefix(c.acmeDir, "https://") {
 		return c, fmt.Errorf("ANVIS_ACME_DIRECTORY: %q must be an https URL or off", c.acmeDir)
+	}
+	if c.spool != "off" && (!strings.HasPrefix(c.spool, "/") || strings.Contains(c.spool, "..")) {
+		return c, fmt.Errorf("ANVIS_SPOOL: %q must be an absolute path or off", c.spool)
 	}
 	for k, v := range map[string]string{"ANVIS_ACME_WEBROOT": c.acmeWebroot, "ANVIS_ACME_ACCOUNT_KEY": c.acmeKey} {
 		if !strings.HasPrefix(v, "/") {
@@ -108,7 +115,7 @@ func newMux(log *slog.Logger, st *store.Store, php *ispfuncs.PHPInventory, opts 
 	creds := ispfuncs.NewCredCache(time.Minute, 0)
 	auth := &ispfuncs.Auth{Store: st, Creds: creds}
 	funcs := &ispfuncs.Funcs{Store: st, PHP: php, QuotaMount: o.quotaMount, Creds: creds,
-		SiteIP: o.siteIP, HomeBase: o.homeBase}
+		SiteIP: o.siteIP, HomeBase: o.homeBase, Spool: o.spool}
 	if o.agent != nil {
 		funcs.Agent = o.agent
 		auth.Accounts = &ispfuncs.AgentPasswords{Agent: o.agent, Rehash: o.rehash}
@@ -163,6 +170,7 @@ type muxOptions struct {
 	homeBase   string
 	xosting    *xosting.Ext
 	pmaURL     string
+	spool      string
 }
 
 type muxOption func(*muxOptions)
@@ -180,6 +188,61 @@ func withCerts(w *certs.Worker) muxOption { return func(o *muxOptions) { o.certs
 func withXosting(x *xosting.Ext) muxOption { return func(o *muxOptions) { o.xosting = x } }
 
 func withPhpMyAdmin(url string) muxOption { return func(o *muxOptions) { o.pmaURL = url } }
+
+func withSpool(dir string) muxOption { return func(o *muxOptions) { o.spool = dir } }
+
+// SpoolMaxAge is how long a file may stay in the spool: transfers take minutes, so an
+// older one was left behind by a failure.
+const SpoolMaxAge = time.Hour
+
+// prepareSpool makes the spool directory (0700, the panel's own) if it is missing.
+func prepareSpool(dir string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	st, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if !st.IsDir() {
+		return fmt.Errorf("%s is not a directory", dir)
+	}
+	return os.Chmod(dir, 0o700)
+}
+
+// sweepSpool removes files left in the spool for longer than SpoolMaxAge, now and every
+// ten minutes.
+func sweepSpool(dir string, log *slog.Logger) func(context.Context) {
+	return func(ctx context.Context) {
+		t := time.NewTicker(10 * time.Minute)
+		defer t.Stop()
+		for {
+			if n := cleanSpool(dir, time.Now().Add(-SpoolMaxAge)); n > 0 {
+				log.Info("spool files left behind removed", "count", n)
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+			}
+		}
+	}
+}
+
+func cleanSpool(dir string, before time.Time) int {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return 0
+	}
+	n := 0
+	for _, e := range entries {
+		if info, err := e.Info(); err == nil && info.Mode().IsRegular() && info.ModTime().Before(before) &&
+			os.Remove(filepath.Join(dir, e.Name())) == nil {
+			n++
+		}
+	}
+	return n
+}
 
 // sweepDBSessions drops expired phpMyAdmin users now and every ten minutes.
 func sweepDBSessions(cl *agent.Client, log *slog.Logger) func(context.Context) {
@@ -212,6 +275,13 @@ func (c config) options() ([]muxOption, []func(context.Context), func(), error) 
 		opts = append(opts, withAgent(cl, c.quotaMount, c.rehash))
 		cleanup = cl.Close
 		background = append(background, sweepDBSessions(cl, slog.Default().With("component", "dbadmin")))
+		if c.spool != "off" {
+			if err := prepareSpool(c.spool); err != nil {
+				return nil, nil, cleanup, fmt.Errorf("ANVIS_SPOOL: %w", err)
+			}
+			opts = append(opts, withSpool(c.spool))
+			background = append(background, sweepSpool(c.spool, slog.Default().With("component", "spool")))
+		}
 		if c.acmeDir != "off" {
 			w, err := c.certWorker(cl)
 			if err != nil {
