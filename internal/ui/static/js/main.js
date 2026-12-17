@@ -13,6 +13,7 @@ import "./views/db.js";
 import "./views/ftp.js";
 import "./views/cron.js";
 import "./views/files.js";
+import "./views/dns.js";
 import "./views/journal.js";
 import "./views/profile.js";
 
