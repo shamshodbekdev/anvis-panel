@@ -96,6 +96,8 @@ agent_job() {
   AGENT_BIN="$bin" deploy/e2e/ui-it.sh
   step "agent: shadow run (hosting service, mobile panel)"
   AGENT_BIN="$bin" deploy/shadow/shadow-it.sh
+  step "agent: anvisctl update, backup and restore"
+  AGENT_BIN="$bin" deploy/tools/update-it.sh
 }
 
 # Actions on a Node.js version GitHub is dropping warn on every run: none allowed.

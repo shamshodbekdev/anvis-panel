@@ -117,3 +117,6 @@ jobs:
       - name: shadow run - the hosting service and the mobile panel against a real node (Rocky Linux 9, Pebble)
         working-directory: .
         run: deploy/shadow/shadow-it.sh
+      - name: anvisctl update, backup and restore on a real installation (signed test releases, Rocky Linux 9)
+        working-directory: .
+        run: deploy/tools/update-it.sh
