@@ -70,8 +70,37 @@ func (s *Store) DeleteSession(ctx context.Context, id string) error {
 	return err
 }
 
-// DeleteSessionsOf ends every session of name (a new password, a deletion).
+// DeleteSessionsOf ends every session of name, and drops its unused sign-in keys (a
+// new password, a deletion).
 func (s *Store) DeleteSessionsOf(ctx context.Context, name string) error {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM login_keys WHERE name = ?`, name); err != nil {
+		return err
+	}
 	_, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE name = ?`, name)
 	return err
+}
+
+// LoginKeyTTL is how long a one-time sign-in key waits to be used.
+const LoginKeyTTL = 10 * time.Minute
+
+// AddLoginKey registers a one-time sign-in key for name (session.newkey).
+func (s *Store) AddLoginKey(ctx context.Context, name, key string) error {
+	now := time.Now()
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM login_keys WHERE expires_at < ?`, now.Unix()); err != nil {
+		return err
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT OR REPLACE INTO login_keys(key_hash, name, expires_at) VALUES (?,?,?)`,
+		sessionHash(key), name, now.Add(LoginKeyTTL).Unix())
+	return err
+}
+
+// UseLoginKey consumes name's key: true once, while it has not expired.
+func (s *Store) UseLoginKey(ctx context.Context, name, key string) (bool, error) {
+	r, err := s.db.ExecContext(ctx, `DELETE FROM login_keys WHERE key_hash = ? AND name = ? AND expires_at >= ?`,
+		sessionHash(key), name, time.Now().Unix())
+	if err != nil {
+		return false, err
+	}
+	n, err := r.RowsAffected()
+	return n == 1, err
 }
