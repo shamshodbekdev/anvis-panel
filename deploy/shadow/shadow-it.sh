@@ -2,9 +2,12 @@
 # Shadow run: the platform's own clients against a disposable AnvisPanel node, as they will
 # run after the cut-over.
 #
-#   - the hosting service: its published image (the build that runs live, pinned by digest),
-#     its panel client (deploy/e2e/hosting_service_client.py) and its own provisioning,
-#     certificate and lifecycle code (deploy/shadow/platform.py)
+#   - the hosting service: the image that runs live (pinned by its image id), its panel client
+#     (deploy/e2e/hosting_service_client.py) and its own provisioning, certificate and lifecycle
+#     code (deploy/shadow/platform.py). That build exists on the platform's server, not in a
+#     public registry: where it cannot be had (GitHub's runners) these steps are left out and
+#     the order is made with the same panel calls (deploy/shadow/order_direct.py);
+#     SHADOW_REQUIRE_PLATFORM=1 (ci-local) makes a missing image a failure instead
 #   - the mobile panel: built from its public source at the commit that runs live, with its
 #     file agent, on the node; its API driven through every section (deploy/shadow/mobile.py)
 #
@@ -66,16 +69,31 @@ platform() {
     -e SHADOW_USER="$USER_ID" -v "$VOL:/run/shadow" -v "$PWD/deploy/shadow/platform.py:/shadow.py:ro" \
     -v "$PWD/deploy/e2e/hosting_service_client.py:/client.py:ro" "$HOSTING_IMAGE" "$@" || status=1
 }
-echo "== hosting service: its panel client"
-platform -c 'exec(open("/client.py").read())'
-echo "== hosting service: a hosting order"
-platform -c 'import sys; sys.argv[1:] = ["order"]; exec(open("/shadow.py").read())'
+if docker image inspect "$HOSTING_IMAGE" >/dev/null 2>&1 || docker pull -q "$HOSTING_IMAGE" >/dev/null 2>&1; then
+  have_platform=1
+elif [ "${SHADOW_REQUIRE_PLATFORM:-}" = 1 ]; then
+  echo "shadow-it: the hosting service's image $HOSTING_IMAGE is not here"; exit 1
+else
+  have_platform=0
+  echo "== the hosting service's image is not available here: its steps run in ci-local"
+fi
+if [ "$have_platform" = 1 ]; then
+  echo "== hosting service: its panel client"
+  platform -c 'exec(open("/client.py").read())'
+  echo "== hosting service: a hosting order"
+  platform -c 'import sys; sys.argv[1:] = ["order"]; exec(open("/shadow.py").read())'
+else
+  echo "== a hosting order, with the hosting service's panel calls"
+  docker exec -e STAFF_PW="$PW" -e SHADOW_USER="$USER_ID" "$NODE" python3 -I /shadow/order_direct.py || status=1
+fi
 echo "== mobile panel"
 docker exec -e JWT_SECRET="$JWT" "$NODE" python3 /shadow/mobile.py || status=1
-echo "== hosting service: a reseller order"
-platform -c 'import sys; sys.argv[1:] = ["reseller"]; exec(open("/shadow.py").read())'
-echo "== hosting service: the hosting order ends"
-platform -c 'import sys; sys.argv[1:] = ["terminate"]; exec(open("/shadow.py").read())'
+if [ "$have_platform" = 1 ]; then
+  echo "== hosting service: a reseller order"
+  platform -c 'import sys; sys.argv[1:] = ["reseller"]; exec(open("/shadow.py").read())'
+  echo "== hosting service: the hosting order ends"
+  platform -c 'import sys; sys.argv[1:] = ["terminate"]; exec(open("/shadow.py").read())'
+fi
 
 for log in anvisd mobile-panel fsagent; do
   n=$(docker exec "$NODE" grep -c '"level":"ERROR"' "/var/log/$log.log" || true)

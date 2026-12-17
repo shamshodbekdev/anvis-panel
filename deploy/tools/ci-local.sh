@@ -95,7 +95,7 @@ agent_job() {
     -e GOFLAGS=-buildvcs=false "$GO_IMAGE" go build -trimpath -o .bin/anvisd ./cmd/anvisd
   AGENT_BIN="$bin" deploy/e2e/ui-it.sh
   step "agent: shadow run (hosting service, mobile panel)"
-  AGENT_BIN="$bin" deploy/shadow/shadow-it.sh
+  SHADOW_REQUIRE_PLATFORM=1 AGENT_BIN="$bin" deploy/shadow/shadow-it.sh
   step "agent: anvisctl update, backup and restore"
   AGENT_BIN="$bin" deploy/tools/update-it.sh
 }
