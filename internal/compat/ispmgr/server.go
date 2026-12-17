@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
+	"net/netip"
 	"sort"
 	"strconv"
 	"strings"
@@ -56,11 +57,15 @@ type Server struct {
 	log      *slog.Logger
 	handlers map[string]Handler
 	public   map[string]bool // functions callable without credentials (auth key login)
+	// TrustedProxies are the reverse proxies whose X-Real-IP is believed (default:
+	// loopback only).
+	TrustedProxies []netip.Prefix
 }
 
 // NewServer makes a server with no functions registered.
 func NewServer(auth Auth, log *slog.Logger) *Server {
-	return &Server{auth: auth, log: log, handlers: map[string]Handler{}, public: map[string]bool{}}
+	return &Server{auth: auth, log: log, handlers: map[string]Handler{}, public: map[string]bool{},
+		TrustedProxies: LoopbackProxies}
 }
 
 // Handle registers fn.
@@ -105,12 +110,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.write(w, &Doc{Func: r.FormValue("func"), Err: perr})
 		return
 	}
-	doc := s.dispatch(r.Context(), req)
+	ip := clientIP(r, s.TrustedProxies)
+	doc := s.dispatch(WithClientIP(r.Context(), ip), req)
 	s.write(w, doc)
 
 	attrs := []any{
 		"func", req.Func, "user", req.User, "su", req.SU,
-		"ms", time.Since(start).Milliseconds(), "ip", r.RemoteAddr,
+		"ms", time.Since(start).Milliseconds(), "ip", ip,
 	}
 	if doc.Err != nil {
 		attrs = append(attrs, "error", doc.Err.Type, "object", doc.Err.Object)
