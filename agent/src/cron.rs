@@ -191,13 +191,16 @@ impl<S: Sys> Ops<S> {
                 .create(&dir)
                 .map_err(|e| failed(format!("{}: {e}", dir.display())))?,
         }
-        // root's file, never the account's: cronie runs it as the file's name
+        // the agent's own file (root's), never the account's: cronie runs it as the
+        // file's name
+        // SAFETY: geteuid and getegid have no preconditions.
+        let (uid, gid) = unsafe { (libc::geteuid(), libc::getegid()) };
         maps::write(
             &self.crontab(&u.name),
             text.as_bytes(),
             NewFile {
-                uid: 0,
-                gid: 0,
+                uid,
+                gid,
                 mode: 0o600,
             },
         )?;
