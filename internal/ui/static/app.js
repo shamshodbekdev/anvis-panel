@@ -519,5 +519,20 @@ function render() {
   app.replaceChildren(shell(views[r]));
 }
 if (localStorage.getItem("anvis.theme") === "dark") document.documentElement.classList.add("dark");
+// A one-time sign-in link (the billing system's "open the panel") arrives as
+// #key=…&username=…: the fragment never reaches a server. It is removed from the
+// address at once and the key is spent for a session.
+async function keySignIn() {
+  const p = new URLSearchParams(location.hash.slice(1));
+  const user = p.get("username"), key = p.get("key");
+  if (!user || !key) return;
+  history.replaceState(null, "", location.pathname + location.search);
+  try {
+    const d = await api("auth", { username: user, key });
+    S.set(val(d.auth), val(d.user), val(d.level));
+  } catch (e) {
+    toast("Kirish havolasi eskirgan yoki allaqachon ishlatilgan", true);
+  }
+}
 window.addEventListener("hashchange", render);
-document.addEventListener("DOMContentLoaded", render);
+document.addEventListener("DOMContentLoaded", async () => { await keySignIn(); render(); });
