@@ -27,7 +27,7 @@ import (
 const defaultDB = "/var/lib/anvis/anvis.db"
 
 // runImport: anvisd import [-db PATH] [-ispmgr-dir DIR] [-socket PATH] [-quota-mount /]
-// [-dovecot-passwd F] [-ftp-passwd F] [-mysql-defaults F] [-dry-run]
+// [-dovecot-passwd F] [-ftp-passwd F] [-mysql-defaults F] [-cron-spool D] [-dry-run]
 func runImport(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("import", flag.ContinueOnError)
 	dbPath := fs.String("db", env("ANVIS_DB", defaultDB), "AnvisPanel database")
@@ -37,6 +37,7 @@ func runImport(args []string, out io.Writer) error {
 	dovecot := fs.String("dovecot-passwd", "/etc/dovecot/dovecot.passwd", "mailbox password hashes (empty: skip)")
 	ftp := fs.String("ftp-passwd", "/etc/proftpd.passwd", "FTP password hashes (empty: skip)")
 	mysqlDefaults := fs.String("mysql-defaults", "/root/.my.cnf", "mysql client options to read the grant table (empty: skip)")
+	cronSpool := fs.String("cron-spool", "/var/spool/cron", "the accounts' crontabs (empty: skip)")
 	dry := fs.Bool("dry-run", false, "read and report, write nothing")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -69,6 +70,9 @@ func runImport(args []string, out io.Writer) error {
 		return err
 	}
 	if err := nodeSecrets(ctx, sn, *dovecot, *ftp, *mysqlDefaults, out); err != nil {
+		return err
+	}
+	if err := cronJobs(sn, *cronSpool, out); err != nil {
 		return err
 	}
 	printCounts(out, sn.Counts())
@@ -127,6 +131,25 @@ func nodeSecrets(ctx context.Context, sn *store.Snapshot, dovecot, ftp, defaults
 	}
 	_, err := importer.ApplyMySQLGrants(sn, &stdout)
 	return err
+}
+
+// cronJobs adds the accounts' cron jobs from cronie's spool; only counts are printed.
+func cronJobs(sn *store.Snapshot, spool string, out io.Writer) error {
+	if spool == "" {
+		return nil
+	}
+	if _, err := os.Stat(spool); errors.Is(err, os.ErrNotExist) {
+		fmt.Fprintf(out, "cron jobs: %s not found, skipped\n", spool)
+		return nil
+	}
+	_, skipped, err := importer.ApplyCrontabs(sn, os.DirFS(spool))
+	if err != nil {
+		return fmt.Errorf("cron jobs: %w", err)
+	}
+	if skipped > 0 {
+		fmt.Fprintf(out, "cron jobs: %d line(s) the node would refuse were not imported\n", skipped)
+	}
+	return nil
 }
 
 func printCounts(out io.Writer, c map[string]int) {
