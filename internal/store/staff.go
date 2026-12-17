@@ -93,6 +93,9 @@ func (s *Store) SetStaff(ctx context.Context, name string, level int, password s
 
 // DeleteStaff removes a staff login.
 func (s *Store) DeleteStaff(ctx context.Context, name string) error {
+	if err := s.DeleteTOTP(ctx, name); err != nil {
+		return err
+	}
 	res, err := s.db.ExecContext(ctx, `DELETE FROM staff WHERE name = ?`, name)
 	if err != nil {
 		return err

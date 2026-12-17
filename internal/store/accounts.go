@@ -87,6 +87,11 @@ func (s *Store) DeleteAccount(ctx context.Context, name string) (bool, error) {
 			return false, err
 		}
 	}
+	for _, t := range []string{"totp", "totp_recovery"} {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM `+t+` WHERE name = ?`, name); err != nil {
+			return false, err
+		}
+	}
 	res, err := tx.ExecContext(ctx, `DELETE FROM accounts WHERE name = ?`, name)
 	if err != nil {
 		return false, err
