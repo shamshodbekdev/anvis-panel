@@ -89,7 +89,7 @@ mobile panel     webdomain          -> ispmanager: auth: Invalid username or pas
 Beyond the decoders, the platform's own programs run against a disposable node in CI
 ([shadow run](deploy/shadow/)): the hosting service's published image with its provisioning,
 certificate and lifecycle code, and the mobile panel built from its source, through every
-section of its API — 148 checks.
+section of its API — 149 checks.
 
 The error document is compared with a sample captured from the panel being replaced
 ([`testdata/`](internal/compat/ispmgr/testdata)). Field-name references of the live panel's

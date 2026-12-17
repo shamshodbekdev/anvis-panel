@@ -148,7 +148,7 @@ Legend: **H** = hosting-service, **M** = mobile panel. `su` = called with `su=<a
      insights service are outside the run (a token is signed with the panel's own secret).
 
    The run fails on any failed check and on any error in the logs of anvisd, the mobile
-   panel or the file agent. Last result: 148 checks, all passed.
+   panel or the file agent. Last result: 149 checks, all passed.
 5. **End-to-end on the server** — at the cut-over rehearsal the platform's suites
    (`mobile-e2e.sh`, `reseller-e2e.sh`, provisioning) run against AnvisPanel on the real node
    with temporary test accounts that are removed afterwards.

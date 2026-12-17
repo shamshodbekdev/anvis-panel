@@ -19,7 +19,6 @@
 - Page text is written in Uzbek; every new string gets its Russian and English line in
   `internal/ui/static/js/i18n/{ru,en}.js` (`TestDictionariesCoverThePages` fails otherwise).
   Text set outside `h()` (`textContent`, `document.title`) goes through `t()`.
-
 - Releases come only from CI (`vX.Y.Z` tag → `.github/workflows/release.yml`), signed with the
   release key held as the `ANVIS_RELEASE_KEY` secret. Its private half is never committed,
   printed or put in a test; tests sign with throw-away keys (`deploy/tools/update-it.sh`).
