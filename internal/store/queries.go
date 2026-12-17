@@ -310,3 +310,11 @@ func listTriples[T any](ctx context.Context, db *sql.DB, q, arg string, mk func(
 	}
 	return out, rows.Err()
 }
+
+// SetPreset adds a preset or replaces the one with its name.
+func (s *Store) SetPreset(ctx context.Context, p Preset) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO presets(name, level, comment, limits) VALUES (?,?,?,?)
+		ON CONFLICT(name) DO UPDATE SET level = excluded.level, comment = excluded.comment, limits = excluded.limits`,
+		p.Name, p.Level, p.Comment, p.Limits.encode())
+	return err
+}

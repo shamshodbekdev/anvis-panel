@@ -36,3 +36,18 @@ func TestPanelPassword(t *testing.T) {
 		t.Fatal("an update lost the hash")
 	}
 }
+
+func TestSetPreset(t *testing.T) {
+	ctx := context.Background()
+	st := openTest(t)
+	if err := st.SetPreset(ctx, Preset{Name: "rstart", Level: 24, Limits: Limits{"limit_users": "10"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetPreset(ctx, Preset{Name: "rstart", Level: 24, Comment: "c", Limits: Limits{"limit_users": "25"}}); err != nil {
+		t.Fatal(err)
+	}
+	p, err := st.Preset(ctx, "rstart")
+	if err != nil || p.Level != 24 || p.Comment != "c" || p.Limits["limit_users"] != "25" {
+		t.Fatalf("%+v %v", p, err)
+	}
+}
