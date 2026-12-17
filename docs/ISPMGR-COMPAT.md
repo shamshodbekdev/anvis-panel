@@ -98,8 +98,8 @@ Legend: **H** = hosting-service, **M** = mobile panel. `su` = called with `su=<a
 
 | Function | By | Notes |
 |---|---|---|
-| `session.newkey` | H | `username`, `key`: registers a one-time login key |
-| `auth` | browser | `username`, `key`: consumes the key, opens a session, redirects into the panel |
+| `session.newkey` | H | `username`, `key`: registers a one-time login key (administrator, or a reseller for its own client; unknown account: `missed`/`users`; key: 32-256 of `A-Za-z0-9_-`) ✅ |
+| `auth` | browser | `username`, `key`: see *One-time sign-in* below ✅ |
 | `su` | M | `elid=<account>`: returns a session of that account as `auth` (`{"$id": <id>, "$": <id>}`); administrator or the account's reseller, never a suspended account ✅ |
 | `logon` | M | `auth=<session id>`: the mobile panel closes the `su` session with it; AnvisPanel ends that session ✅ |
 | `GET /mancgi/dbadmin` | M | `auth=<su session>`, `elid=<db>->MySQL`: an HTML page whose `<input>`s `pma_username`, `pma_password`, `server` sign in to phpMyAdmin (cookie auth). See *phpMyAdmin sign-in* below ✅ |
@@ -303,4 +303,14 @@ a single value (`5/10`, which cronie 1.5 refuses too), no reversed ranges, steps
 
 **Importing cron jobs.** `anvisd import -cron-spool /var/spool/cron` reads the crontabs of user-level accounts
 only (root's holds the system's jobs). A line the node would refuse is not imported; its count is printed.
+
+### One-time sign-in (milestone 6)
+
+`session.newkey` keeps a hash of the key for ten minutes. The browser that opens
+`/ispmgr?func=auth&username=<u>&key=<key>` gets `303 See Other` to `/#key=<key>&username=<u>` (no-store,
+no-referrer) and nothing is spent yet: the fragment reaches neither a server nor a `Referer`. The panel's page
+removes it from the address and posts `func=auth&username=<u>&key=<key>&out=json`, which spends the key and answers
+like a password sign-in (`auth`, `user`, `level`). A key works once, only with the name it was made for, and not for
+a suspended account; a new password or the account's deletion drops its unused keys. So a session id never travels
+in an address, and a link opened twice (a preview bot, a reload) does not lock the customer out by itself.
 
