@@ -18,6 +18,7 @@ import "./views/files.js";
 import "./views/resources.js";
 import "./views/resellers.js";
 import "./views/branding.js";
+import "./views/setup.js";
 import "./views/journal.js";
 import "./views/profile.js";
 

@@ -61,8 +61,10 @@ async function hosting(el) {
 }
 
 async function server(el) {
-  const [users, sites, presets, journal] = await Promise.all([api("user"), api("webdomain"), api("preset"),
-    session.admin() ? api("journal", { limit: 8 }) : Promise.resolve({})]);
+  const [users, sites, presets, journal, setup] = await Promise.all([api("user"), api("webdomain"),
+    session.admin() ? api("preset") : Promise.resolve({}),
+    session.admin() ? api("journal", { limit: 8 }) : Promise.resolve({}),
+    session.admin() ? api("setup").catch(() => ({})) : Promise.resolve({})]);
   const u = rows(users), s = rows(sites);
   const active = u.filter((r) => on(r.active)).length;
   const https = s.filter((r) => on(r.secure)).length;
@@ -70,12 +72,15 @@ async function server(el) {
   el.append(
     h("div", { class: "hello" }, h("h2", {}, "Salom, ", h("b", {}, session.user)),
       h("p", { class: "muted" }, session.admin() ? "Server holati" : "Mijozlaringiz holati")),
+    session.admin() && val(setup.done) === "off" ? h("div", { class: "note setup-note" }, icon("list", 16),
+      h("span", {}, h("b", {}, "Serverni sozlash tugallanmagan. "), "Panel nomi, nom serverlari, birinchi tarif va ikki bosqichli kirish."),
+      h("a", { class: "btn small primary", href: "#/setup" }, "Davom ettirish")) : null,
     h("div", { class: "stats" },
       stat({ label: "Foydalanuvchilar", icon: "users", color: "#7c3aed" }, u.length, `${active} faol · ${u.length - active} to'xtatilgan`,
         bar(active, u.length, "#7c3aed")),
       stat({ label: "Saytlar", icon: "globe", color: "#0891b2" }, s.length, `${https} tasi HTTPS bilan`, bar(https, s.length, "#0891b2")),
       stat({ label: "Disk (jami)", icon: "db", color: "#4f46e5" }, mib(disk), "foydalanuvchilar ishlatayotgani"),
-      stat({ label: "Tarif shablonlari", icon: "layers", color: "#db2777" }, rows(presets).length, "foydalanuvchiga beriladigan")),
+      session.admin() ? stat({ label: "Tarif shablonlari", icon: "layers", color: "#db2777" }, rows(presets).length, "foydalanuvchiga beriladigan") : null),
     h("div", { class: "grid2" },
       h("section", { class: "box pad" }, h("h2", {}, "Tezkor amallar"),
         h("div", { class: "quick" },

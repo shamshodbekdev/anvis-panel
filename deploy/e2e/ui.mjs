@@ -337,11 +337,50 @@ await step("branding: the server's name and colour", async () => {
   check("  the accent colour", accent === "#0f766e", accent);
   await picture("19-branding");
 });
+await step("setup: the checklist on the dashboard, then the name servers", async () => {
+  await nav("");
+  await page.locator(".setup-note", { hasText: "Serverni sozlash tugallanmagan" }).waitFor();
+  await page.locator(".setup-note a").click();
+  await page.locator(".setup-step", { hasText: "Panel nomi" }).locator(".tag", { hasText: "Bajarildi" }).waitFor();
+  await page.fill(".setup-step input[name=ns]", "ns1.panel-test.uz ns2.panel-test.uz");
+  await page.locator(".setup-step", { hasText: "Nom serverlari" }).locator("button[type=submit]").click();
+  await toast("Saqlandi");
+  await picture("20-setup");
+  await page.locator("button", { hasText: "Sozlashni yakunlash" }).click();
+  await page.locator(".hello", { hasText: "billing" }).waitFor();
+  check("  no checklist once finished", (await page.locator(".setup-note").count()) === 0);
+});
+await step("plans: create one, change a limit, delete it", async () => {
+  await nav("presets");
+  await button("Yangi tarif").click();
+  await fill("name", "e2e-plan");
+  await fill("limit_quota", "3072");
+  await fill("limit_cl_cpu", "150");
+  await drawerButton("Yaratish").click();
+  await toast("Tarif yaratildi");
+  await row("e2e-plan").dblclick();
+  check("  saved limit", (await page.inputValue(".drawer [name=limit_quota]")) === "3072");
+  await fill("limit_quota", "4096");
+  await picture("21-plan-edit");
+  await drawerButton("Saqlash").click();
+  await toast("Saqlandi");
+  await row("e2e-plan").click();
+  await button("O'chirish").click();
+  await page.locator(".dialog button[type=submit]").click();
+  await toast("Tarif o'chirildi");
+  await page.locator("tbody tr", { hasText: "e2e-plan" }).waitFor({ state: "detached" });
+});
+await step("a plan in use cannot be deleted", async () => {
+  await row("full").click();
+  await button("O'chirish").click();
+  await page.locator(".dialog button[type=submit]").click();
+  await page.locator(".toast.bad").first().waitFor();
+});
 await step("a reseller signs in and sees its own pages", async () => {
   await page.click("button[aria-label=Chiqish]");
   await page.locator(".login-card", { hasText: "Xost Panel" }).waitFor();
   await signIn("agent1", "Reseller pass 12");
-  await page.locator(".who", { hasText: "agent1" }).waitFor();
+  await page.locator(".hello", { hasText: "agent1" }).waitFor();
   check("  no resellers page", (await page.locator(".side a[href='#/resellers']").count()) === 0);
   await nav("branding");
   await page.fill("form.form-box input[name=name]", "Agent Host");

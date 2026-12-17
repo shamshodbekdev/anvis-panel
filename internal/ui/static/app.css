@@ -304,4 +304,11 @@ textarea.editor{min-height:60vh;white-space:pre;tab-size:4}
 .brand-preview b{color:var(--brand,var(--blue))}
 .note>.ico{display:inline-block;vertical-align:-3px;margin-right:6px;color:var(--violet)}
 @media (max-width:760px){.grid-fields.five{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.setup-note{display:flex;align-items:center;gap:10px;color:var(--fg);border-style:solid;border-color:color-mix(in srgb,var(--blue) 35%,transparent)}
+.setup-note span{flex:1}
+.setup-step h2{display:flex;align-items:center;gap:10px}
+.step-no{display:inline-grid;place-items:center;width:26px;height:26px;border-radius:50%;background:var(--soft);font-size:13px}
+.setup-step.done .step-no{background:color-mix(in srgb,var(--green) 15%,transparent);color:var(--green)}
+.inline-form .input{flex:1 1 280px}
+.inline-form .err{flex-basis:100%}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
