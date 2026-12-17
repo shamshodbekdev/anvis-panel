@@ -16,6 +16,9 @@
 - Small commits: one logical unit with its tests. Pushed history is never rewritten.
 - The node is changed first, the store follows: a refused write leaves both as they were.
 - Only password hashes reach the agent, never passwords.
+- Page text is written in Uzbek; every new string gets its Russian and English line in
+  `internal/ui/static/js/i18n/{ru,en}.js` (`TestDictionariesCoverThePages` fails otherwise).
+  Text set outside `h()` (`textContent`, `document.title`) goes through `t()`.
 
 ## Before every push: the whole CI, locally
 ```

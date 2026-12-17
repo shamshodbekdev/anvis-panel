@@ -68,8 +68,9 @@ plan and dates: **[docs/ROADMAP.md](docs/ROADMAP.md)**
 | Mail, databases, FTP, phpMyAdmin sign-in | ✅ done (day 5) |
 | File manager (as the account), cron, one-time login | ✅ done (day 6) |
 | Panel UI: shell, sign-in with two-factor codes, dashboards, accounts, sites, SSL, journal | ✅ done (day 7), tested in Chromium in CI |
-| Panel UI: mail, DNS, databases, FTP, files, cron, resellers, branding | planned (day 8) |
-| AnvisGuard | designed; observe mode day 8 |
+| Panel UI: mail, DNS, databases, FTP, files, cron, plans, resellers, branding, first-run setup; Uzbek, Russian, English | ✅ done (day 8), tested in Chromium in CI |
+| DNS zones (PowerDNS), resellers with totals, per-reseller branding | ✅ done (day 8) |
+| AnvisGuard | observe mode ✅ (day 8): use per account against the plan, history, what enforcement would set; enforcement after cut-over |
 
 ## Compatibility, proven
 

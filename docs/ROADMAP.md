@@ -16,7 +16,7 @@ its functions pass the compatibility tests against the shapes of the live panel.
 | 5 ✅ | Dec 19–20 | **Mail · DB · FTP** | exim/dovecot maps, `emaildomain.*`, `email.*`; MySQL `db.*`, `db.users*`, phpMyAdmin SSO; proftpd `ftp.user*` |
 | 6 ✅ | Dec 20–21 | **Files · cron · sessions** | UID-dropped file agent: `file`, `file.download/upload/save/rename/mkdir/copy/chmod/delete/zip/extract`; `cron*`; `session.newkey`, `auth` key login (`su`, `logon` came with day 5) |
 | 7 ✅ | Dec 21–22 | **Panel UI I** | Shell (navigation tree, lists, forms), sign-in + TOTP, dashboard, accounts, sites, SSL |
-| 8 | Dec 22–23 | **Panel UI II + AnvisGuard** | Mail, DNS, databases, FTP, file manager, cron, reseller views, branding, i18n. AnvisGuard in observe mode |
+| 8 ✅ | Dec 22–23 | **Panel UI II + AnvisGuard** | Mail, DNS, databases, FTP, file manager, cron, reseller views, branding, i18n. AnvisGuard in observe mode |
 | 9 | Dec 23–24 | **Shadow run** | Staging copies of `hosting-service` and the mobile panel pointed at AnvisPanel; the platform's e2e suites (mobile 68 checks, reseller, provisioning) run green with temporary test accounts; parity fixes |
 | 10 | Dec 24–25 | **Cut-over** | Rehearsal, then cut-over: freeze, final import, stop the old panel daemon, switch base URLs, e2e suites, monitoring. Rollback ready until Dec 28 |
 
@@ -30,7 +30,7 @@ installs on any server, not only xosting.net.
 | Day 3 ✅ | Platform-specific functions moved behind an extension (`internal/ext/xosting`); core has no company-specific names; servers without disk quotas supported (`ANVIS_QUOTA_MOUNT=off`) |
 | Day 4 | `deploy/install.sh`: system checks, stack install, binaries, units; tested in a clean AlmaLinux 9 container/VM |
 | Day 5 | Load-test tool + benchmarks; first published numbers ([SCALING.md](SCALING.md)) |
-| Day 7–8 | Setup wizard in the UI (admin, TOTP, server name, name servers, first plan) |
+| Day 8 ✅ | Setup wizard in the UI (admin, TOTP, server name, name servers, first plan) |
 | Day 9 | `anvisctl update/backup/restore`; signed releases built by CI |
 | After cut-over | PostgreSQL driver + replicas, multi-node agent over mTLS, Ubuntu/Debian support |
 
