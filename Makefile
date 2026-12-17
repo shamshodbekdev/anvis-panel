@@ -1,6 +1,6 @@
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X main.version=$(VERSION)
-GO_IMAGE := golang:1.27
+GO_IMAGE := mirror.gcr.io/library/golang:1.27
 
 .PHONY: shadow e2e agent-dns-it ui-it qr-it ci-local agent-files-it agent-cron-it agent-render-check agent-web-it agent-mail-it test build run fmt docker-test clean
 
@@ -11,6 +11,7 @@ test:
 
 build:
 	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o .bin/anvisd ./cmd/anvisd
+	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o .bin/anvisctl ./cmd/anvisctl
 
 run: build
 	ANVIS_LISTEN=127.0.0.1:1600 ANVIS_LOG_LEVEL=debug ./.bin/anvisd
