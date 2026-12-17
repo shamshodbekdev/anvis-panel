@@ -9,6 +9,7 @@ cd "$(dirname "$0")/../.."
 # Test what is committed, as CI does: a copy of HEAD, without uncommitted changes.
 if [ -z "${CI_LOCAL_TREE:-}" ]; then
   tree=$(mktemp -d /tmp/anvis-ci-XXXXXX)
+  chmod 755 "$tree" # the tests run as an ordinary user
   trap 'rm -rf "$tree"' EXIT
   git archive HEAD | tar -x -C "$tree"
   # the archive dates files to the commit: newer dates make cargo rebuild the agent
@@ -34,8 +35,11 @@ go_job() {
   docker run --rm -v "$PWD":/src -v anvis-gomod:/go/pkg/mod -w /src -e GOCACHE=/tmp/gocache \
     -e GOFLAGS=-buildvcs=false "$GO_IMAGE" sh -ec '
       test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
-      go vet ./...
-      go test -race -count=1 ./...
+      go mod download
+      # CI runs vet and the tests as an ordinary user: so do they here
+      mkdir -p /tmp/gocache && chown 65534:65534 /tmp/gocache
+      setpriv --reuid=65534 --regid=65534 --clear-groups -- env HOME=/tmp go vet ./...
+      setpriv --reuid=65534 --regid=65534 --clear-groups -- env HOME=/tmp go test -race -count=1 ./...
       CGO_ENABLED=0 go build -trimpath -o /tmp/anvisd ./cmd/anvisd'
   step "go: ACME client against Pebble"
   deploy/tools/acme-it.sh
@@ -53,7 +57,10 @@ agent_job() {
   docker run --rm -v "$PWD/agent":/src -v "$TARGET":/src/target -w /src -v anvis-cargo:/usr/local/cargo/registry "$RUST_IMAGE" sh -ec '
     cargo fmt --check
     cargo clippy --all-targets -- -D warnings
-    cargo test -q
+    # CI runs the unit tests as an ordinary user: so do they here
+    exe=$(cargo test --no-run 2>&1 | sed -n "s/.*Executable unittests src\/main.rs (\(.*\))/\1/p")
+    test -n "$exe"
+    setpriv --reuid=65534 --regid=65534 --clear-groups -- "$exe" -q
     cargo build -q --release --target x86_64-unknown-linux-musl'
   local bin="$TARGET/x86_64-unknown-linux-musl/release/anvis-agent"
   step "agent: integration"
