@@ -31,6 +31,7 @@ pub struct Config {
     pub mail: crate::mail::MailConfig,
     pub ftp: crate::ftp::FtpConfig,
     pub db: crate::db::DbConfig,
+    pub dns: crate::dns::DnsConfig,
     pub cron: crate::cron::CronConfig,
     pub files: crate::files::FileConfig,
 }
@@ -84,6 +85,7 @@ impl Default for Config {
             mail: crate::mail::MailConfig::default(),
             ftp: crate::ftp::FtpConfig::default(),
             db: crate::db::DbConfig::default(),
+            dns: crate::dns::DnsConfig::default(),
             cron: crate::cron::CronConfig::default(),
             files: crate::files::FileConfig::default(),
         }
@@ -151,6 +153,11 @@ impl<S: Sys> Ops<S> {
             "db.sizes" => self.db_sizes(args(a)?),
             "db.session.open" => self.db_session_open(args(a)?),
             "db.session.sweep" => self.db_session_sweep(args(a)?),
+            "dns.zone.get" => self.dns_zone_get(args(a)?),
+            "dns.zone.create" => self.dns_zone_create(args(a)?),
+            "dns.zone.remove" => self.dns_zone_remove(args(a)?),
+            "dns.record.set" => self.dns_record_set(args(a)?),
+            "dns.record.delete" => self.dns_record_delete(args(a)?),
             op if op.starts_with("file.") => self.file_op(&op[5..], a),
             "cron.set" => self.cron_set(args(a)?),
             "cron.remove" => self.cron_remove(args(a)?),

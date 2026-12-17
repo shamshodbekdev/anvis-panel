@@ -172,7 +172,7 @@ fn grant_pattern(db: &str) -> String {
 
 impl<S: Sys> Ops<S> {
     /// Runs SQL (statements on stdin, never in argv) and returns the rows, tab-separated.
-    fn sql(&self, statements: &str) -> Result<Vec<Vec<String>>, OpError> {
+    pub(crate) fn sql(&self, statements: &str) -> Result<Vec<Vec<String>>, OpError> {
         let c = &self.cfg.db;
         let defaults = format!("--defaults-file={}", c.defaults_file);
         let out = self.sys.run(

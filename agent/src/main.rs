@@ -7,6 +7,7 @@
 
 mod cron;
 mod db;
+mod dns;
 mod files;
 mod ftp;
 mod mail;
@@ -62,6 +63,7 @@ fn main() {
             "--no-apache" => web.apache = None,
             "--web-group" => cfg.web_group = val(),
             "--web-user" => cfg.web_user = val(),
+            "--dns-database" => cfg.dns.database = val(),
             "--max-in-flight" => max_in_flight = num(&val()) as usize,
             "--version" => {
                 println!("anvis-agent {}", env!("CARGO_PKG_VERSION"));

@@ -2558,3 +2558,213 @@ fn file_download_and_upload_through_the_spool() {
         );
     }
 }
+
+// ---- DNS (PowerDNS) -------------------------------------------------------------
+
+#[test]
+fn dns_names() {
+    use crate::dns::{valid_record_name, valid_zone};
+    for z in ["a.uz", "xn--80ak6aa92e.com", "sub.example.co.uz"] {
+        assert!(valid_zone(z), "{z}");
+    }
+    for z in [
+        "uz",
+        "A.uz",
+        "a..uz",
+        "-a.uz",
+        "a.uz.",
+        "a_b.uz",
+        "a.uz;drop",
+        "a uz.uz",
+        "",
+    ] {
+        assert!(!valid_zone(z), "{z}");
+    }
+    for n in [
+        "a.uz",
+        "www.a.uz",
+        "_dmarc.a.uz",
+        "mail._domainkey.a.uz",
+        "*.a.uz",
+        "x.y.a.uz",
+    ] {
+        assert!(valid_record_name("a.uz", n), "{n}");
+    }
+    for n in [
+        "b.uz",
+        "aa.uz",
+        "www.b.uz",
+        "x.*.a.uz",
+        "www.a.uz.",
+        ".a.uz",
+        "a'.a.uz",
+    ] {
+        assert!(!valid_record_name("a.uz", n), "{n}");
+    }
+}
+
+#[test]
+fn dns_record_values() {
+    use crate::dns::{Record, check_record};
+    let r = |t: &str, c: &str| Record {
+        name: "www.a.uz".into(),
+        rtype: t.into(),
+        content: c.into(),
+        ttl: 3600,
+        prio: 0,
+    };
+    for (t, c) in [
+        ("A", "203.0.113.7"),
+        ("AAAA", "2001:db8::1"),
+        ("CNAME", "a.uz"),
+        ("MX", "mail.a.uz"),
+        ("TXT", "\"v=spf1 a mx ~all\""),
+        ("NS", "ns1.example.net"),
+        ("SRV", "5 5060 sip.a.uz"),
+        ("CAA", "0 issue \"letsencrypt.org\""),
+    ] {
+        assert!(check_record("a.uz", &r(t, c)).is_ok(), "{t} {c}");
+    }
+    for (t, c) in [
+        ("A", "203.0.113.700"),
+        ("A", "a.uz"),
+        ("AAAA", "203.0.113.7"),
+        ("CNAME", "not a host"),
+        ("TXT", "unquoted"),
+        ("TXT", "\"line\nbreak\""),
+        ("TXT", "\"tab\there\""),
+        ("SOA", "a b 1 2 3 4 5"),
+        ("PTR", "a.uz"),
+        ("SRV", "5 sip.a.uz"),
+        ("CAA", "0 evil \"x\""),
+    ] {
+        assert_eq!(
+            check_record("a.uz", &r(t, c)).unwrap_err().code,
+            Code::Invalid,
+            "{t} {c:?}"
+        );
+    }
+    let mut ttl = r("A", "203.0.113.7");
+    ttl.ttl = 5;
+    assert!(check_record("a.uz", &ttl).is_err());
+    let mut apex = r("CNAME", "b.uz");
+    apex.name = "a.uz".into();
+    assert!(check_record("a.uz", &apex).is_err(), "a CNAME at the apex");
+}
+
+#[test]
+fn dns_zone_create_writes_one_transaction() {
+    let t = setup();
+    // no zone yet: the id lookup answers nothing
+    t.call(
+        "dns.zone.create",
+        json!({"zone": "a.uz", "primary": "ns1.example.net", "hostmaster": "hostmaster.a.uz",
+               "serial": 2026121701, "records": [
+                   {"name": "a.uz", "type": "A", "content": "203.0.113.7"},
+                   {"name": "a.uz", "type": "TXT", "content": "\"it's\""}]}),
+    )
+    .unwrap();
+    let sql = t.ops.sys.st().sql.clone();
+    let last = sql.last().unwrap();
+    assert!(last.starts_with("USE `powerdns`;\nSTART TRANSACTION;\nINSERT INTO domains (name, type) VALUES ('a.uz', 'NATIVE');"), "{last}");
+    assert!(last.contains("VALUES (@d, 'a.uz', 'SOA', 'ns1.example.net hostmaster.a.uz 2026121701 10800 3600 604800 3600', 3600"), "{last}");
+    assert!(last.contains("'\"it\\'s\"'"), "quotes escaped: {last}");
+    assert!(last.ends_with("COMMIT;\n"));
+    // an existing zone is not made again
+    t.sql_reply("SELECT id FROM domains WHERE name = 'a.uz'", "7\n");
+    assert_eq!(
+        t.code(
+            "dns.zone.create",
+            json!({"zone": "a.uz", "primary": "ns1.example.net",
+               "hostmaster": "hostmaster.a.uz", "serial": 1})
+        ),
+        Code::Exists
+    );
+}
+
+#[test]
+fn dns_record_changes_stay_in_their_zone() {
+    let t = setup();
+    assert_eq!(
+        t.code("dns.record.set", json!({"zone": "a.uz", "record": {"name": "www.a.uz", "type": "A", "content": "203.0.113.7"}})),
+        Code::NotFound,
+        "no zone"
+    );
+    t.sql_reply("SELECT id FROM domains WHERE name = 'a.uz'", "7\n");
+    t.sql_reply(
+        "type = 'SOA' LIMIT 1",
+        "70\tns1.example.net hostmaster.a.uz 2026121701 10800 3600 604800 3600\n",
+    );
+    t.sql_reply("SELECT LAST_INSERT_ID()", "71\n");
+    // a name of another zone, through this one
+    assert_eq!(
+        t.code("dns.record.set", json!({"zone": "a.uz", "record": {"name": "www.b.uz", "type": "A", "content": "203.0.113.7"}})),
+        Code::Invalid
+    );
+    let r = t
+        .call("dns.record.set", json!({"zone": "a.uz", "record": {"name": "www.a.uz", "type": "A", "content": "203.0.113.7"}}))
+        .unwrap();
+    assert_eq!(r["id"], json!(71));
+    let last = t.ops.sys.st().sql.last().unwrap().clone();
+    assert!(
+        last.contains("VALUES (7, 'www.a.uz', 'A', '203.0.113.7', 3600, 0, 0, 1);"),
+        "{last}"
+    );
+    assert!(last.contains("UPDATE records SET content = 'ns1.example.net hostmaster.a.uz 2026121702 10800 3600 604800 3600' WHERE id = 70;"), "serial: {last}");
+    // an update names its zone in the WHERE clause and never touches the SOA
+    t.sql_reply("WHERE id = 71 AND domain_id = 7 AND type <> 'SOA';", "71\n");
+    t.call("dns.record.set", json!({"zone": "a.uz", "id": 71, "record": {"name": "www.a.uz", "type": "A", "content": "203.0.113.8"}}))
+        .unwrap();
+    let last = t.ops.sys.st().sql.last().unwrap().clone();
+    assert!(
+        last.contains("WHERE id = 71 AND domain_id = 7 AND type <> 'SOA'"),
+        "{last}"
+    );
+    // a record of another zone: refused before anything is written
+    assert_eq!(
+        t.code("dns.record.set", json!({"zone": "a.uz", "id": 99, "record": {"name": "www.a.uz", "type": "A", "content": "203.0.113.8"}})),
+        Code::NotFound
+    );
+    assert_eq!(
+        t.code("dns.record.delete", json!({"zone": "a.uz", "id": 99})),
+        Code::NotFound
+    );
+}
+
+#[test]
+fn dns_cname_stands_alone() {
+    let t = setup();
+    t.sql_reply("SELECT id FROM domains WHERE name = 'a.uz'", "7\n");
+    t.sql_reply("AND name = 'www.a.uz' AND type IS NOT NULL", "71\tA\n");
+    assert_eq!(
+        t.code("dns.record.set", json!({"zone": "a.uz", "record": {"name": "www.a.uz", "type": "CNAME", "content": "a.uz"}})),
+        Code::Exists
+    );
+    // the A record itself may become a CNAME
+    t.sql_reply("WHERE id = 71 AND domain_id = 7 AND type <> 'SOA';", "71\n");
+    t.call("dns.record.set", json!({"zone": "a.uz", "id": 71, "record": {"name": "www.a.uz", "type": "CNAME", "content": "a.uz"}}))
+        .unwrap();
+}
+
+#[test]
+fn dns_zone_remove() {
+    let t = setup();
+    assert_eq!(
+        t.call("dns.zone.remove", json!({"zone": "a.uz"})).unwrap()["removed"],
+        json!(false)
+    );
+    t.sql_reply("SELECT id FROM domains WHERE name = 'a.uz'", "7\n");
+    assert_eq!(
+        t.call("dns.zone.remove", json!({"zone": "a.uz"})).unwrap()["removed"],
+        json!(true)
+    );
+    let last = t.ops.sys.st().sql.last().unwrap().clone();
+    assert!(
+        last.contains("DELETE FROM records WHERE domain_id = 7;")
+            && last.contains("DELETE FROM domains WHERE id = 7;")
+    );
+    assert_eq!(
+        t.code("dns.zone.remove", json!({"zone": "a.uz'; DROP"})),
+        Code::Invalid
+    );
+}
