@@ -80,7 +80,7 @@ func (f *Funcs) domainEdit(ctx context.Context, c *ispmgr.Call) (doc *ispmgr.Doc
 	}
 	if !c.Req.Submit {
 		return ispmgr.Form("domain.edit", ispmgr.Field{Key: "name"}, ispmgr.Field{Key: "ip", Val: s(f.SiteIP)},
-			ispmgr.Field{Key: "ns", Val: s(strings.Join(f.DNS.NameServers, " "))}), nil
+			ispmgr.Field{Key: "ns", Val: s(strings.Join(f.nameServers(ctx), " "))}), nil
 	}
 	p := c.Req.Params
 	zone, _, ok := siteName(p.Get("name"), false)
@@ -88,7 +88,8 @@ func (f *Funcs) domainEdit(ctx context.Context, c *ispmgr.Call) (doc *ispmgr.Doc
 	if !ok {
 		return nil, ispmgr.ErrValueAs("name", "Domain", p.Get("name"), "")
 	}
-	if len(f.DNS.NameServers) == 0 {
+	nameServers := f.nameServers(ctx)
+	if len(nameServers) == 0 {
 		return nil, &ispmgr.Error{Type: ispmgr.TypeError, Object: "dns", Msg: "This server has no name servers configured"}
 	}
 	acc, err := f.siteOwner(ctx, c)
@@ -121,7 +122,7 @@ func (f *Funcs) domainEdit(ctx context.Context, c *ispmgr.Call) (doc *ispmgr.Doc
 	}
 	// the node first; the store follows once the zone is served
 	serial := uint32(atoi(time.Now().UTC().Format("20060102")+"01") % (1 << 32))
-	if err := da.CreateDNSZone(ctx, zone, f.DNS.NameServers[0], "hostmaster."+zone, serial, zoneTemplate(zone, ip, f.DNS.NameServers)); err != nil {
+	if err := da.CreateDNSZone(ctx, zone, nameServers[0], "hostmaster."+zone, serial, zoneTemplate(zone, ip, nameServers)); err != nil {
 		return nil, agentError(err, "name", zone)
 	}
 	if err := f.Store.CreateDNSDomain(ctx, store.DNSDomain{Name: zone, Account: acc.Name}); err != nil {

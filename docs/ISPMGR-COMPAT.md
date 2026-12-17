@@ -71,6 +71,7 @@ Legend: **H** = hosting-service, **M** = mobile panel. `su` = called with `su=<a
 | `preset.edit` | H | form | the preset's `limit_*` values; error `missed` when absent |
 | `preset.edit` + `sok=ok` | H | submit | AnvisPanel: without `elid` makes a preset (`name`, `level` 16 or 24, `limit_*`); with `elid` changes the `limit_*` sent (empty = unlimited) and `comment`. Counts must be whole numbers, switches `on`/`off`. Accounts keep their limits until moved to the preset again. Errors `exists/preset`, `value/<field>` |
 | `preset.delete` | H | submit | AnvisPanel: `elid`; refused with `value/elid` while an account uses the preset |
+| `setup` | H | form/submit | AnvisPanel, administrators signed in as themselves: the first-run checklist (`name`, `ns`, `site_ip`, `step_name`, `step_ns`, `step_plan`, `step_totp`, `done`); submit `ns` (two to six host names; replaces `ANVIS_DNS_NS` for new zones) and `done=on/off` |
 | `userstat` | M (su) | form | the account's usage counters |
 
 ### Sites and certificates
