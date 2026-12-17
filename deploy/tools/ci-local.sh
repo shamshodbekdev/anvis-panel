@@ -80,6 +80,10 @@ agent_job() {
     dnf -q -y install epel-release dnf-plugins-core >/dev/null 2>&1 && dnf config-manager --set-enabled crb &&
     dnf -q -y install --allowerasing python3 procps-ng util-linux openssl curl mysql-server dovecot exim proftpd libcap >/dev/null 2>&1 &&
     setcap -r /usr/libexec/mysqld && python3 /mit.py'
+  step "agent: DNS"
+  docker run --rm -v "$bin":/usr/sbin/anvis-agent:ro -v "$PWD/agent/tests/dns_it.py":/dit.py:ro "$ROCKY" sh -c '
+    dnf -q -y install epel-release >/dev/null 2>&1 && dnf -q -y install python3 procps-ng mysql-server pdns bind-utils libcap >/dev/null 2>&1 &&
+    dnf -q -y --setopt=tsflags= install pdns-backend-mysql >/dev/null 2>&1 && setcap -r /usr/libexec/mysqld && python3 /dit.py'
   step "agent: cron"
   docker run --rm -v "$bin":/usr/sbin/anvis-agent:ro -v "$PWD/agent/tests/cron_it.py":/cit.py:ro "$ROCKY" sh -c '
     dnf -q -y install python3 cronie procps-ng util-linux >/dev/null 2>&1 && python3 /cit.py'

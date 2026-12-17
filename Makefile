@@ -2,7 +2,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X main.version=$(VERSION)
 GO_IMAGE := golang:1.27
 
-.PHONY: ui-it qr-it ci-local agent-files-it agent-cron-it agent-render-check agent-web-it agent-mail-it test build run fmt docker-test clean
+.PHONY: agent-dns-it ui-it qr-it ci-local agent-files-it agent-cron-it agent-render-check agent-web-it agent-mail-it test build run fmt docker-test clean
 
 test:
 	@test -z "$$(gofmt -l .)" || { echo "gofmt needed:"; gofmt -l .; exit 1; }
@@ -52,6 +52,12 @@ agent-mail-it: agent-build ## mail, FTP and MySQL operations with real exim, Dov
 	  -v $(CURDIR)/agent/tests/mail_it.py:/mit.py:ro rockylinux:9 sh -c '\
 	  dnf -q -y install epel-release dnf-plugins-core >/dev/null 2>&1 && dnf config-manager --set-enabled crb && dnf -q -y install --allowerasing python3 procps-ng util-linux openssl curl \
 	    mysql-server dovecot exim proftpd libcap >/dev/null 2>&1 && setcap -r /usr/libexec/mysqld && python3 /mit.py'
+
+agent-dns-it: agent-build ## DNS zones with the real PowerDNS (gmysql) and MySQL 8, answers checked with dig, as root, in a Rocky Linux 9 container
+	docker run --rm -v $(CURDIR)/$(AGENT_BIN):/usr/sbin/anvis-agent:ro \
+	  -v $(CURDIR)/agent/tests/dns_it.py:/dit.py:ro mirror.gcr.io/library/rockylinux:9 sh -c '\
+	  dnf -q -y install epel-release >/dev/null 2>&1 && dnf -q -y install python3 procps-ng mysql-server pdns bind-utils libcap >/dev/null 2>&1 && \
+	  dnf -q -y --setopt=tsflags= install pdns-backend-mysql >/dev/null 2>&1 && setcap -r /usr/libexec/mysqld && python3 /dit.py'
 
 agent-cron-it: agent-build ## cron jobs with the real cronie (crontab -T, crond), as root, in a Rocky Linux 9 container
 	docker run --rm -v $(CURDIR)/$(AGENT_BIN):/usr/sbin/anvis-agent:ro \

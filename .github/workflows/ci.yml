@@ -87,6 +87,13 @@ jobs:
             dnf -q -y install epel-release dnf-plugins-core >/dev/null 2>&1 && dnf config-manager --set-enabled crb &&
             dnf -q -y install --allowerasing python3 procps-ng util-linux openssl curl mysql-server dovecot exim proftpd libcap >/dev/null 2>&1 &&
             setcap -r /usr/libexec/mysqld && python3 /mit.py'
+      - name: DNS with the real PowerDNS and MySQL 8 (root, Rocky Linux 9)
+        working-directory: .
+        run: |
+          docker run --rm -v $PWD/agent/target/x86_64-unknown-linux-musl/release/anvis-agent:/usr/sbin/anvis-agent:ro \
+            -v $PWD/agent/tests/dns_it.py:/dit.py:ro mirror.gcr.io/library/rockylinux:9 sh -c '
+            dnf -q -y install epel-release >/dev/null 2>&1 && dnf -q -y install python3 procps-ng mysql-server pdns bind-utils libcap >/dev/null 2>&1 &&
+            dnf -q -y --setopt=tsflags= install pdns-backend-mysql >/dev/null 2>&1 && setcap -r /usr/libexec/mysqld && python3 /dit.py'
       - name: cron with the real cronie (root, Rocky Linux 9)
         working-directory: .
         run: |
