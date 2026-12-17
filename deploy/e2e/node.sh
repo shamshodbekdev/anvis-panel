@@ -30,10 +30,15 @@ echo 'IncludeOptional conf/vhosts/*/*.conf' > /etc/httpd/conf.d/zz-anvis.conf
 mkdir -p /var/lib/anvis/acme-challenge
 printf 'location ^~ /.well-known/acme-challenge/ {\n\talias /var/lib/anvis/acme-challenge/;\n}\n' > /etc/nginx/vhosts-includes/letsencrypt.conf
 nginx && httpd
+# extra setup of a run that needs more on the node, before the panel starts (deploy/shadow)
+if [ -f /node-extra.sh ]; then bash /node-extra.sh; fi
 mkdir -p /run/anvis /var/www /var/lib/anvis; chown root:anvis /run/anvis; chmod 750 /run/anvis
 chown anvis /var/lib/anvis /var/lib/anvis/acme-challenge; chmod 755 /var/lib/anvis /var/lib/anvis/acme-challenge
+# SITE_IP=auto: sites listen on the container's own address, the one their names resolve to
+# on the test network (the shadow run checks DNS before ordering certificates)
+[ "${SITE_IP:-}" = auto ] && SITE_IP=$(hostname -I | awk '{print $1}')
 /usr/sbin/anvis-agent --allow-uid $(id -u anvis) --socket-gid $(id -g anvis) \
-  --default-ip 0.0.0.0 --backend-ip 127.0.0.1 2>/var/log/agent.log &
+  --default-ip "${SITE_IP:-0.0.0.0}" --backend-ip 127.0.0.1 2>/var/log/agent.log &
 sleep 0.3
 echo "$STAFF_PW" | runuser -u anvis -- /usr/sbin/anvisd staff set billing -db /var/lib/anvis/anvis.db >/dev/null
 python3 - <<'PY'
@@ -50,5 +55,5 @@ db.commit()
 PY
 ANVIS_DB=/var/lib/anvis/anvis.db ANVIS_AGENT_SOCKET=/run/anvis/agent.sock ANVIS_QUOTA_MOUNT=off \
 ANVIS_ACME_DIRECTORY=https://pebble:14000/dir ANVIS_ACME_INSECURE=1 ANVIS_ACME_EMAIL=admin@e2e-site.uz \
-ANVIS_DNS_NS=ns1.e2e-host.uz,ns2.e2e-host.uz ANVIS_LISTEN=0.0.0.0:1600 ANVIS_ALLOW_PUBLIC_LISTEN=1 runuser -u anvis -- /usr/sbin/anvisd >/var/log/anvisd.log 2>&1 &
+ANVIS_DNS_NS=ns1.e2e-host.uz,ns2.e2e-host.uz ANVIS_SITE_IP="${SITE_IP:-}" ANVIS_LISTEN=0.0.0.0:1600 ANVIS_ALLOW_PUBLIC_LISTEN=1 runuser -u anvis -- /usr/sbin/anvisd >/var/log/anvisd.log 2>&1 &
 sleep 1; touch /ready; sleep infinity
