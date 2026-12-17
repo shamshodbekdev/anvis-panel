@@ -417,3 +417,17 @@ are kept for a week. Nothing is limited yet (docs/ANVISGUARD.md, rollout step 1)
 |---|---|---|
 | `anvisguard` | administrator (every hosting account), reseller (its clients) | rows: `name`, `owner`, `preset`, `active`, now: `cpu`, `mem_mb`, `procs`, `io_kbs`, `over_now`, `sampled_at`; the last day's peaks: `cpu_max`, `mem_max`, `procs_max`, `io_max`, `minutes` sampled, `over_minutes` (above a limit); the plan: `limit_cl_cpu`, `limit_cl_pmem`, `limit_cl_nproc`, `limit_cl_io`; `enforce`: the slice and pool settings enforcement would set (`CPUQuota=50%; MemoryMax=512M; …`). The list carries `mode=observe` |
 | `anvisguard.history` | the account; staff or its reseller with `elid` | `hours` (default 24, at most 168): rows `at` (unix seconds), `cpu`, `mem_mb`, `procs`, `io_kbs`, `over`; the plan's limits as fields |
+
+### Branding (milestone 8)
+
+The server's look and each reseller's (white label). Before sign-in the pages read
+`GET /brand.json` — `name`, `color`, `logo` (a URL or "") — chosen by the name the panel
+was opened at: a reseller's domain gives its brand, any other name the server's.
+`GET /brand/logo?o=<owner>` serves the logo as stored (PNG, JPEG or WebP only: never SVG,
+which can carry scripts), with `nosniff` and a sandboxing policy. Putting a reseller's
+domain in DNS and getting its certificate is the host's job.
+
+| Function | Who | Notes |
+|---|---|---|
+| `branding` | anyone signed in | the caller's look: a reseller's own, a reseller's client's that reseller's, else the server's; fields `owner`, `name`, `color`, `domain`, `logo`, `editable` (what the caller may edit: `server`, its own name, or ""). Staff with `elid=<reseller>` read a reseller's |
+| `branding.edit` | staff (the server's; a reseller's with `elid`), a reseller (its own) | `name` (up to 40 characters), `color` (`#rrggbb` or ""), `domain` (resellers only; one per reseller: `exists/domain`), `logo` as a multipart file (at most 256 KiB), `logo_delete=on`. Deleting a reseller deletes its brand |

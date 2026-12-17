@@ -342,6 +342,9 @@ func (f *Funcs) resellerDelete(ctx context.Context, c *ispmgr.Call) (*ispmgr.Doc
 			}
 		}
 		_, err = f.Store.DeleteAccount(ctx, n)
+		if err == nil {
+			err = f.Store.DeleteBrand(ctx, n)
+		}
 		f.Creds.Forget("account", n)
 		_ = f.Store.DeleteSessionsOf(ctx, n)
 		f.audit(ctx, c, "reseller.delete", n, map[string]string{"clients": strconv.Itoa(len(clients))}, err)

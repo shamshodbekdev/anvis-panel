@@ -182,6 +182,9 @@ func newMux(log *slog.Logger, st *store.Store, php *ispfuncs.PHPInventory, opts 
 	// the previous panel's phpMyAdmin sign-in (the mobile panel's database page)
 	mux.Handle("/mancgi/dbadmin", &ispfuncs.DBAdmin{Funcs: funcs, PMAURL: o.pmaURL, Log: log.With("component", "dbadmin")})
 	mux.Handle("/", ui.Handler()) // the panel's own pages
+	brand := &ispfuncs.BrandHTTP{Store: st}
+	mux.Handle("GET /brand.json", brand)
+	mux.Handle("GET /brand/logo", brand)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")

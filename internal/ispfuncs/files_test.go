@@ -131,9 +131,15 @@ func TestFileManagerChecks(t *testing.T) {
 // upload sends a file as a browser does: the fields, then the file.
 func upload(t *testing.T, e *writeEnv, auth string, fields url.Values, name string, data []byte) doc {
 	t.Helper()
+	return uploadTo(t, e, auth, "file.upload", fields, name, data)
+}
+
+// uploadTo sends a multipart request with a file to any function.
+func uploadTo(t *testing.T, e *writeEnv, auth, fn string, fields url.Values, name string, data []byte) doc {
+	t.Helper()
 	var b bytes.Buffer
 	mw := multipart.NewWriter(&b)
-	_ = mw.WriteField("func", "file.upload")
+	_ = mw.WriteField("func", fn)
 	_ = mw.WriteField("out", "json")
 	_ = mw.WriteField("authinfo", auth)
 	for k, vs := range fields {
@@ -141,7 +147,11 @@ func upload(t *testing.T, e *writeEnv, auth string, fields url.Values, name stri
 			_ = mw.WriteField(k, v)
 		}
 	}
-	fw, _ := mw.CreateFormFile("file", name)
+	field := "file"
+	if fn == "branding.edit" {
+		field = "logo"
+	}
+	fw, _ := mw.CreateFormFile(field, name)
 	_, _ = fw.Write(data)
 	_ = mw.Close()
 	r := httptest.NewRequest(http.MethodPost, "/ispmgr", &b)

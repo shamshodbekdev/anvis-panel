@@ -55,6 +55,7 @@ func (f *Funcs) Register(srv *ispmgr.Server) {
 	f.registerResellers(srv)
 	f.registerDNS(srv)
 	f.registerGuard(srv)
+	f.registerBranding(srv)
 	f.registerMail(srv)
 	f.registerFTP(srv)
 	f.registerDB(srv)
