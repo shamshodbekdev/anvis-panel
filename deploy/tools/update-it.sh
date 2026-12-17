@@ -12,7 +12,9 @@ cd "$(dirname "$0")/../.."
 ROCKY=${ROCKY_IMAGE:-mirror.gcr.io/library/rockylinux:9}
 GO_IMAGE=${GO_IMAGE:-mirror.gcr.io/library/golang:1.27}
 AGENT_BIN=${AGENT_BIN:-$PWD/agent/target/x86_64-unknown-linux-musl/release/anvis-agent}
-work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+work=$(mktemp -d)
+# the containers write as root: remove their files the same way (CI runs as an ordinary user)
+trap 'docker run --rm -v "$work":/w "$ROCKY" sh -c "rm -rf /w/*" >/dev/null 2>&1; rm -rf "$work"' EXIT
 # a throw-away release key: only this run trusts it
 seed=$(head -c 32 /dev/urandom | base64)
 docker run --rm -v "$PWD":/src -v "$work":/out -v "$AGENT_BIN":/agent:ro -v anvis-gomod:/go/pkg/mod -w /src \
