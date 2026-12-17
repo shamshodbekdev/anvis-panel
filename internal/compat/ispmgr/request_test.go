@@ -1,6 +1,9 @@
 package ispmgr
 
 import (
+	"bytes"
+	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -125,5 +128,54 @@ func TestRedactedHidesSecrets(t *testing.T) {
 		if strings.Contains(v, "hunter2") || strings.Contains(v, "pw") && v != "***" {
 			t.Fatalf("secret leaked: %v", red)
 		}
+	}
+}
+
+func multipartPost(t *testing.T, fields [][2]string, file string, data []byte) *http.Request {
+	t.Helper()
+	var b bytes.Buffer
+	mw := multipart.NewWriter(&b)
+	for _, f := range fields {
+		_ = mw.WriteField(f[0], f[1])
+	}
+	if file != "" {
+		fw, _ := mw.CreateFormFile("file", file)
+		_, _ = fw.Write(data)
+	}
+	_ = mw.Close()
+	r := httptest.NewRequest(http.MethodPost, "/ispmgr?out=json", &b)
+	r.Header.Set("Content-Type", mw.FormDataContentType())
+	return r
+}
+
+// An upload: the fields before the file are parsed, the file is left for the function
+// to read (after the caller is signed in).
+func TestParseMultipartUpload(t *testing.T) {
+	r := multipartPost(t, [][2]string{{"func", "file.upload"}, {"path", "/www"}, {"auth", "k"}}, "a.txt", []byte("hello"))
+	req, perr := parse(t, r)
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	if req.Func != "file.upload" || req.Get("path") != "/www" || req.Out != "json" || req.Upload == nil || req.Upload.Name != "a.txt" {
+		t.Fatalf("%+v", req)
+	}
+	if got, _ := io.ReadAll(req.Upload.Body); string(got) != "hello" {
+		t.Fatalf("%q", got)
+	}
+	// a form sent as multipart, without a file
+	req, perr = parse(t, multipartPost(t, [][2]string{{"func", "user"}}, "", nil))
+	if perr != nil || req.Func != "user" || req.Upload != nil {
+		t.Fatalf("%+v %v", req, perr)
+	}
+	// the fields are capped like a urlencoded form
+	_, perr = parse(t, multipartPost(t, [][2]string{{"func", "user"}, {"x", strings.Repeat("a", MaxBodyBytes+1)}}, "", nil))
+	if perr == nil || perr.Object != "body" {
+		t.Fatalf("big fields: %+v", perr)
+	}
+	r = httptest.NewRequest(http.MethodPost, "/ispmgr", strings.NewReader("garbage"))
+	r.Header.Set("Content-Type", "multipart/form-data; boundary=x")
+	// a body without parts is an empty form: no function, no file
+	if req, perr = parse(t, r); perr != nil || req.Upload != nil || len(req.Params) != 0 {
+		t.Fatalf("garbage: %+v %+v", req, perr)
 	}
 }

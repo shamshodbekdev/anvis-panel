@@ -2,14 +2,27 @@ package ispmgr
 
 import (
 	"errors"
+	"io"
+	"mime"
+	"mime/multipart"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
 )
 
-// MaxBodyBytes caps a request body. Forms are small; uploads use their own endpoint.
+// MaxBodyBytes caps a request body. Forms are small.
 const MaxBodyBytes = 1 << 20
+
+// MaxUploadBytes caps a multipart body (a file upload): the node takes no larger file.
+const MaxUploadBytes = 2<<30 + MaxBodyBytes
+
+// Upload is the file part of a multipart request. Its bytes are not read before the
+// caller is authenticated: the function reads them, once.
+type Upload struct {
+	Name string // the file name the browser sent
+	Body io.Reader
+}
 
 // reserved parameters: protocol machinery, not function parameters
 var reserved = map[string]bool{
@@ -35,6 +48,9 @@ type Request struct {
 	PlID     string // parent element (nested lists)
 	Submit   bool   // sok=ok: submit the form instead of reading it
 	Params   url.Values
+	// Upload is the file of a multipart request (nil otherwise). The form's other
+	// fields must come before it.
+	Upload *Upload
 }
 
 var (
@@ -51,8 +67,27 @@ func ParseRequest(w http.ResponseWriter, r *http.Request) (*Request, *Error) {
 	if r.Method != http.MethodGet && r.Method != http.MethodPost {
 		return nil, &Error{Type: TypeValue, Object: "method", Value: r.Method, Msg: "Use GET or POST"}
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, MaxBodyBytes)
-	if err := r.ParseForm(); err != nil {
+	var upload *Upload
+	if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); r.Method == http.MethodPost && mt == "multipart/form-data" {
+		r.Body = http.MaxBytesReader(w, r.Body, MaxUploadBytes)
+		mr, err := r.MultipartReader()
+		if err != nil {
+			return nil, &Error{Type: TypeValue, Object: "body", Msg: "Malformed request"}
+		}
+		form, up, perr := readMultipart(mr)
+		if perr != nil {
+			return nil, perr
+		}
+		// the query string too, the body winning, as for a urlencoded form
+		r.Form = r.URL.Query()
+		for k, v := range form {
+			r.Form[k] = v
+		}
+		upload = up
+	} else if err := func() error {
+		r.Body = http.MaxBytesReader(w, r.Body, MaxBodyBytes)
+		return r.ParseForm()
+	}(); err != nil {
 		var tooBig *http.MaxBytesError
 		if errors.As(err, &tooBig) {
 			return nil, &Error{Type: TypeValue, Object: "body", Msg: "Request is too large"}
@@ -70,6 +105,7 @@ func ParseRequest(w http.ResponseWriter, r *http.Request) (*Request, *Error) {
 		PlID:    f.Get("plid"),
 		Submit:  f.Get("sok") == "ok",
 		Params:  url.Values{},
+		Upload:  upload,
 	}
 	if req.Func == "" {
 		req.Func = "dashboard" // what the panel opens without a function
@@ -119,4 +155,31 @@ func (r *Request) Redacted() map[string]string {
 		out["su"] = r.SU
 	}
 	return out
+}
+
+// readMultipart reads the fields of a multipart body up to its first file part, which
+// it leaves unread. The fields together are at most MaxBodyBytes.
+func readMultipart(mr *multipart.Reader) (url.Values, *Upload, *Error) {
+	form := url.Values{}
+	left := int64(MaxBodyBytes)
+	for {
+		p, err := mr.NextPart()
+		if errors.Is(err, io.EOF) {
+			return form, nil, nil
+		}
+		if err != nil {
+			return nil, nil, &Error{Type: TypeValue, Object: "body", Msg: "Malformed request"}
+		}
+		if p.FileName() != "" {
+			return form, &Upload{Name: p.FileName(), Body: p}, nil
+		}
+		b, err := io.ReadAll(io.LimitReader(p, left+1))
+		if err != nil {
+			return nil, nil, &Error{Type: TypeValue, Object: "body", Msg: "Malformed request"}
+		}
+		if left -= int64(len(b)); left < 0 {
+			return nil, nil, &Error{Type: TypeValue, Object: "body", Msg: "Request is too large"}
+		}
+		form.Add(p.FormName(), string(b))
+	}
 }
