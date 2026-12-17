@@ -6,6 +6,7 @@ import { loadBrand, loadPublicBrand } from "./brand.js";
 import "./views/login.js";
 import "./views/dashboard.js";
 import "./views/users.js";
+import "./views/presets.js";
 import "./views/sites.js";
 import "./views/ssl.js";
 import "./views/mail.js";

@@ -175,6 +175,7 @@ td.none{text-align:center;color:var(--muted);padding:34px;cursor:default}
   background:color-mix(in srgb,currentColor 12%,transparent)}
 .tag i{width:7px;height:7px;border-radius:50%;background:currentColor}
 .tag.green{color:var(--green)}.tag.red{color:var(--red)}.tag.amber{color:var(--amber)}.tag.blue{color:var(--blue)}.tag.gray{color:var(--gray)}
+.tag.violet{color:var(--violet)}.tag.pink{color:var(--pink)}.tag.cyan{color:var(--cyan)}
 .tag.clip{display:inline-block;max-width:360px;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}
 .with-icon{display:flex;align-items:center;gap:8px;margin-bottom:6px}
 td.mono{white-space:nowrap}

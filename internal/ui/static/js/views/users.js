@@ -18,9 +18,6 @@ const LIMITS = [
   { key: "limit_cl_pmem", label: "RAM (MB)" },
 ];
 
-/** a strong random password (no look-alike characters) */
-
-
 /** limit fields; placeholders show what the plan gives, values what is set */
 function limitFields(current = {}, planned = {}) {
   const fields = LIMITS.map((l) => input(l.label, l.key, {
@@ -168,18 +165,3 @@ async function render(el, ctx) {
 
 page("users", { title: "Foydalanuvchilar", icon: "users", group: "manage", color: "#7c3aed",
   when: () => session.manager() && !session.acting, render });
-
-page("presets", { title: "Tarif shablonlari", icon: "layers", group: "manage", color: "#db2777",
-  when: () => session.manager() && !session.acting,
-  async render(el) {
-    const doc = await api("preset", {}, "");
-    const show = async (name) => {
-      const lim = await presetLimits(name);
-      drawer("Tarif: " + name, [h("dl", { class: "facts" }, LIMITS.map((l) => [h("dt", {}, l.label), h("dd", {}, lim[l.key] && lim[l.key] !== "0" ? lim[l.key] : "∞")]),
-        h("dt", {}, "SSH"), h("dd", {}, lim.limit_shell === "on" ? "ha" : "yo'q")),
-      h("p", { class: "muted" }, "Tariflarni tahrirlash 8-kunda qo'shiladi.")]);
-    };
-    el.append(list({ title: "Tarif shablonlari", rows: rows(doc), onOpen: (r) => show(val(r.name)),
-      columns: [{ label: "Nomi", key: "name", cell: (r) => h("b", {}, val(r.name)) }],
-      actions: [{ label: "Ko'rish", needs: () => true, run: (r) => show(val(r.name)) }] }));
-  } });
