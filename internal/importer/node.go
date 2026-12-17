@@ -2,9 +2,13 @@ package importer
 
 import (
 	"bufio"
+	"errors"
+	"fmt"
 	"io"
+	"io/fs"
 	"strings"
 
+	"github.com/shamshodbekdev/anvis-panel/internal/crontab"
 	"github.com/shamshodbekdev/anvis-panel/internal/store"
 )
 
@@ -136,4 +140,31 @@ func ApplyMySQLGrants(sn *store.Snapshot, r io.Reader) (int, error) {
 		}
 	}
 	return len(sn.DBGrants), nil
+}
+
+// ApplyCrontabs takes each account's jobs from its crontab in cronie's spool
+// (/var/spool/cron/<account>; files of other users are not read). It returns how many
+// jobs it took and how many lines it skipped because the node would refuse them.
+func ApplyCrontabs(sn *store.Snapshot, spool fs.FS) (jobs, skipped int, err error) {
+	for _, a := range sn.Accounts {
+		f, err := spool.Open(a.Name)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return jobs, skipped, err
+		}
+		list, bad, err := crontab.Parse(f)
+		f.Close()
+		if err != nil {
+			return jobs, skipped, fmt.Errorf("%s: %w", a.Name, err)
+		}
+		for _, j := range list {
+			sn.CronJobs = append(sn.CronJobs, store.CronJob{Account: a.Name, Schedule: j.Schedule,
+				Command: j.Command, Description: j.Description, Active: j.Active})
+		}
+		jobs += len(list)
+		skipped += bad
+	}
+	return jobs, skipped, nil
 }

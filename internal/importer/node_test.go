@@ -3,6 +3,7 @@ package importer
 import (
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/shamshodbekdev/anvis-panel/internal/store"
 )
@@ -56,5 +57,25 @@ func TestMySQLGrants(t *testing.T) {
 		if sn.DBGrants[i] != g {
 			t.Errorf("%v", sn.DBGrants)
 		}
+	}
+}
+
+func TestApplyCrontabs(t *testing.T) {
+	sn := &store.Snapshot{Accounts: []store.Account{{Name: "u1"}, {Name: "u2"}, {Name: "u3"}}}
+	spool := fstest.MapFS{
+		"u1":   {Data: []byte("MAILTO=\"\"\n## weekly scan\n0 0 * * 1\tscan /var/www/u1\n#@daily\ttrue\n5/10 * * * *\tbad\n")},
+		"u2":   {Data: []byte("")},
+		"root": {Data: []byte("* * * * *\troot-only\n")}, // not an account: never read
+	}
+	jobs, skipped, err := ApplyCrontabs(sn, spool)
+	if err != nil || jobs != 2 || skipped != 1 {
+		t.Fatal(jobs, skipped, err)
+	}
+	want := []store.CronJob{
+		{Account: "u1", Schedule: "0 0 * * 1", Command: "scan /var/www/u1", Description: "weekly scan", Active: true},
+		{Account: "u1", Schedule: "@daily", Command: "true"},
+	}
+	if len(sn.CronJobs) != 2 || sn.CronJobs[0] != want[0] || sn.CronJobs[1] != want[1] {
+		t.Fatalf("%+v", sn.CronJobs)
 	}
 }
