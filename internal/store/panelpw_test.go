@@ -51,3 +51,31 @@ func TestSetPreset(t *testing.T) {
 		t.Fatalf("%+v %v", p, err)
 	}
 }
+
+func TestDeletePreset(t *testing.T) {
+	ctx := context.Background()
+	st := openTest(t)
+	for _, n := range []string{"used", "free"} {
+		if err := st.SetPreset(ctx, Preset{Name: n, Level: 16, Limits: Limits{}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.CreateAccount(ctx, Account{Name: "pu", Level: 16, Active: true, Preset: "used"}); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := st.PresetUsers(ctx, "used"); err != nil || n != 1 {
+		t.Fatalf("users %d %v", n, err)
+	}
+	if err := st.DeletePreset(ctx, "used"); err != ErrExists {
+		t.Fatalf("in use: %v", err)
+	}
+	if err := st.DeletePreset(ctx, "free"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DeletePreset(ctx, "free"); err != ErrNotFound {
+		t.Fatalf("again: %v", err)
+	}
+	if _, err := st.Preset(ctx, "used"); err != nil {
+		t.Fatal("the used one stays")
+	}
+}

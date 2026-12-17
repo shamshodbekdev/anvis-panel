@@ -318,3 +318,35 @@ func (s *Store) SetPreset(ctx context.Context, p Preset) error {
 		p.Name, p.Level, p.Comment, p.Limits.encode())
 	return err
 }
+
+// DeletePreset removes a preset that no account uses (ErrExists while one does,
+// ErrNotFound when there is none).
+func (s *Store) DeletePreset(ctx context.Context, name string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var users int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM accounts WHERE preset = ?`, name).Scan(&users); err != nil {
+		return err
+	}
+	if users > 0 {
+		return ErrExists
+	}
+	res, err := tx.ExecContext(ctx, `DELETE FROM presets WHERE name = ?`, name)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return tx.Commit()
+}
+
+// PresetUsers counts the accounts on a preset.
+func (s *Store) PresetUsers(ctx context.Context, name string) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM accounts WHERE preset = ?`, name).Scan(&n)
+	return n, err
+}
