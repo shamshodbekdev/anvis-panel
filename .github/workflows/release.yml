@@ -1,0 +1,40 @@
+name: release
+
+# A tag vX.Y.Z builds the release, signs its checksum list with the project's release key
+# (secret ANVIS_RELEASE_KEY), checks the signature with the public key built into anvisctl
+# and publishes the files as the tag's GitHub release. `anvisctl update` installs only what
+# that key signed.
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: toolchain
+        run: rustup toolchain install stable --profile minimal -t x86_64-unknown-linux-musl && sudo apt-get install -y -qq musl-tools
+      - name: agent (static, carrying the release's version)
+        working-directory: agent
+        run: |
+          ANVIS_VERSION="${GITHUB_REF_NAME#v}" cargo build --release --target x86_64-unknown-linux-musl
+          test "$(target/x86_64-unknown-linux-musl/release/anvis-agent --version)" = "anvis-agent ${GITHUB_REF_NAME#v}"
+      - name: build and sign
+        env:
+          ANVIS_RELEASE_KEY: ${{ secrets.ANVIS_RELEASE_KEY }}
+        run: |
+          test -n "$ANVIS_RELEASE_KEY" || { echo "::error::the ANVIS_RELEASE_KEY secret is not set"; exit 1; }
+          deploy/tools/release.sh "${GITHUB_REF_NAME#v}" dist agent/target/x86_64-unknown-linux-musl/release/anvis-agent
+      - name: verify as anvisctl update will
+        run: go run ./cmd/anvisctl release-verify dist
+      - name: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: deploy/tools/publish-release.sh "$GITHUB_REF_NAME" dist

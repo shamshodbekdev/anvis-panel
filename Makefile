@@ -2,7 +2,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X main.version=$(VERSION)
 GO_IMAGE := mirror.gcr.io/library/golang:1.27
 
-.PHONY: shadow e2e agent-dns-it ui-it qr-it ci-local agent-files-it agent-cron-it agent-render-check agent-web-it agent-mail-it test build run fmt docker-test clean
+.PHONY: release shadow e2e agent-dns-it ui-it qr-it ci-local agent-files-it agent-cron-it agent-render-check agent-web-it agent-mail-it test build run fmt docker-test clean
 
 test:
 	@test -z "$$(gofmt -l .)" || { echo "gofmt needed:"; gofmt -l .; exit 1; }
@@ -88,6 +88,10 @@ qr-it: ## the QR codes of two-factor sign-in scan: zbar reads a symbol of every 
 
 acme-it: ## ACME client against Pebble (Let's Encrypt's test CA), real HTTP-01 validation
 	deploy/tools/acme-it.sh
+
+release: agent-build ## a release in dist/ (VERSION=X.Y.Z; signed when ANVIS_RELEASE_KEY is set)
+	docker run --rm -v $(CURDIR):/src -w /src -e ANVIS_RELEASE_KEY -e GOFLAGS=-buildvcs=false $(GO_IMAGE) \
+	  deploy/tools/release.sh $(VERSION) dist agent/target/x86_64-unknown-linux-musl/release/anvis-agent
 
 shadow: agent-build ## shadow run: the hosting service and the mobile panel against a disposable node
 	docker run --rm -v $(CURDIR):/src -w /src -e CGO_ENABLED=0 mirror.gcr.io/library/golang:1.27 go build -trimpath -o .bin/anvisd ./cmd/anvisd
