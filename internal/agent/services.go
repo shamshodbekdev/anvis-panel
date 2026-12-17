@@ -167,3 +167,84 @@ func (c *Client) SetCron(ctx context.Context, account string, jobs []CronJob, su
 func (c *Client) RemoveCron(ctx context.Context, account string) error {
 	return c.Call(ctx, "cron.remove", map[string]any{"account": account}, nil)
 }
+
+// FileEntry is one entry of a directory listing.
+type FileEntry struct {
+	Name   string `json:"name"`
+	Type   string `json:"type"` // dir, file, link, other
+	Size   int64  `json:"size"`
+	Mode   uint32 `json:"mode"`
+	MTime  int64  `json:"mtime"` // unix seconds
+	Target string `json:"target,omitempty"`
+}
+
+// The file manager: every job runs on the node as the account, paths as the panel
+// shows them ("/www/site.uz", inside the account's home).
+
+// ListFiles lists a directory; truncated when it holds more than the node returns.
+func (c *Client) ListFiles(ctx context.Context, account, path string) (items []FileEntry, truncated bool, err error) {
+	var out struct {
+		Items     []FileEntry `json:"items"`
+		Truncated bool        `json:"truncated"`
+	}
+	err = c.Call(ctx, "file.list", map[string]any{"account": account, "path": path}, &out)
+	return out.Items, out.Truncated, err
+}
+
+func (c *Client) MakeDir(ctx context.Context, account, path string) error {
+	return c.Call(ctx, "file.mkdir", map[string]any{"account": account, "path": path}, nil)
+}
+
+// RenameFile moves from to to; it never replaces what is at to.
+func (c *Client) RenameFile(ctx context.Context, account, from, to string) error {
+	return c.Call(ctx, "file.rename", map[string]any{"account": account, "from": from, "to": to}, nil)
+}
+
+// CopyFile copies a file or a whole directory; it never replaces what is at to.
+func (c *Client) CopyFile(ctx context.Context, account, from, to string) error {
+	return c.Call(ctx, "file.copy", map[string]any{"account": account, "from": from, "to": to}, nil)
+}
+
+// Chmod sets the permission bits (at most 0777).
+func (c *Client) Chmod(ctx context.Context, account, path string, mode uint32) error {
+	return c.Call(ctx, "file.chmod", map[string]any{"account": account, "path": path, "mode": mode}, nil)
+}
+
+// DeleteFiles removes files and directories (a link goes, not what it points to).
+func (c *Client) DeleteFiles(ctx context.Context, account string, paths []string) (int, error) {
+	var out struct {
+		Deleted int `json:"deleted"`
+	}
+	err := c.Call(ctx, "file.delete", map[string]any{"account": account, "paths": paths}, &out)
+	return out.Deleted, err
+}
+
+// Zip packs paths into a new .zip file.
+func (c *Client) Zip(ctx context.Context, account string, paths []string, to string) error {
+	return c.Call(ctx, "file.zip", map[string]any{"account": account, "paths": paths, "to": to}, nil)
+}
+
+// Extract unpacks a .zip or .tar(.gz/.bz2/.xz) archive into a directory, never
+// overwriting a file.
+func (c *Client) Extract(ctx context.Context, account, path, to string) error {
+	return c.Call(ctx, "file.extract", map[string]any{"account": account, "path": path, "to": to}, nil)
+}
+
+// Download copies the file into the control plane's spool as spool (a new name) and
+// returns its size.
+func (c *Client) Download(ctx context.Context, account, path, spool string) (int64, error) {
+	var out struct {
+		Size int64 `json:"size"`
+	}
+	err := c.Call(ctx, "file.download", map[string]any{"account": account, "path": path, "spool": spool}, &out)
+	return out.Size, err
+}
+
+// Upload puts the spool's file spool in place of path (at once) and spends it.
+func (c *Client) Upload(ctx context.Context, account, path, spool string) (int64, error) {
+	var out struct {
+		Size int64 `json:"size"`
+	}
+	err := c.Call(ctx, "file.upload", map[string]any{"account": account, "path": path, "spool": spool}, &out)
+	return out.Size, err
+}

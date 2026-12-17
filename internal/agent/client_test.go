@@ -312,3 +312,66 @@ func TestServiceHelpersSendTheOperationsFields(t *testing.T) {
 		t.Error("grant sent as null; the agent wants a list")
 	}
 }
+
+// The file manager's helpers (agent/src/files.rs): exactly the fields each job takes.
+func TestFileHelpersSendTheOperationsFields(t *testing.T) {
+	var got sync.Map
+	f := startFake(t, func(op string, args map[string]any) (any, *Error) {
+		got.Store(op, args)
+		switch op {
+		case "file.list":
+			return map[string]any{"items": []map[string]any{{"name": "www", "type": "dir", "size": 18, "mode": 0o755, "mtime": 7}}, "truncated": true}, nil
+		case "file.delete":
+			return map[string]any{"deleted": 2}, nil
+		case "file.download", "file.upload":
+			return map[string]any{"size": 42}, nil
+		}
+		return map[string]any{}, nil
+	})
+	c := &Client{Socket: f.path}
+	defer c.Close()
+	ctx := context.Background()
+	items, trunc, err := c.ListFiles(ctx, "u1", "/")
+	if err != nil || !trunc || len(items) != 1 || items[0] != (FileEntry{Name: "www", Type: "dir", Size: 18, Mode: 0o755, MTime: 7}) {
+		t.Fatal(items, trunc, err)
+	}
+	n, err := c.DeleteFiles(ctx, "u1", []string{"/a", "/b"})
+	if err != nil || n != 2 {
+		t.Fatal(n, err)
+	}
+	for _, err := range []error{c.MakeDir(ctx, "u1", "/d"), c.RenameFile(ctx, "u1", "/a", "/b"), c.CopyFile(ctx, "u1", "/a", "/c"),
+		c.Chmod(ctx, "u1", "/a", 0o640), c.Zip(ctx, "u1", []string{"/a"}, "/a.zip"), c.Extract(ctx, "u1", "/a.zip", "/x")} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if s, err := c.Download(ctx, "u1", "/a", "dl0123456789abcdef"); err != nil || s != 42 {
+		t.Fatal(s, err)
+	}
+	if s, err := c.Upload(ctx, "u1", "/a", "up0123456789abcdef"); err != nil || s != 42 {
+		t.Fatal(s, err)
+	}
+	for op, want := range map[string]string{
+		"file.list": "account,path", "file.mkdir": "account,path", "file.rename": "account,from,to",
+		"file.copy": "account,from,to", "file.chmod": "account,mode,path", "file.delete": "account,paths",
+		"file.zip": "account,paths,to", "file.extract": "account,path,to",
+		"file.download": "account,path,spool", "file.upload": "account,path,spool",
+	} {
+		a, ok := got.Load(op)
+		if !ok {
+			t.Errorf("%s not called", op)
+			continue
+		}
+		var k []string
+		for key := range a.(map[string]any) {
+			k = append(k, key)
+		}
+		sort.Strings(k)
+		if strings.Join(k, ",") != want {
+			t.Errorf("%s sent %v, want %s", op, k, want)
+		}
+	}
+	if a, _ := got.Load("file.chmod"); a.(map[string]any)["mode"] != float64(0o640) {
+		t.Errorf("mode %v", a)
+	}
+}
