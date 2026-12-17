@@ -37,7 +37,7 @@ pub struct Response {
 }
 
 /// Stable error codes: the control plane maps them to its own errors.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Code {
     /// The arguments are malformed or out of range.

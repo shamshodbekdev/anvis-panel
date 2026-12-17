@@ -7,6 +7,7 @@
 
 mod cron;
 mod db;
+mod files;
 mod ftp;
 mod mail;
 mod maps;
@@ -35,6 +36,9 @@ fn main() {
     let mut max_in_flight = 16usize;
     let mut web = web::WebConfig::default();
 
+    if std::env::args().nth(1).as_deref() == Some("file-helper") {
+        std::process::exit(files::helper_main());
+    }
     let mut it = std::env::args().skip(1).peekable();
     let render = it.next_if(|a| a == "render").is_some();
     while let Some(flag) = it.next() {

@@ -33,6 +33,15 @@ pub trait Sys: Send + Sync {
     /// Child processes (pid, command line) of the process whose pid is in `pidfile`
     /// (None if it is not running).
     fn children(&self, pidfile: &str) -> Option<Vec<(u32, String)>>;
+    /// Runs a file-manager job (crate::files) as the account: uid, gid and supplementary
+    /// groups dropped to the account's, `input` as its stdin, `output` as its stdout.
+    fn file_helper(
+        &self,
+        u: &User,
+        job: &str,
+        input: Option<std::fs::File>,
+        output: Option<std::fs::File>,
+    ) -> Result<serde_json::Value, OpError>;
 }
 
 /// The real system.
@@ -171,5 +180,90 @@ impl Sys for RealSys {
 
     fn gid_of(&self, name: &str) -> Option<u32> {
         fields(&self.group, name).and_then(|f| f.get(2)?.parse().ok())
+    }
+
+    fn file_helper(
+        &self,
+        u: &User,
+        job: &str,
+        input: Option<std::fs::File>,
+        output: Option<std::fs::File>,
+    ) -> Result<serde_json::Value, OpError> {
+        use std::os::unix::process::CommandExt;
+        if u.uid == 0 || u.gid == 0 {
+            return Err(failed("the file helper never runs as root"));
+        }
+        let groups = self.groups_of(&u.name, u.gid);
+        if groups.contains(&0) {
+            return Err(failed("the file helper never runs with the root group"));
+        }
+        let (uid, gid) = (u.uid, u.gid);
+        let mut cmd = Command::new("/proc/self/exe");
+        cmd.arg("file-helper")
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("LC_ALL", "C")
+            .env("ANVIS_FILE_JOB", job)
+            .stdin(input.map_or_else(Stdio::null, Stdio::from))
+            .stdout(output.map_or_else(Stdio::null, Stdio::from))
+            .stderr(Stdio::piped());
+        // SAFETY: between fork and exec only async-signal-safe calls (setgroups, setgid,
+        // setuid), on values computed before the fork.
+        unsafe {
+            cmd.pre_exec(move || {
+                if libc::setgroups(groups.len(), groups.as_ptr()) != 0
+                    || libc::setgid(gid) != 0
+                    || libc::setuid(uid) != 0
+                {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| failed(format!("file helper: {e}")))?;
+        let deadline = Instant::now() + FILE_TIMEOUT;
+        loop {
+            match child.try_wait() {
+                Ok(Some(_)) => break,
+                Ok(None) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(5))
+                }
+                Ok(None) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(failed("file helper: timed out"));
+                }
+                Err(e) => return Err(failed(format!("file helper: {e}"))),
+            }
+        }
+        let out = child
+            .wait_with_output()
+            .map_err(|e| failed(format!("file helper: {e}")))?;
+        crate::files::answer(&String::from_utf8_lossy(&out.stderr))
+    }
+}
+
+/// How long one file-manager job may take (a large archive, a slow disk).
+const FILE_TIMEOUT: Duration = Duration::from_secs(600);
+
+impl RealSys {
+    /// The account's groups: its own and every group that lists it as a member.
+    fn groups_of(&self, name: &str, gid: u32) -> Vec<libc::gid_t> {
+        let mut out = vec![gid];
+        if let Ok(s) = std::fs::read_to_string(&self.group) {
+            for l in s.lines() {
+                let f: Vec<&str> = l.split(':').collect();
+                if f.len() >= 4
+                    && f[3].split(',').any(|m| m == name)
+                    && let Ok(g) = f[2].parse::<u32>()
+                    && !out.contains(&g)
+                {
+                    out.push(g);
+                }
+            }
+        }
+        out
     }
 }

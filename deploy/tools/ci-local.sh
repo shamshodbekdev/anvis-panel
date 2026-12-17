@@ -81,6 +81,9 @@ agent_job() {
   step "agent: cron"
   docker run --rm -v "$bin":/usr/sbin/anvis-agent:ro -v "$PWD/agent/tests/cron_it.py":/cit.py:ro "$ROCKY" sh -c '
     dnf -q -y install python3 cronie procps-ng util-linux >/dev/null 2>&1 && python3 /cit.py'
+  step "agent: file manager"
+  docker run --rm -v "$bin":/usr/sbin/anvis-agent:ro -v "$PWD/agent/tests/files_it.py":/fit.py:ro "$ROCKY" sh -c '
+    dnf -q -y install python3 zip unzip tar procps-ng util-linux >/dev/null 2>&1 && python3 /fit.py'
 }
 
 case "$what" in

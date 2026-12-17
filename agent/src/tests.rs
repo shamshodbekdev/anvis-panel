@@ -181,6 +181,27 @@ impl Sys for Fake {
     }
     /// Every reload of a server starts a new worker generation (pid 100 + reloads); the
     /// previous generation lingers as "shutting down" unless the server is stuck.
+    fn file_helper(
+        &self,
+        u: &User,
+        job: &str,
+        input: Option<std::fs::File>,
+        output: Option<std::fs::File>,
+    ) -> Result<Value, OpError> {
+        // in this process, as the test's user: what the helper would run as the account
+        self.st().commands.push(format!("file-helper as {}", u.uid));
+        let job: crate::files::Job = serde_json::from_str(job).expect("the job the helper gets");
+        let mut inp: Box<dyn std::io::Read> = match input {
+            Some(f) => Box::new(f),
+            None => Box::new(std::io::empty()),
+        };
+        let mut out: Box<dyn std::io::Write> = match output {
+            Some(f) => Box::new(f),
+            None => Box::new(std::io::sink()),
+        };
+        crate::files::exec(job, &mut inp, &mut out)
+    }
+
     fn children(&self, pidfile: &str) -> Option<Vec<(u32, String)>> {
         let s = self.st();
         let prog = if pidfile.contains("nginx") {
@@ -226,6 +247,10 @@ fn setup() -> T {
             ..Default::default()
         },
         cron: crate::cron::CronConfig { spool: p("cron") },
+        files: crate::files::FileConfig {
+            spool: p("spool"),
+            max_bytes: 1 << 20,
+        },
         ftp: crate::ftp::FtpConfig {
             passwd: p("proftpd.passwd"),
             ..Default::default()
@@ -2210,4 +2235,326 @@ fn cron_refuses_bad_jobs_and_other_files() {
         Code::Failed
     );
     assert!(t.dir.path().join("cron/u1").is_symlink());
+}
+
+// ---- file manager ----------------------------------------------------------------------
+
+fn files_setup() -> (T, std::path::PathBuf) {
+    let t = setup();
+    t.call("account.ensure", json!({"name": "u1"})).unwrap();
+    t.call("account.ensure", json!({"name": "u2"})).unwrap();
+    std::fs::create_dir(t.dir.path().join("spool")).unwrap();
+    let home = t.dir.path().join("u1/data");
+    (t, home)
+}
+
+#[test]
+fn file_manager_operations() {
+    let (t, home) = files_setup();
+    let f = |op: &str, a: Value| {
+        let mut a = a;
+        a["account"] = json!("u1");
+        t.call(op, a)
+    };
+    f("file.mkdir", json!({"path": "/www/a.uz/app"})).expect_err("parents are not made");
+    f("file.mkdir", json!({"path": "/www/a.uz"})).unwrap();
+    f("file.mkdir", json!({"path": "www/a.uz/app"})).unwrap();
+    assert_eq!(
+        f("file.mkdir", json!({"path": "/www/a.uz"}))
+            .unwrap_err()
+            .code,
+        Code::Exists
+    );
+    std::fs::write(home.join("www/a.uz/index.php"), "<?php echo 1;").unwrap();
+    std::os::unix::fs::symlink("/etc", home.join("www/a.uz/etc-link")).unwrap();
+    let l = f("file.list", json!({"path": "/www/a.uz"})).unwrap();
+    let names: Vec<&str> = l["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["app", "etc-link", "index.php"]);
+    assert_eq!(l["items"][0]["type"], "dir");
+    assert_eq!(l["items"][1]["type"], "link");
+    assert_eq!(l["items"][1]["target"], "/etc");
+    assert_eq!(l["items"][2]["size"], 13);
+    assert_eq!(l["truncated"], false);
+    assert!(
+        t.commands().iter().any(|c| c == "file-helper as 1001"),
+        "run as the account: {:?}",
+        t.commands()
+    );
+
+    // rename never replaces; copy is deep and never replaces
+    f(
+        "file.rename",
+        json!({"from": "/www/a.uz/index.php", "to": "/www/a.uz/main.php"}),
+    )
+    .unwrap();
+    std::fs::write(home.join("www/a.uz/other.php"), "x").unwrap();
+    assert_eq!(
+        f(
+            "file.rename",
+            json!({"from": "/www/a.uz/other.php", "to": "/www/a.uz/main.php"})
+        )
+        .unwrap_err()
+        .code,
+        Code::Exists
+    );
+    assert_eq!(
+        std::fs::read_to_string(home.join("www/a.uz/main.php")).unwrap(),
+        "<?php echo 1;"
+    );
+    assert_eq!(
+        f(
+            "file.rename",
+            json!({"from": "/www/a.uz", "to": "/www/a.uz/app/x"})
+        )
+        .unwrap_err()
+        .code,
+        Code::Invalid
+    );
+    let r = f("file.copy", json!({"from": "/www/a.uz", "to": "/www/b.uz"})).unwrap();
+    assert_eq!(r["copied"], 5); // the directory, app, the link, two files
+    assert!(
+        home.join("www/b.uz/etc-link").is_symlink(),
+        "a link is copied as a link"
+    );
+    assert_eq!(
+        f("file.copy", json!({"from": "/www/a.uz", "to": "/www/b.uz"}))
+            .unwrap_err()
+            .code,
+        Code::Exists
+    );
+    assert_eq!(
+        f("file.copy", json!({"from": "/www", "to": "/www/c"}))
+            .unwrap_err()
+            .code,
+        Code::Invalid
+    );
+
+    // chmod: permission bits only, never through a link
+    f(
+        "file.chmod",
+        json!({"path": "/www/b.uz/main.php", "mode": 0o600}),
+    )
+    .unwrap();
+    assert_eq!(t.mode("u1/data/www/b.uz/main.php"), 0o600);
+    for (p, m) in [
+        ("/www/b.uz/main.php", 0o4755),
+        ("/www/b.uz/etc-link", 0o777),
+    ] {
+        assert_eq!(
+            f("file.chmod", json!({"path": p, "mode": m}))
+                .unwrap_err()
+                .code,
+            Code::Invalid,
+            "{p} {m:o}"
+        );
+    }
+    assert_ne!(
+        std::fs::metadata("/etc").unwrap().permissions().mode() & 0o777,
+        0o777
+    );
+
+    // delete: a link goes, not its target; missing paths are fine; never the home
+    let r = f(
+        "file.delete",
+        json!({"paths": ["/www/b.uz/etc-link", "/www/b.uz", "/www/none"]}),
+    )
+    .unwrap();
+    assert_eq!(r["deleted"], 2);
+    assert!(std::path::Path::new("/etc/passwd").exists());
+    assert!(!home.join("www/b.uz").exists());
+    for p in ["/", "", ".", "/./"] {
+        assert_eq!(
+            f("file.delete", json!({"paths": [p]})).unwrap_err().code,
+            Code::Invalid,
+            "{p:?}"
+        );
+    }
+    assert!(home.join("www").exists());
+}
+
+#[test]
+fn file_paths_stay_in_the_home() {
+    let (t, home) = files_setup();
+    std::fs::write(t.dir.path().join("u2/data/secret"), "u2").unwrap();
+    let code = |op: &str, a: Value| {
+        let mut a = a;
+        a["account"] = json!("u1");
+        t.code(op, a)
+    };
+    for p in [
+        "../../u2/data",
+        "/www/../../u2/data",
+        "..",
+        "/..",
+        "a/../../b",
+        "a\0b",
+    ] {
+        assert_eq!(
+            code("file.list", json!({"path": p})),
+            Code::Invalid,
+            "{p:?}"
+        );
+    }
+    assert_eq!(
+        code(
+            "file.delete",
+            json!({"paths": ["/www", "../../u2/data/secret"]})
+        ),
+        Code::Invalid
+    );
+    assert!(
+        home.join("www").exists(),
+        "nothing deleted when one path is refused"
+    );
+    assert_eq!(
+        code("file.rename", json!({"from": "/www", "to": "../x"})),
+        Code::Invalid
+    );
+    assert_eq!(
+        code("file.list", json!({"path": "x".repeat(4097)})),
+        Code::Invalid
+    );
+    // unknown fields, operations and accounts
+    assert_eq!(
+        code("file.list", json!({"path": "/", "follow": true})),
+        Code::Invalid
+    );
+    assert_eq!(code("file.exec", json!({"path": "/"})), Code::Unsupported);
+    assert_eq!(
+        code("file.read", json!({"path": "/", "max": 1})),
+        Code::Unsupported,
+        "only through the spool"
+    );
+    assert_eq!(
+        code("file.write", json!({"path": "/", "max": 1})),
+        Code::Unsupported
+    );
+    assert_eq!(
+        t.code("file.list", json!({"account": "root", "path": "/"})),
+        Code::Refused
+    );
+    assert_eq!(
+        t.code("file.list", json!({"account": "nobody9", "path": "/"})),
+        Code::NotFound
+    );
+    assert_eq!(t.code("file.list", json!({"path": "/"})), Code::Invalid);
+}
+
+#[test]
+fn file_download_and_upload_through_the_spool() {
+    let (t, home) = files_setup();
+    let spool = t.dir.path().join("spool");
+    std::fs::create_dir_all(home.join("www")).unwrap();
+    std::fs::write(home.join("www/big.bin"), vec![7u8; 5000]).unwrap();
+    let name = "dl0123456789abcdef";
+    let r = t
+        .call(
+            "file.download",
+            json!({"account": "u1", "path": "/www/big.bin", "spool": name}),
+        )
+        .unwrap();
+    assert_eq!(r["size"], 5000);
+    assert_eq!(std::fs::read(spool.join(name)).unwrap(), vec![7u8; 5000]);
+    assert_eq!(t.mode(&format!("spool/{name}")), 0o600);
+    // the name is never reused, and a failed download leaves nothing
+    assert_eq!(
+        t.code(
+            "file.download",
+            json!({"account": "u1", "path": "/www/big.bin", "spool": name})
+        ),
+        Code::Exists
+    );
+    let gone = "dl-missing-0123456789";
+    assert_eq!(
+        t.code(
+            "file.download",
+            json!({"account": "u1", "path": "/www/none", "spool": gone})
+        ),
+        Code::NotFound
+    );
+    assert!(!spool.join(gone).exists());
+    assert_eq!(
+        t.code(
+            "file.download",
+            json!({"account": "u1", "path": "/www", "spool": "dl-dir-0123456789ab"})
+        ),
+        Code::Invalid
+    );
+
+    // upload: the spool file's bytes in place of the file, at once; the spool file is spent
+    let up = "up0123456789abcdef";
+    std::fs::write(spool.join(up), "new content").unwrap();
+    let r = t
+        .call(
+            "file.upload",
+            json!({"account": "u1", "path": "/www/index.html", "spool": up}),
+        )
+        .unwrap();
+    assert_eq!(r["size"], 11);
+    assert_eq!(
+        std::fs::read_to_string(home.join("www/index.html")).unwrap(),
+        "new content"
+    );
+    assert_eq!(t.mode("u1/data/www/index.html"), 0o644);
+    assert!(!spool.join(up).exists());
+    // an existing file keeps its mode
+    std::fs::set_permissions(
+        home.join("www/index.html"),
+        std::fs::Permissions::from_mode(0o640),
+    )
+    .unwrap();
+    std::fs::write(spool.join(up), "v2").unwrap();
+    t.call(
+        "file.upload",
+        json!({"account": "u1", "path": "/www/index.html", "spool": up}),
+    )
+    .unwrap();
+    assert_eq!(t.mode("u1/data/www/index.html"), 0o640);
+    // too large: refused, the file unchanged, no temporary file left
+    std::fs::write(spool.join(up), vec![1u8; (1 << 20) + 1]).unwrap();
+    assert_eq!(
+        t.code(
+            "file.upload",
+            json!({"account": "u1", "path": "/www/index.html", "spool": up})
+        ),
+        Code::Invalid
+    );
+    assert_eq!(
+        std::fs::read_to_string(home.join("www/index.html")).unwrap(),
+        "v2"
+    );
+    let leftovers: Vec<_> = std::fs::read_dir(home.join("www"))
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_name().to_string_lossy().contains("anvis-"))
+        .collect();
+    assert!(leftovers.is_empty());
+    // a link in the spool is not followed; names are the control plane's tokens
+    std::os::unix::fs::symlink("/etc/passwd", spool.join("up-link-0123456789ab")).unwrap();
+    assert_ne!(
+        t.call(
+            "file.upload",
+            json!({"account": "u1", "path": "/www/p", "spool": "up-link-0123456789ab"})
+        )
+        .map(|_| ())
+        .unwrap_err()
+        .code,
+        Code::Invalid
+    );
+    assert!(!home.join("www/p").exists());
+    for bad in ["short", "../../etc/passwd0000", "a/b0123456789abcdef"] {
+        assert_eq!(
+            t.code(
+                "file.upload",
+                json!({"account": "u1", "path": "/www/p", "spool": bad})
+            ),
+            Code::Invalid,
+            "{bad}"
+        );
+    }
 }

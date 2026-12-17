@@ -2,7 +2,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X main.version=$(VERSION)
 GO_IMAGE := golang:1.27
 
-.PHONY: ci-local agent-cron-it agent-render-check agent-web-it agent-mail-it test build run fmt docker-test clean
+.PHONY: ci-local agent-files-it agent-cron-it agent-render-check agent-web-it agent-mail-it test build run fmt docker-test clean
 
 test:
 	@test -z "$$(gofmt -l .)" || { echo "gofmt needed:"; gofmt -l .; exit 1; }
@@ -57,6 +57,11 @@ agent-cron-it: agent-build ## cron jobs with the real cronie (crontab -T, crond)
 	docker run --rm -v $(CURDIR)/$(AGENT_BIN):/usr/sbin/anvis-agent:ro \
 	  -v $(CURDIR)/agent/tests/cron_it.py:/cit.py:ro rockylinux:9 sh -c '\
 	  dnf -q -y install python3 cronie procps-ng util-linux >/dev/null 2>&1 && python3 /cit.py'
+
+agent-files-it: agent-build ## file manager jobs run as the account (UID drop, links, archives), as root, in a Rocky Linux 9 container
+	docker run --rm -v $(CURDIR)/$(AGENT_BIN):/usr/sbin/anvis-agent:ro \
+	  -v $(CURDIR)/agent/tests/files_it.py:/fit.py:ro rockylinux:9 sh -c '\
+	  dnf -q -y install python3 zip unzip tar procps-ng util-linux >/dev/null 2>&1 && python3 /fit.py'
 
 agent-it: agent-build ## integration test: the agent as root in a disposable Rocky Linux 9 container
 	docker run --rm -v $(CURDIR)/$(AGENT_BIN):/usr/sbin/anvis-agent:ro \
