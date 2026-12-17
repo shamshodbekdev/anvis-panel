@@ -48,6 +48,7 @@ func (f *Funcs) Register(srv *ispmgr.Server) {
 	f.registerFTP(srv)
 	f.registerDB(srv)
 	f.registerSessions(srv)
+	f.registerCron(srv)
 }
 
 var s = ispmgr.S
@@ -558,6 +559,7 @@ func (f *Funcs) userstat(ctx context.Context, c *ispmgr.Call) (*ispmgr.Doc, erro
 	mailDomains, e5 := f.Store.MailDomains(ctx, name)
 	boxes, e6 := f.Store.Mailboxes(ctx, name)
 	ftp, e7 := f.Store.FTPUsers(ctx, name)
+	cron, e8 := f.Store.CountCronJobs(ctx, name)
 	used := map[string]float64{
 		"limit_quota":        math.Floor(acc.QuotaUsedMB),
 		"limit_webdomains":   count(len(sites), e1),
@@ -567,6 +569,7 @@ func (f *Funcs) userstat(ctx context.Context, c *ispmgr.Call) (*ispmgr.Doc, erro
 		"limit_emaildomains": count(len(mailDomains), e5),
 		"limit_emails":       count(len(boxes), e6),
 		"limit_ftp_users":    count(len(ftp), e7),
+		"limit_scheduler":    count(cron, e8),
 	}
 	rows := make([]ispmgr.Elem, 0, len(usageRows))
 	for _, u := range usageRows {

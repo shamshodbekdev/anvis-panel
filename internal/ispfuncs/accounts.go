@@ -363,6 +363,10 @@ func (f *Funcs) setActive(ctx context.Context, c *ispmgr.Call, active bool) (*is
 		if err == nil {
 			err = f.suspendAccountDBs(ctx, a)
 		}
+		if err == nil {
+			// a suspended account's jobs stay in its crontab, commented out
+			err = f.setAccountCron(ctx, a)
+		}
 		f.audit(ctx, c, action, a.Name, nil, err)
 		if err != nil {
 			return nil, agentError(err, "elid", a.Name)
@@ -406,6 +410,10 @@ func (f *Funcs) userDelete(ctx context.Context, c *ispmgr.Call) (*ispmgr.Doc, er
 			return nil, err
 		}
 		if err := f.removeSites(ctx, n); err != nil {
+			f.audit(ctx, c, "user.delete", n, nil, err)
+			return nil, err
+		}
+		if err := f.removeAccountCron(ctx, a); err != nil {
 			f.audit(ctx, c, "user.delete", n, nil, err)
 			return nil, err
 		}

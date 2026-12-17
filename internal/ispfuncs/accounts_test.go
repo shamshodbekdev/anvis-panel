@@ -28,9 +28,10 @@ type fakeAgent struct {
 	mail     map[string]agent.MailDomain
 	boxes    map[string]agent.Mailbox
 	ftp      map[string]agent.FTPUser
-	dbs      map[string]string   // database -> account
-	dbUsers  map[string][]string // user -> granted databases
-	dbHosts  map[string]string   // user -> "localhost" | "dsbl_localhost"
+	crontabs map[string]fakeCrontab // account -> its crontab
+	dbs      map[string]string      // database -> account
+	dbUsers  map[string][]string    // user -> granted databases
+	dbHosts  map[string]string      // user -> "localhost" | "dsbl_localhost"
 	users    map[string]*fakeUser
 	calls    []string
 	nextUID  int
@@ -49,7 +50,7 @@ type fakeUser struct {
 func newFakeAgent() *fakeAgent {
 	return &fakeAgent{users: map[string]*fakeUser{}, nextUID: 1001, sites: map[string]web.Site{}, certs: map[string][]string{},
 		mail: map[string]agent.MailDomain{}, boxes: map[string]agent.Mailbox{}, ftp: map[string]agent.FTPUser{},
-		dbs: map[string]string{}, dbUsers: map[string][]string{}, dbHosts: map[string]string{}}
+		crontabs: map[string]fakeCrontab{}, dbs: map[string]string{}, dbUsers: map[string][]string{}, dbHosts: map[string]string{}}
 }
 
 func (f *fakeAgent) WebApply(_ context.Context, site web.Site) (bool, error) {
@@ -171,6 +172,39 @@ func (f *fakeAgent) MailDKIM(_ context.Context, domain string, bits int) (agent.
 		return agent.DKIM{}, err
 	}
 	return agent.DKIM{Selector: "dkim", TXT: "v=DKIM1; k=rsa; s=email; p=KEY" + domain}, nil
+}
+
+type fakeCrontab struct {
+	jobs      []agent.CronJob
+	suspended bool
+}
+
+func (f *fakeAgent) SetCron(_ context.Context, account string, jobs []agent.CronJob, suspended bool) error {
+	if err := f.note("cron.set", account); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := f.users[account]; !ok {
+		return &agent.Error{Op: "cron.set", Code: "not_found", Message: "no such account: " + account}
+	}
+	for _, j := range jobs {
+		if _, ok := cronSchedule(j.Schedule); !ok || j.Command == "" {
+			return &agent.Error{Op: "cron.set", Code: "invalid", Message: "invalid job"}
+		}
+	}
+	f.crontabs[account] = fakeCrontab{jobs: jobs, suspended: suspended}
+	return nil
+}
+
+func (f *fakeAgent) RemoveCron(_ context.Context, account string) error {
+	if err := f.note("cron.remove", account); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.crontabs, account)
+	return nil
 }
 
 func (f *fakeAgent) SetFTPUser(_ context.Context, u agent.FTPUser) error {
