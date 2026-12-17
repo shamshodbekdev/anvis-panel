@@ -129,8 +129,29 @@ Legend: **H** = hosting-service, **M** = mobile panel. `su` = called with `su=<a
    `Doc.err`, `flatten`) are re-implemented in tests and run against AnvisPanel's encoder.
 3. **Shadow diff** — before cut-over, every read function is called on both panels with the
    same arguments and the flattened answers are compared field by field.
-4. **End-to-end** — the platform's suites (mobile panel e2e, reseller e2e, provisioning) run
-   against AnvisPanel with temporary test accounts that are removed afterwards.
+4. **Shadow run** (`make shadow`, `deploy/shadow/`, in CI) — the platform's own programs, not
+   re-implementations of them, against a disposable node (Rocky Linux 9, real nginx, Apache,
+   MySQL, exim, Dovecot, proftpd, cronie, PowerDNS; certificates from Pebble):
+   - the hosting service's published image (the build that runs live, pinned by digest): its
+     panel client through create → sign-in → password → plan change → suspend → resume →
+     site with HTTPS and a certificate → delete; then its own `provision_account`,
+     `sync_certificate` and `lifecycle.transition` with the database and the event stream
+     replaced by in-memory stand-ins: a hosting order on a free address (certificate ordered,
+     issued, HTTPS redirect), a reseller order (a client of its own, the totals it handed out,
+     a bigger reseller plan, suspend/resume/terminate taking the client along, the one-time
+     panel link), the order's end;
+   - the mobile panel built from its source at the commit that runs live, with its file
+     agent, on the node: every check of the platform's mobile suite through its API — files
+     as the hosting user, sites and PHP versions, certificates (refused while DNS points
+     elsewhere, issued when it points here, own certificates), databases, FTP, cron, mail —
+     on the order the hosting service provisioned. Its sign-in service, phpMyAdmin and the
+     insights service are outside the run (a token is signed with the panel's own secret).
+
+   The run fails on any failed check and on any error in the logs of anvisd, the mobile
+   panel or the file agent. Last result: 148 checks, all passed.
+5. **End-to-end on the server** — at the cut-over rehearsal the platform's suites
+   (`mobile-e2e.sh`, `reseller-e2e.sh`, provisioning) run against AnvisPanel on the real node
+   with temporary test accounts that are removed afterwards.
 
 ## 5. Parity status
 
@@ -209,12 +230,13 @@ Files as on the live nodes: `.crt` (certificate), `.crtca` (with the chain), `.k
 `sslcert.setcrt` uploads a certificate (the node checks that the key belongs to it);
 `sslcert.delete` refuses a certificate a site serves (the node checks it too).
 
-Verified: the ACME client against Pebble in CI (`make acme-it`), and end to end (`make e2e`) the
-hosting service ordering through Pebble, validated over HTTP by the node's real nginx.
+Verified: the ACME client against Pebble in CI (`make acme-it`), and in the shadow run
+(`make shadow`, §4) the hosting service ordering through Pebble, validated over HTTP by the
+node's real nginx.
 
-Verified end to end (`make e2e`): the hosting service's own client drives `anvisd` and the Rust
-agent on a real Rocky Linux 9 system through create → sign-in → password → plan change →
-suspend → resume → delete (16 checks).
+Verified in the shadow run (`make shadow`, §4): the hosting service's own client drives `anvisd`
+and the Rust agent on a real Rocky Linux 9 system through create → sign-in → password → plan
+change → suspend → resume → delete.
 
 Rules the shadow diff uncovered (all covered by unit tests in `internal/ispfuncs`):
 
