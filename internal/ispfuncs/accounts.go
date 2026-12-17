@@ -319,9 +319,9 @@ func (f *Funcs) userResume(ctx context.Context, c *ispmgr.Call) (*ispmgr.Doc, er
 }
 
 func (f *Funcs) setActive(ctx context.Context, c *ispmgr.Call, active bool) (*ispmgr.Doc, error) {
-	fn, action := "user.suspend", "user.suspend"
+	fn := "user.suspend"
 	if active {
-		fn, action = "user.resume", "user.resume"
+		fn = "user.resume"
 	}
 	if !isAdmin(c.Acting) && !isReseller(c.Acting) {
 		return nil, ispmgr.ErrAccess("user")
@@ -339,40 +339,52 @@ func (f *Funcs) setActive(ctx context.Context, c *ispmgr.Call, active bool) (*is
 		accounts = append(accounts, a)
 	}
 	for _, a := range accounts {
-		var err error
-		if active {
-			err = f.Agent.Unlock(ctx, a.Name)
-		} else {
-			err = f.Agent.Lock(ctx, a.Name)
-		}
-		if err == nil {
-			_, err = f.Store.UpdateAccount(ctx, a.Name, func(x *store.Account) error { x.Active = active; return nil })
-		}
-		if err == nil {
-			// as in the panel, the account's sites follow it (they show the disabled page)
-			err = f.setAccountSites(ctx, a.Name, active)
-		}
-		if err == nil {
-			// and its mail: a suspended account's mailboxes neither receive nor sign in
-			a.Active = active
-			err = f.setAccountMail(ctx, a)
-		}
-		if err == nil {
-			err = f.setAccountFTP(ctx, a)
-		}
-		if err == nil {
-			err = f.suspendAccountDBs(ctx, a)
-		}
-		if err == nil {
-			// a suspended account's jobs stay in its crontab, commented out
-			err = f.setAccountCron(ctx, a)
-		}
-		f.audit(ctx, c, action, a.Name, nil, err)
-		if err != nil {
-			return nil, agentError(err, "elid", a.Name)
+		if err := f.setAccountActive(ctx, c, a, active); err != nil {
+			return nil, err
 		}
 	}
 	return ispmgr.Done(fn), nil
+}
+
+// setAccountActive suspends or resumes one hosting account with everything it has.
+func (f *Funcs) setAccountActive(ctx context.Context, c *ispmgr.Call, a store.Account, active bool) error {
+	action := "user.suspend"
+	if active {
+		action = "user.resume"
+	}
+	var err error
+	if active {
+		err = f.Agent.Unlock(ctx, a.Name)
+	} else {
+		err = f.Agent.Lock(ctx, a.Name)
+	}
+	if err == nil {
+		_, err = f.Store.UpdateAccount(ctx, a.Name, func(x *store.Account) error { x.Active = active; return nil })
+	}
+	if err == nil {
+		// as in the panel, the account's sites follow it (they show the disabled page)
+		err = f.setAccountSites(ctx, a.Name, active)
+	}
+	if err == nil {
+		// and its mail: a suspended account's mailboxes neither receive nor sign in
+		a.Active = active
+		err = f.setAccountMail(ctx, a)
+	}
+	if err == nil {
+		err = f.setAccountFTP(ctx, a)
+	}
+	if err == nil {
+		err = f.suspendAccountDBs(ctx, a)
+	}
+	if err == nil {
+		// a suspended account's jobs stay in its crontab, commented out
+		err = f.setAccountCron(ctx, a)
+	}
+	f.audit(ctx, c, action, a.Name, nil, err)
+	if err != nil {
+		return agentError(err, "elid", a.Name)
+	}
+	return nil
 }
 
 func (f *Funcs) userDelete(ctx context.Context, c *ispmgr.Call) (*ispmgr.Doc, error) {
@@ -393,54 +405,54 @@ func (f *Funcs) userDelete(ctx context.Context, c *ispmgr.Call) (*ispmgr.Doc, er
 		if !mayManage(c.Acting, a) {
 			return nil, ispmgr.ErrAccess("user")
 		}
-		// sites go with the account; mail, databases and zones are removed with their own
-		// milestones, and until then an account that still has them is not touched at all
-		res, err := f.Store.AccountResources(ctx, n)
-		if err != nil {
+		if err := f.deleteAccount(ctx, c, a); err != nil {
 			return nil, err
-		}
-		delete(res, "sites")
-		delete(res, "mail_domains")
-		delete(res, "ftp_users")
-		delete(res, "databases")
-		if len(res) > 0 {
-			err := &ispmgr.Error{Type: ispmgr.TypeError, Object: "user", Value: n,
-				Msg: fmt.Sprintf("The account %s still has %s; they cannot be removed by this version yet", n, describe(res))}
-			f.audit(ctx, c, "user.delete", n, nil, err)
-			return nil, err
-		}
-		if err := f.removeSites(ctx, n); err != nil {
-			f.audit(ctx, c, "user.delete", n, nil, err)
-			return nil, err
-		}
-		if err := f.removeAccountCron(ctx, a); err != nil {
-			f.audit(ctx, c, "user.delete", n, nil, err)
-			return nil, err
-		}
-		if err := f.removeAccountDBs(ctx, a); err != nil {
-			f.audit(ctx, c, "user.delete", n, nil, err)
-			return nil, err
-		}
-		if err := f.removeAccountFTP(ctx, a); err != nil {
-			f.audit(ctx, c, "user.delete", n, nil, err)
-			return nil, err
-		}
-		if err := f.removeAccountMail(ctx, a); err != nil {
-			f.audit(ctx, c, "user.delete", n, nil, err)
-			return nil, err
-		}
-		err = f.Agent.DeleteAccount(ctx, n, f.quotaMount())
-		if err == nil {
-			_, err = f.Store.DeleteAccount(ctx, n)
-			f.Creds.Forget("account", n)
-			_ = f.Store.DeleteSessionsOf(ctx, n)
-		}
-		f.audit(ctx, c, "user.delete", n, nil, err)
-		if err != nil {
-			return nil, agentError(err, "elid", n)
 		}
 	}
 	return ispmgr.Done("user.delete"), nil
+}
+
+// deleteAccount removes one hosting account with everything it has.
+func (f *Funcs) deleteAccount(ctx context.Context, c *ispmgr.Call, a store.Account) error {
+	n := a.Name
+	// sites, mail, FTP, databases and cron go with the account; an account that still
+	// has what this version cannot remove (DNS zones) is not touched at all
+	res, err := f.Store.AccountResources(ctx, n)
+	if err != nil {
+		return err
+	}
+	for _, k := range []string{"sites", "mail_domains", "ftp_users", "databases"} {
+		delete(res, k)
+	}
+	if len(res) > 0 {
+		err := &ispmgr.Error{Type: ispmgr.TypeError, Object: "user", Value: n,
+			Msg: fmt.Sprintf("The account %s still has %s; they cannot be removed by this version yet", n, describe(res))}
+		f.audit(ctx, c, "user.delete", n, nil, err)
+		return err
+	}
+	for _, remove := range []func() error{
+		func() error { return f.removeSites(ctx, n) },
+		func() error { return f.removeAccountCron(ctx, a) },
+		func() error { return f.removeAccountDBs(ctx, a) },
+		func() error { return f.removeAccountFTP(ctx, a) },
+		func() error { return f.removeAccountMail(ctx, a) },
+	} {
+		if err := remove(); err != nil {
+			f.audit(ctx, c, "user.delete", n, nil, err)
+			return err
+		}
+	}
+	err = f.Agent.DeleteAccount(ctx, n, f.quotaMount())
+	if err == nil {
+		_, err = f.Store.DeleteAccount(ctx, n)
+		f.Creds.Forget("account", n)
+		_ = f.Store.DeleteSessionsOf(ctx, n)
+	}
+	f.audit(ctx, c, "user.delete", n, nil, err)
+	if err != nil {
+		return agentError(err, "elid", n)
+	}
+	return nil
 }
 
 func describe(res map[string]int) string {
