@@ -27,7 +27,7 @@ import urllib.request
 
 MGRCTL = "/usr/local/mgr5/sbin/mgrctl"
 ADMIN_FUNCS = ["user", "preset", "webdomain"]
-ACCOUNT_FUNCS = ["webdomain", "sslcert", "domain", "emaildomain", "email", "db", "ftp.user", "userstat"]
+ACCOUNT_FUNCS = ["webdomain", "sslcert", "domain", "emaildomain", "email", "db", "ftp.user", "scheduler", "userstat"]
 
 
 def flatten(v):
