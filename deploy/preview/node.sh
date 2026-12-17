@@ -33,8 +33,12 @@ nginx; httpd
 $BIN/anvis-agent --allow-uid "$(id -u anvis)" --socket-gid "$(id -g anvis)" \
   --default-ip 0.0.0.0 --backend-ip 127.0.0.1 2>>/var/log/agent.log &
 sleep 0.5
+# visitors come through the host's nginx, which reaches the container from the docker
+# network's gateway and names the visitor in X-Forwarded-For: the network (the gateway
+# and Pebble only) is the trusted proxy
+PROXIES=$(python3 -c 'import ipaddress,socket; print(ipaddress.ip_network(socket.gethostbyname(socket.gethostname())+"/16", strict=False))')
 ANVIS_DB=/var/lib/anvis/anvis.db ANVIS_AGENT_SOCKET=/run/anvis/agent.sock ANVIS_QUOTA_MOUNT=off \
-ANVIS_LISTEN=0.0.0.0:1600 ANVIS_ALLOW_PUBLIC_LISTEN=1 \
+ANVIS_LISTEN=0.0.0.0:1600 ANVIS_ALLOW_PUBLIC_LISTEN=1 ANVIS_TRUSTED_PROXIES="$PROXIES" \
 ANVIS_ACME_DIRECTORY=https://pebble:14000/dir ANVIS_ACME_INSECURE=1 ANVIS_ACME_PROBE=off \
   runuser -u anvis -- $BIN/anvisd >>/var/log/anvisd.log 2>&1 &
 if [ ! -f /var/lib/anvis/.ready ]; then
