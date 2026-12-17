@@ -114,3 +114,6 @@ jobs:
         run: |
           CGO_ENABLED=0 go build -trimpath -o .bin/anvisd ./cmd/anvisd
           deploy/e2e/ui-it.sh
+      - name: shadow run - the hosting service and the mobile panel against a real node (Rocky Linux 9, Pebble)
+        working-directory: .
+        run: deploy/shadow/shadow-it.sh

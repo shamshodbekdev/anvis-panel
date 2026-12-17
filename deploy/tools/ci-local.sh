@@ -94,6 +94,8 @@ agent_job() {
   docker run --rm -v "$PWD":/src -v anvis-gomod:/go/pkg/mod -w /src -e CGO_ENABLED=0 -e GOCACHE=/tmp/gocache \
     -e GOFLAGS=-buildvcs=false "$GO_IMAGE" go build -trimpath -o .bin/anvisd ./cmd/anvisd
   AGENT_BIN="$bin" deploy/e2e/ui-it.sh
+  step "agent: shadow run (hosting service, mobile panel)"
+  AGENT_BIN="$bin" deploy/shadow/shadow-it.sh
 }
 
 # Actions on a Node.js version GitHub is dropping warn on every run: none allowed.
