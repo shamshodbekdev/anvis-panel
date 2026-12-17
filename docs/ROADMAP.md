@@ -51,4 +51,5 @@ installs on any server, not only xosting.net.
 | Privileged bug | Unprivileged API, closed operation list, typed arguments, no shell strings, UID-dropped file access, audit log |
 | CloudLinux conversion fails | Separate step, snapshot first, rehearsed; AnvisPanel works on both OS variants |
 | PHP-FPM migration breaks a site | Per-account, canary first, instant switch back while alt-php is still installed |
+| Application sites (Python/Node.js under PM2) stop at the next reboot | Their processes run under the account's PM2, started at boot by a `pm2-<account>` unit that goes through CloudLinux's `cagefs_enter` and the previous panel's Node.js build (found by the shadow run). Cut-over keeps that Node.js build installed; the CloudLinux conversion rewrites the unit to start PM2 directly, and the verification step reboots and checks the application answers |
 | Time | Scope limited to the functions the platform actually calls (see ISPMGR-COMPAT.md); UI polish continues after cut-over |
