@@ -1,6 +1,8 @@
 // The panel's pages talk to /ispmgr like every other client: func=…, out=json, the
 // session id as auth=. What they may do is decided there, never here.
 
+import { t } from "./i18n.js";
+
 const store = sessionStorage;
 
 export const session = {
@@ -98,9 +100,9 @@ export const on = (x) => val(x) === "on";
 
 /** what to tell a person about an error */
 export function errText(e) {
-  if (!(e instanceof ApiError)) return String(e && e.message ? e.message : e);
-  if (e.type === "access") return "Bu amalga ruxsat yo'q";
-  if (e.type === "missed") return "Topilmadi: " + e.message;
-  if (e.type === "exists") return "Allaqachon mavjud: " + e.message;
-  return e.message;
+  if (!(e instanceof ApiError)) return t(String(e && e.message ? e.message : e));
+  if (e.type === "access") return t("Bu amalga ruxsat yo'q");
+  if (e.type === "missed") return t("Topilmadi: " + e.message);
+  if (e.type === "exists") return t("Allaqachon mavjud: " + e.message);
+  return t(e.message);
 }

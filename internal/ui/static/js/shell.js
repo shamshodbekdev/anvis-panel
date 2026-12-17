@@ -4,6 +4,7 @@ import { h, icon } from "./dom.js";
 import { api, session, errText } from "./api.js";
 import { skeleton } from "./ui.js";
 import { brand, loadPublicBrand } from "./brand.js";
+import { t, LANGS, lang, setLang } from "./i18n.js";
 
 /** pages register here: id → {title, icon, group, when(), render(el, ctx)} */
 export const pages = new Map();
@@ -60,6 +61,14 @@ async function signOut() {
   session.clear(); location.hash = ""; await loadPublicBrand(); render();
 }
 
+/** the language list (top bar and sign-in page) */
+export function langPicker() {
+  const sel = h("select", { class: "lang-pick", "aria-label": "Til" },
+    LANGS.map(([k, label]) => h("option", { value: k, selected: k === lang }, label)));
+  sel.addEventListener("change", (e) => { setLang(e.target.value); render(); });
+  return sel;
+}
+
 function topBar(p, openMenu) {
   const dark = document.documentElement.classList.contains("dark");
   const role = session.admin() ? "Administrator" : session.manager() ? "Reseller" : "Mijoz";
@@ -68,6 +77,7 @@ function topBar(p, openMenu) {
     h("div", { class: "crumbs" }, h("span", { class: "muted hide-sm" }, (GROUPS.find((g) => g.id === p.group) || {}).label || ""),
       h("span", { class: "hide-sm sep" }, "/"), h("h1", {}, p.title)),
     h("div", { class: "grow" }),
+    langPicker(),
     h("button", { class: "icon-btn", type: "button", title: dark ? "Yorug' mavzu" : "Qorong'i mavzu",
       "aria-label": dark ? "Yorug' mavzu" : "Qorong'i mavzu", onclick: toggleTheme }, icon(dark ? "sun" : "moon")),
     h("a", { class: "who", href: "#/profile", title: "Profil va xavfsizlik" },
@@ -90,7 +100,7 @@ export function render() {
   if (!session.id) { app.replaceChildren(pages.get("login").render()); return; }
   let p = pages.get(r.id);
   if (!p || p.id === "login" || (p.when && !p.when())) p = pages.get("");
-  document.title = p.title + " · " + brand.name;
+  document.title = t(p.title) + " · " + brand.name;
   const content = h("div", { class: "content", id: "main", tabindex: "-1" }, skeleton());
   const side = h("aside", { class: "side", "aria-label": "Bo'limlar" },
     h("a", { class: "brand", href: "#/" }, h("img", { src: brand.logo, alt: "" }), h("span", {}, brand.name)),

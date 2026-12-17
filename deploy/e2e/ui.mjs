@@ -423,6 +423,34 @@ await step("the journal shows what was done", async () => {
   await row("user.delete").waitFor();
   await row("totp.enable").waitFor();
 });
+await step("Russian and English: every page, no Uzbek left", async () => {
+  const UZ = /\b(Yangi|Saqlash|O'chirish|Hammasi|Holat|Qidirish|Foydalanuvchi|Saytlar|Sozlash|yo'q)\b/;
+  for (const [lng, sites] of [["ru", "Сайты"], ["en", "Sites"]]) {
+    await page.selectOption(".top .lang-pick", lng);
+    await page.locator(".side a[href='#/sites']", { hasText: sites }).waitFor();
+    for (const id of ["", "users", "presets", "resellers", "resources", "branding", "setup", "sites", "journal", "profile"]) {
+      await nav(id);
+      await page.waitForLoadState("networkidle");
+      await page.locator(".content .page").waitFor();
+      const text = await page.locator(".shell").innerText();
+      const left = text.match(UZ);
+      check(`  ${lng} #/${id}`, !left, left && left[0]);
+    }
+    await picture(`22-users-${lng}`);
+  }
+  await page.selectOption(".top .lang-pick", "uz");
+  await page.locator(".side a[href='#/sites']", { hasText: "Saytlar" }).waitFor();
+});
+await step("the sign-in page in Russian", async () => {
+  await page.selectOption(".top .lang-pick", "ru");
+  await page.click("button[aria-label='Выйти']");
+  await page.getByRole("heading", { name: "Войдите в аккаунт" }).waitFor();
+  await picture("23-login-ru");
+  await page.selectOption(".login-lang .lang-pick", "uz");
+  await page.getByRole("heading", { name: "Hisobingizga kiring" }).waitFor();
+  await signIn("billing", PW);
+  await page.locator(".hello", { hasText: "billing" }).waitFor();
+});
 await step("dark theme", async () => {
   await page.click("button[aria-label='Qorong\\'i mavzu']");
   check("  html.dark", await page.evaluate(() => document.documentElement.classList.contains("dark")));

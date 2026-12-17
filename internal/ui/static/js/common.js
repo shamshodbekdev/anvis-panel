@@ -1,6 +1,7 @@
 // Pieces several pages share.
 import { h, icon } from "./dom.js";
 import { field, copyText } from "./ui.js";
+import { t } from "./i18n.js";
 
 /** a strong random password (no look-alike letters) */
 export function newPassword(n = 16) {
@@ -14,10 +15,10 @@ export function passwordField(label = "Parol", name = "passwd", required = true,
   const inp = h("input", { class: "input mono", name, type: "password", required, minlength: 8,
     autocomplete: "new-password", spellcheck: "false" });
   const show = h("button", { class: "btn small", type: "button", onclick: () => {
-    inp.type = inp.type === "password" ? "text" : "password"; show.textContent = inp.type === "password" ? "Ko'rsatish" : "Yashirish";
+    inp.type = inp.type === "password" ? "text" : "password"; show.textContent = t(inp.type === "password" ? "Ko'rsatish" : "Yashirish");
   } }, "Ko'rsatish");
   const gen = h("button", { class: "btn small", type: "button", onclick: () => {
-    inp.value = newPassword(); inp.type = "text"; show.textContent = "Yashirish"; copyText(inp.value, "Parol yaratildi va nusxa olindi");
+    inp.value = newPassword(); inp.type = "text"; show.textContent = t("Yashirish"); copyText(inp.value, "Parol yaratildi va nusxa olindi");
   } }, icon("key", 14), "Yaratish");
   return field(label, h("div", { class: "row" }, inp, show, gen), hint);
 }

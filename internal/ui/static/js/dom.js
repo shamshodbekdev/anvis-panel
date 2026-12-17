@@ -1,6 +1,8 @@
 // The only way pages are built: elements and text nodes. Data never becomes markup
 // (ui_test.go checks no script parses strings as HTML), so nothing typed can run.
 
+import { t } from "./i18n.js";
+
 const SVGNS = "http://www.w3.org/2000/svg";
 
 function apply(el, attrs) {
@@ -14,6 +16,7 @@ function apply(el, attrs) {
         if (i > 0) el.style.setProperty(decl.slice(0, i).trim(), decl.slice(i + 1).trim());
       }
     } else if (k === "value" && el.tagName === "TEXTAREA") el.textContent = v; // a textarea's value is its text
+    else if (k === "placeholder" || k === "title" || k === "aria-label" || k === "alt") el.setAttribute(k, t(String(v)));
     else el.setAttribute(k, v === true ? "" : v);
   }
 }
@@ -21,7 +24,7 @@ function apply(el, attrs) {
 function append(el, kids) {
   for (const kid of kids.flat(Infinity)) {
     if (kid === undefined || kid === null || kid === false) continue;
-    el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+    el.append(kid instanceof Node ? kid : document.createTextNode(t(String(kid))));
   }
   return el;
 }

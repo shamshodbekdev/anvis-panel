@@ -1,6 +1,7 @@
 // Shared pieces of the pages: notices, side panels, confirmations, form fields, lists.
 import { h, icon } from "./dom.js";
 import { errText, val } from "./api.js";
+import { t } from "./i18n.js";
 
 // ---------------------------------------------------------------- notices
 export function toast(msg, bad = false) {
@@ -196,7 +197,7 @@ export function list({ columns, rows, actions = [], emptyState, onOpen, filters,
         return sortDir * (num ? (+x || 0) - (+y || 0) : x.localeCompare(y, "uz"));
       });
     }
-    count.textContent = shown.length === rows.length ? `${rows.length} ta` : `${shown.length} / ${rows.length}`;
+    count.textContent = shown.length === rows.length ? t(`${rows.length} ta`) : `${shown.length} / ${rows.length}`;
     if (selected && !shown.includes(selected)) { selected = null; sync(); }
     if (!shown.length) {
       tbody.append(h("tr", {}, h("td", { colspan: columns.length, class: "none" },

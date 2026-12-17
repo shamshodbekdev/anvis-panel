@@ -2,6 +2,7 @@
 import { h, icon } from "../dom.js";
 import { api, session, val, rows } from "../api.js";
 import { page, go } from "../shell.js";
+import { t } from "../i18n.js";
 import { list, drawer, confirm, input, select, act, toast, tag } from "../ui.js";
 
 const TYPES = ["A", "AAAA", "CNAME", "MX", "TXT", "NS", "SRV", "CAA"];
@@ -35,7 +36,7 @@ function editRecord(zone, r, redraw) {
   const prio = input("Ustuvorlik", "prio", { type: "number", min: 0, max: 65535, value: create ? 10 : val(r.prio) }, "Kichik son — birinchi.");
   const hint = h("small", { class: "muted" }, HINT[type]);
   const sel = select("Turi", "rtype", TYPES.map((t) => ({ key: t, label: t })), type);
-  const sync = (t) => { prio.hidden = !(t === "MX" || t === "SRV"); hint.textContent = HINT[t]; };
+  const sync = (ty) => { prio.hidden = !(ty === "MX" || ty === "SRV"); hint.textContent = t(HINT[ty]); };
   sel.querySelector("select").addEventListener("change", (e) => sync(e.target.value));
   sync(type);
   drawer(create ? "Yangi yozuv: " + zone : "Yozuv: " + zone, [

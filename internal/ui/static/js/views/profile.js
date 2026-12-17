@@ -2,6 +2,7 @@
 import { h, svg, icon } from "../dom.js";
 import { api, session, val } from "../api.js";
 import { page } from "../shell.js";
+import { t } from "../i18n.js";
 import { drawer, input, tag, toast, copyText } from "../ui.js";
 
 /** the QR code from the server's rows of 0 and 1, drawn as one SVG path */
@@ -30,8 +31,8 @@ function downloadText(name, text) {
 }
 
 function showRecovery(codes, redraw) {
-  const text = "AnvisPanel — zaxira kodlar (" + session.user + ")\n" +
-    "Har bir kod bir marta ishlaydi. Telefoningiz bo'lmaganda kirish uchun.\n\n" + codes.join("\n") + "\n";
+  const text = "AnvisPanel — " + t("Zaxira kodlar") + " (" + session.user + ")\n" +
+    t("Har bir kod bir marta ishlaydi. Telefoningiz bo'lmaganda kirish uchun.") + "\n\n" + codes.join("\n") + "\n";
   drawer("Zaxira kodlar", [
     h("div", { class: "note good" }, icon("shield", 18), "Ikki bosqichli kirish yoqildi."),
     h("p", {}, "Telefon yo'qolsa, shu kodlar bilan kirasiz. Ularni ", h("b", {}, "hozir"), " xavfsiz joyga saqlang: qayta ko'rsatilmaydi."),

@@ -19,7 +19,7 @@ async function newDB(redraw, users) {
     input("Baza nomi", "name", { required: true, pattern: SUFFIX, placeholder: "shop", autocapitalize: "none", spellcheck: "false" },
       "To'liq nomi: " + prefix + "<nom>. Kichik harf, raqam va _."),
     select("Kodlash", "charset", ["utf8mb4", "utf8mb3", "latin1", "cp1251"].map((c) => ({ key: c, label: c })), "utf8mb4"),
-    section("Kirish", userSel, newUser),
+    section("Kirish huquqi", userSel, newUser),
   ], { submit: "Yaratish", onSubmit: async (fd) => {
     const p = { sok: "ok", name: String(fd.get("name")).trim().toLowerCase(), charset: fd.get("charset"), server: "MySQL", user: fd.get("user") };
     if (p.user === "*") {
