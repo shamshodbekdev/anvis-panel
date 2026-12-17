@@ -27,6 +27,9 @@ type Funcs struct {
 	SiteIP string
 	// HomeBase is the parent of the account directories (default /var/www).
 	HomeBase string
+	// Spool is the directory files move through between the panel and the node's
+	// agent (the editor, downloads, uploads); "" = file transfers are off.
+	Spool string
 }
 
 // Register adds the implemented functions to srv.
@@ -49,6 +52,7 @@ func (f *Funcs) Register(srv *ispmgr.Server) {
 	f.registerDB(srv)
 	f.registerSessions(srv)
 	f.registerCron(srv)
+	f.registerFiles(srv)
 }
 
 var s = ispmgr.S

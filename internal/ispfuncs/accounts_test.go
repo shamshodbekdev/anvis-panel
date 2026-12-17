@@ -7,7 +7,10 @@ import (
 	"io"
 	"log/slog"
 	"net/url"
+	"os"
+	"path/filepath"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -30,9 +33,11 @@ type fakeAgent struct {
 	boxes    map[string]agent.Mailbox
 	ftp      map[string]agent.FTPUser
 	crontabs map[string]fakeCrontab // account -> its crontab
-	dbs      map[string]string      // database -> account
-	dbUsers  map[string][]string    // user -> granted databases
-	dbHosts  map[string]string      // user -> "localhost" | "dsbl_localhost"
+	files    map[string]map[string]*fakeFile
+	spool    string              // the panel's spool directory
+	dbs      map[string]string   // database -> account
+	dbUsers  map[string][]string // user -> granted databases
+	dbHosts  map[string]string   // user -> "localhost" | "dsbl_localhost"
 	users    map[string]*fakeUser
 	calls    []string
 	nextUID  int
@@ -478,7 +483,8 @@ func newWriteEnv(t *testing.T) *writeEnv {
 	auth := &Auth{Store: st, Accounts: &AgentPasswords{Agent: fa}}
 	srv := ispmgr.NewServer(auth, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	auth.Register(srv)
-	funcs := &Funcs{Store: st, PHP: testPHP(), Agent: fa, SiteIP: "203.0.113.7"}
+	fa.spool = t.TempDir()
+	funcs := &Funcs{Store: st, PHP: testPHP(), Agent: fa, SiteIP: "203.0.113.7", Spool: fa.spool}
 	funcs.Register(srv)
 	return &writeEnv{srv: srv, st: st, agent: fa, funcs: funcs}
 }
@@ -825,4 +831,187 @@ func (f *fakeAgent) called(call string) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Contains(f.calls, call)
+}
+
+// ---- the file manager: an in-memory tree per account; downloads and uploads go
+// through the real spool directory, as with the node's agent.
+
+type fakeFile struct {
+	dir  bool
+	data []byte
+	mode uint32
+}
+
+func (f *fakeAgent) tree(account string) map[string]*fakeFile {
+	if f.files == nil {
+		f.files = map[string]map[string]*fakeFile{}
+	}
+	if f.files[account] == nil {
+		f.files[account] = map[string]*fakeFile{"/": {dir: true, mode: 0o705}}
+	}
+	return f.files[account]
+}
+
+func fileErr(op, code string) error { return &agent.Error{Op: op, Code: code, Message: code} }
+
+func (f *fakeAgent) ListFiles(_ context.Context, account, path string) ([]agent.FileEntry, bool, error) {
+	if err := f.note("file.list", account+" "+path); err != nil {
+		return nil, false, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	t := f.tree(account)
+	if d := t[path]; d == nil || !d.dir {
+		return nil, false, fileErr("file.list", "not_found")
+	}
+	var out []agent.FileEntry
+	for p, e := range t {
+		if p != "/" && filepath.Dir(p) == path {
+			typ := "file"
+			if e.dir {
+				typ = "dir"
+			}
+			out = append(out, agent.FileEntry{Name: filepath.Base(p), Type: typ, Size: int64(len(e.data)), Mode: e.mode, MTime: 1797480000})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, false, nil
+}
+
+func (f *fakeAgent) MakeDir(_ context.Context, account, path string) error {
+	if err := f.note("file.mkdir", account+" "+path); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	t := f.tree(account)
+	if t[path] != nil {
+		return fileErr("file.mkdir", "exists")
+	}
+	if d := t[filepath.Dir(path)]; d == nil || !d.dir {
+		return fileErr("file.mkdir", "not_found")
+	}
+	t[path] = &fakeFile{dir: true, mode: 0o755}
+	return nil
+}
+
+func (f *fakeAgent) RenameFile(_ context.Context, account, from, to string) error {
+	if err := f.note("file.rename", account+" "+from+" "+to); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	t := f.tree(account)
+	if t[from] == nil {
+		return fileErr("file.rename", "not_found")
+	}
+	if t[to] != nil {
+		return fileErr("file.rename", "exists")
+	}
+	t[to] = t[from]
+	delete(t, from)
+	return nil
+}
+
+func (f *fakeAgent) CopyFile(_ context.Context, account, from, to string) error {
+	if err := f.note("file.copy", account+" "+from+" "+to); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	t := f.tree(account)
+	if t[from] == nil {
+		return fileErr("file.copy", "not_found")
+	}
+	if t[to] != nil {
+		return fileErr("file.copy", "exists")
+	}
+	c := *t[from]
+	t[to] = &c
+	return nil
+}
+
+func (f *fakeAgent) Chmod(_ context.Context, account, path string, mode uint32) error {
+	if err := f.note("file.chmod", account+" "+path); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	e := f.tree(account)[path]
+	if e == nil {
+		return fileErr("file.chmod", "not_found")
+	}
+	e.mode = mode
+	return nil
+}
+
+func (f *fakeAgent) DeleteFiles(_ context.Context, account string, paths []string) (int, error) {
+	if err := f.note("file.delete", account+" "+strings.Join(paths, ",")); err != nil {
+		return 0, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	t, n := f.tree(account), 0
+	for _, p := range paths {
+		for q := range t {
+			if q == p || strings.HasPrefix(q, p+"/") {
+				delete(t, q)
+				if q == p {
+					n++
+				}
+			}
+		}
+	}
+	return n, nil
+}
+
+func (f *fakeAgent) Zip(_ context.Context, account string, paths []string, to string) error {
+	return f.note("file.zip", account+" "+to)
+}
+
+func (f *fakeAgent) Extract(_ context.Context, account, path, to string) error {
+	return f.note("file.extract", account+" "+path+" "+to)
+}
+
+func (f *fakeAgent) Download(_ context.Context, account, path, spool string) (int64, error) {
+	if err := f.note("file.download", account+" "+path); err != nil {
+		return 0, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	e := f.tree(account)[path]
+	if e == nil {
+		return 0, fileErr("file.download", "not_found")
+	}
+	if e.dir {
+		return 0, fileErr("file.download", "invalid")
+	}
+	if err := os.WriteFile(filepath.Join(f.spool, spool), e.data, 0o600); err != nil {
+		return 0, err
+	}
+	return int64(len(e.data)), nil
+}
+
+func (f *fakeAgent) Upload(_ context.Context, account, path, spool string) (int64, error) {
+	if err := f.note("file.upload", account+" "+path); err != nil {
+		return 0, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	src := filepath.Join(f.spool, spool)
+	data, err := os.ReadFile(src)
+	if err != nil {
+		return 0, fileErr("file.upload", "not_found")
+	}
+	_ = os.Remove(src)
+	t := f.tree(account)
+	if e := t[path]; e != nil && e.dir {
+		return 0, fileErr("file.upload", "invalid")
+	}
+	mode := uint32(0o644)
+	if e := t[path]; e != nil {
+		mode = e.mode
+	}
+	t[path] = &fakeFile{data: data, mode: mode}
+	return int64(len(data)), nil
 }
