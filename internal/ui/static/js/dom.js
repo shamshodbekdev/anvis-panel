@@ -13,7 +13,8 @@ function apply(el, attrs) {
         const i = decl.indexOf(":");
         if (i > 0) el.style.setProperty(decl.slice(0, i).trim(), decl.slice(i + 1).trim());
       }
-    } else el.setAttribute(k, v === true ? "" : v);
+    } else if (k === "value" && el.tagName === "TEXTAREA") el.textContent = v; // a textarea's value is its text
+    else el.setAttribute(k, v === true ? "" : v);
   }
 }
 
@@ -67,6 +68,15 @@ const ICONS = {
   key: "M21 2l-2 2m-7.6 7.6a5.5 5.5 0 11-7.8 7.8 5.5 5.5 0 017.8-7.8zM15.5 7.5l3 3L22 7l-3-3",
   refresh: "M23 4v6h-6M1 20v-6h6M3.5 9a9 9 0 0114.9-3.4L23 10M1 14l4.6 4.4A9 9 0 0020.5 15",
   activity: "M22 12h-4l-3 9L9 3l-3 9H2",
+  chart: "M3 3v18h18M7 15l4-4 3 3 6-6",
+  palette: "M12 22a10 10 0 110-20c5.5 0 10 4 10 9a5 5 0 01-5 5h-2a2 2 0 00-1.5 3.3A1.5 1.5 0 0112 22zM7.5 11h.01M10.5 7h.01M15.5 7.5h.01",
+  briefcase: "M3 7h18v13H3zM8 7V5a2 2 0 012-2h4a2 2 0 012 2v2M3 13h18",
+  file: "M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8zM14 2v6h6",
+  upload: "M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M17 8l-5-5-5 5M12 3v12",
+  download: "M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3",
+  up: "M12 19V5M5 12l7-7 7 7",
+  link: "M10 13a5 5 0 007.5.5l3-3a5 5 0 00-7-7l-1.7 1.7M14 11a5 5 0 00-7.5-.5l-3 3a5 5 0 007 7l1.7-1.7",
+  language: "M5 8l6 6M4 14l6-6 2-3M2 5h12M7 2h1M22 22l-5-10-5 10M14 18h6",
 };
 
 export function icon(name, size = 18) {

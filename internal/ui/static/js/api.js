@@ -48,10 +48,19 @@ export async function api(fn, params = {}, su = session.acting) {
 
 /** a multipart call (file uploads) */
 export async function apiForm(fn, form, su = session.acting) {
-  form.set("func", fn); form.set("out", "json");
-  if (session.id) form.set("auth", session.id);
-  if (su) form.set("su", su);
-  return send(form);
+  // the server reads the fields up to the first file and streams the file: so the call's
+  // own fields go first, then the plain fields, then the files
+  const out = new FormData();
+  out.set("func", fn); out.set("out", "json");
+  if (session.id) out.set("auth", session.id);
+  if (su) out.set("su", su);
+  const files = [];
+  for (const [k, v] of form.entries()) {
+    if (["func", "out", "auth", "su"].includes(k)) continue;
+    if (typeof v === "string") out.append(k, v); else if (v.name || v.size) files.push([k, v]);
+  }
+  for (const [k, v] of files) out.append(k, v, v.name);
+  return send(out);
 }
 
 async function send(body) {

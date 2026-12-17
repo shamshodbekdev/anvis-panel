@@ -156,10 +156,11 @@ export function list({ columns, rows, actions = [], emptyState, onOpen, filters,
   const search = searchKeys ? h("input", { class: "input search", type: "search", placeholder: "Qidirish…", "aria-label": "Qidirish" }) : null;
   const buttons = actions.map((a) => {
     const b = h("button", { class: "btn" + (a.primary ? " primary" : "") + (a.danger ? " danger" : ""), type: "button",
-      onclick: () => a.run(selected) }, a.icon ? icon(a.icon, 16) : null, a.label);
+      onclick: () => { try { Promise.resolve(a.run(selected)).catch((e) => toast(errText(e), true)); } catch (e) { toast(errText(e), true); } } }, a.icon ? icon(a.icon, 16) : null, a.label);
     b._needs = a.needs;
     return b;
   });
+  const openRow = (r) => { if (onOpen) Promise.resolve().then(() => onOpen(r)).catch((e) => toast(errText(e), true)); };
   const sync = () => buttons.forEach((b) => { if (b._needs) b.disabled = !selected || !b._needs(selected); });
   const textOf = (c, r) => String(c.text ? c.text(r) : c.key ? val(r[c.key]) : "");
   const count = h("span", { class: "count" });
@@ -207,9 +208,9 @@ export function list({ columns, rows, actions = [], emptyState, onOpen, filters,
         columns.map((c) => h("td", { class: (c.mono ? "mono " : "") + (c.hideSmall ? "hide-sm" : "") }, c.cell ? c.cell(r) : textOf(c, r))));
       if (r === selected) { tr.classList.add("sel"); tr.setAttribute("aria-selected", "true"); }
       tr.addEventListener("click", () => choose(tr, r));
-      tr.addEventListener("dblclick", () => onOpen && onOpen(r));
+      tr.addEventListener("dblclick", () => openRow(r));
       tr.addEventListener("keydown", (e) => {
-        if (e.key === "Enter") { choose(tr, r); onOpen && onOpen(r); }
+        if (e.key === "Enter") { choose(tr, r); openRow(r); }
         else if (e.key === " ") { e.preventDefault(); choose(tr, r); }
         else if (e.key === "ArrowDown" && tr.nextElementSibling) { e.preventDefault(); tr.nextElementSibling.focus(); }
         else if (e.key === "ArrowUp" && tr.previousElementSibling) { e.preventDefault(); tr.previousElementSibling.focus(); }

@@ -2,6 +2,7 @@
 // act for the account, suspend, two-factor reset, delete.
 import { h, icon } from "../dom.js";
 import { api, session, val, rows } from "../api.js";
+import { newPassword, passwordField } from "../common.js";
 import { page, go } from "../shell.js";
 import { list, drawer, confirm, input, select, check, section, field, activeTag, bar, mib, act, toast, copyText } from "../ui.js";
 
@@ -18,23 +19,7 @@ const LIMITS = [
 ];
 
 /** a strong random password (no look-alike characters) */
-export function newPassword(n = 16) {
-  const abc = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-  const r = crypto.getRandomValues(new Uint32Array(n));
-  return Array.from(r, (x) => abc[x % abc.length]).join("");
-}
 
-function passwordField(label = "Parol") {
-  const inp = h("input", { class: "input mono", name: "passwd", type: "password", required: true, minlength: 8,
-    autocomplete: "new-password", spellcheck: "false" });
-  const show = h("button", { class: "btn small", type: "button", onclick: () => {
-    inp.type = inp.type === "password" ? "text" : "password"; show.textContent = inp.type === "password" ? "Ko'rsatish" : "Yashirish";
-  } }, "Ko'rsatish");
-  const gen = h("button", { class: "btn small", type: "button", onclick: () => {
-    inp.value = newPassword(); inp.type = "text"; show.textContent = "Yashirish"; copyText(inp.value, "Parol yaratildi va nusxa olindi");
-  } }, icon("key", 14), "Yaratish");
-  return field(label, h("div", { class: "row" }, inp, show, gen), "Kamida 8 belgi. «Yaratish» kuchli parol beradi.");
-}
 
 /** limit fields; placeholders show what the plan gives, values what is set */
 function limitFields(current = {}, planned = {}) {
