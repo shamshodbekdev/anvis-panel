@@ -128,7 +128,7 @@ fn dummy_hash() -> &'static str {
 impl<S: Sys> Ops<S> {
     pub fn dispatch(&self, op: &str, a: Value) -> OpResult {
         match op {
-            "ping" => Ok(json!({"node": self.cfg.node, "version": env!("CARGO_PKG_VERSION")})),
+            "ping" => Ok(json!({"node": self.cfg.node, "version": crate::VERSION})),
             "account.ensure" => self.account_ensure(args(a)?),
             "account.set_password" => self.set_password(args(a)?),
             "account.verify_password" => self.verify_password(args(a)?),

@@ -30,6 +30,12 @@ const USAGE: &str =
 anvis-agent render reads sites (a JSON array) on stdin and prints their nginx and Apache
 configuration as JSON, without root and without touching the system.";
 
+/// The release this build belongs to (ANVIS_VERSION at build time), else the crate's version.
+pub(crate) const VERSION: &str = match option_env!("ANVIS_VERSION") {
+    Some(v) => v,
+    None => env!("CARGO_PKG_VERSION"),
+};
+
 fn main() {
     let mut cfg = ops::Config::default();
     let mut socket = String::from("/run/anvis/agent.sock");
@@ -67,7 +73,7 @@ fn main() {
             "--dns-database" => cfg.dns.database = val(),
             "--max-in-flight" => max_in_flight = num(&val()) as usize,
             "--version" => {
-                println!("anvis-agent {}", env!("CARGO_PKG_VERSION"));
+                println!("anvis-agent {}", crate::VERSION);
                 return;
             }
             _ => die(USAGE),
