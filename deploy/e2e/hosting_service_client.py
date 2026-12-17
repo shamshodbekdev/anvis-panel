@@ -1,6 +1,6 @@
 """End-to-end: the xosting.net hosting service's own ISPmanager client against AnvisPanel.
 
-Runs inside the hosting-service image (deploy/e2e/run.sh); every step is what the billing
+Runs inside the hosting-service image (deploy/shadow/shadow-it.sh); every step is what the billing
 system does with a hosting order: create, sign in, password, plan change, suspend, resume,
 the order's site (HTTPS from the start, redirect, certificate), delete — against anvisd +
 anvis-agent with real nginx and Apache on a (container) system.

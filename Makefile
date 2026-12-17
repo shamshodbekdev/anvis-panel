@@ -2,7 +2,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X main.version=$(VERSION)
 GO_IMAGE := golang:1.27
 
-.PHONY: agent-dns-it ui-it qr-it ci-local agent-files-it agent-cron-it agent-render-check agent-web-it agent-mail-it test build run fmt docker-test clean
+.PHONY: shadow e2e agent-dns-it ui-it qr-it ci-local agent-files-it agent-cron-it agent-render-check agent-web-it agent-mail-it test build run fmt docker-test clean
 
 test:
 	@test -z "$$(gofmt -l .)" || { echo "gofmt needed:"; gofmt -l .; exit 1; }
@@ -88,6 +88,8 @@ qr-it: ## the QR codes of two-factor sign-in scan: zbar reads a symbol of every 
 acme-it: ## ACME client against Pebble (Let's Encrypt's test CA), real HTTP-01 validation
 	deploy/tools/acme-it.sh
 
-e2e: agent-build ## end-to-end: hosting-service client → anvisd → anvis-agent (Rocky Linux 9 container)
-	docker run --rm -v $(CURDIR):/src -w /src -e CGO_ENABLED=0 golang:1.27 go build -trimpath -o .bin/anvisd ./cmd/anvisd
-	deploy/e2e/run.sh
+shadow: agent-build ## shadow run: the hosting service and the mobile panel against a disposable node
+	docker run --rm -v $(CURDIR):/src -w /src -e CGO_ENABLED=0 mirror.gcr.io/library/golang:1.27 go build -trimpath -o .bin/anvisd ./cmd/anvisd
+	deploy/shadow/shadow-it.sh
+
+e2e: shadow ## (the end-to-end run of the platform's clients is the shadow run)
