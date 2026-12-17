@@ -4,8 +4,12 @@
 package crontab
 
 import (
+	"bufio"
+	"io"
+	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 var (
@@ -80,3 +84,81 @@ const (
 	MaxCommand     = 4096
 	MaxDescription = 512
 )
+
+// Job is one job of a crontab.
+type Job struct {
+	Schedule, Command, Description string
+	Active                         bool
+}
+
+var envLine = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*\s*=`)
+
+// split cuts a job line into its schedule (n whitespace-separated fields) and the
+// command, which keeps its own spacing.
+func split(line string, n int) (string, string) {
+	rest := strings.TrimSpace(line)
+	var fields []string
+	for len(fields) < n {
+		i := strings.IndexAny(rest, " \t")
+		if i < 0 {
+			return "", ""
+		}
+		fields = append(fields, rest[:i])
+		rest = strings.TrimLeft(rest[i:], " \t")
+	}
+	return strings.Join(fields, " "), strings.TrimSpace(rest)
+}
+
+// job reads one job line; ok is false when it is not a job the node would accept.
+func job(line string) (Job, bool) {
+	line = strings.TrimSpace(line)
+	n := 5
+	if strings.HasPrefix(line, "@") {
+		n = 1
+	}
+	sched, cmd := split(line, n)
+	sched, good := Schedule(sched)
+	if !good || cmd == "" || len(cmd) > MaxCommand || strings.ContainsAny(cmd, "\r\x00") {
+		return Job{}, false
+	}
+	return Job{Schedule: sched, Command: cmd, Active: true}, true
+}
+
+// Parse reads a crontab as the previous panel or AnvisPanel wrote it: a "## text" line
+// describes the job below it and a job commented out with "#" is switched off;
+// NAME=value lines and other comments are not jobs. A job line the node would refuse
+// is counted in skipped instead of being returned.
+func Parse(r io.Reader) (jobs []Job, skipped int, err error) {
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 64*1024), 1<<20)
+	desc := ""
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		switch {
+		case line == "" || envLine.MatchString(line):
+		case strings.HasPrefix(line, "##"):
+			desc = strings.TrimSpace(strings.TrimLeft(line, "#"))
+			if len(desc) > MaxDescription || strings.ContainsFunc(desc, unicode.IsControl) {
+				desc = ""
+			}
+		case strings.HasPrefix(line, "#"):
+			// a job switched off; any other comment is not a job
+			if j, ok := job(line[1:]); ok {
+				j.Active, j.Description = false, desc
+				jobs = append(jobs, j)
+				desc = ""
+			}
+		default:
+			j, ok := job(line)
+			if !ok {
+				skipped++
+				desc = ""
+				continue
+			}
+			j.Description = desc
+			jobs = append(jobs, j)
+			desc = ""
+		}
+	}
+	return jobs, skipped, sc.Err()
+}
