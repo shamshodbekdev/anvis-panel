@@ -521,6 +521,24 @@ impl<S: Sys> Ops<S> {
         Ok(serde_json::Value::Object(out))
     }
 
+    /// The MySQL server's version as the server reports it ("8.0.46-cll-lve").
+    pub(crate) fn db_version(&self) -> OpResult {
+        let rows = self.sql("SELECT VERSION();")?;
+        let v = rows
+            .first()
+            .and_then(|r| r.first())
+            .cloned()
+            .unwrap_or_default();
+        if v.is_empty()
+            || !v
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || ".-_+~".contains(c))
+        {
+            return Err(invalid(format!("unexpected server version {v:?}")));
+        }
+        Ok(json!({ "version": v }))
+    }
+
     /// A phpMyAdmin session user on one database of the account.
     pub(crate) fn db_session_open(&self, a: SessionArgs) -> OpResult {
         self.check_db(&a.account, &a.db, 64)?;

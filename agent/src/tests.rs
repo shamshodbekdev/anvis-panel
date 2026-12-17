@@ -2840,3 +2840,16 @@ fn guard_usage_sums_per_account() {
     assert!(r["accounts"].get("root").is_none());
     assert_eq!(r["missing"], json!(["root", "nosuch"]));
 }
+
+#[test]
+fn the_mysql_version_as_the_server_reports_it() {
+    let t = mail_setup();
+    t.sql_reply("SELECT VERSION()", "8.0.46-cll-lve\n");
+    let r = t.call("db.version", json!({})).unwrap();
+    assert_eq!(r["version"], "8.0.46-cll-lve");
+    assert_eq!(t.sql(), ["SELECT VERSION();"]);
+    // anything else is refused rather than passed on to the pages
+    let t = mail_setup();
+    t.sql_reply("SELECT VERSION()", "8.0<script>\n");
+    assert!(t.call("db.version", json!({})).is_err());
+}

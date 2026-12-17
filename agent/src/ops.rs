@@ -151,6 +151,7 @@ impl<S: Sys> Ops<S> {
             "db.suspend" => self.db_suspend(args(a)?),
             "db.release" => self.db_release(args(a)?),
             "db.sizes" => self.db_sizes(args(a)?),
+            "db.version" => self.db_version(),
             "db.session.open" => self.db_session_open(args(a)?),
             "db.session.sweep" => self.db_session_sweep(args(a)?),
             "dns.zone.get" => self.dns_zone_get(args(a)?),

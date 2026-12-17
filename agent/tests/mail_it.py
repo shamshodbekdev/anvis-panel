@@ -171,6 +171,8 @@ r = mysql_as("u1_shop", "u1_other", "SELECT 1")
 check("no access to a database not granted", r.returncode != 0)
 sizes = call("db.sizes", account="u1").get("result", {})
 check("db.sizes", "u1_shop" in sizes, sizes)
+v = call("db.version").get("result", {}).get("version", "")
+check("db.version: the server's own", v.split("-")[0].count(".") == 2 and v[0].isdigit(), v)
 
 r = call("db.suspend", account="u1", suspended=True)
 check("db.suspend", ok(r) and r["result"]["users"] == ["u1_shop"], r)
