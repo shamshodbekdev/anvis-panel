@@ -92,7 +92,7 @@ Legend: **H** = hosting-service, **M** = mobile panel. `su` = called with `su=<a
 | `db.users`, `db.users.edit` | M (su) | list · form/submit |
 | `ftp.user`, `ftp.user.edit`, `ftp.user.delete` | H (usage), M (su) | list · form/submit · action |
 | `domain` | H (usage, su) | list |
-| `scheduler`, `scheduler.edit`, `scheduler.delete`, `scheduler.suspend`, `scheduler.resume` | M (su) | list · form/submit · actions |
+| `scheduler`, `scheduler.edit`, `scheduler.delete`, `scheduler.suspend`, `scheduler.resume` | M (su) | list · form/submit · actions ✅ |
 
 ### Sessions
 
@@ -281,3 +281,26 @@ hashes, so `/mancgi/dbadmin` makes a MySQL user for that sign-in alone: `<accoun
 PRIVILEGES` without `GRANT OPTION` on the one database. It lives four hours; `anvisd` sweeps expired ones every ten
 minutes, and the account's suspension or release and dropping the database end them at once. The form's action
 is `ANVIS_PHPMYADMIN_URL`; at cut-over the panel's address must route `/mancgi/` to `anvisd` as it does `/ispmgr`.
+
+### Cron (milestone 6), recorded from the live panel
+
+| Function | Answer |
+|---|---|
+| `scheduler` | rows `key` (the job's id), `command`, `interval` (the five crontab fields or `@daily`…), `active` (`on`/`off`), `description` and `dkey` (the same text), `schedule_type` (`$orig` `type_expert`) |
+| `scheduler.edit` form | `command`, `description`, `active`, `schedule_type=type_expert`, `input_min`, `input_hour`, `input_dmonth`, `input_month`, `input_dweek` |
+| `scheduler.edit` submit | `ok`, `elid` = the job's id. Only `schedule_type=type_expert` (or none); a special such as `@daily` goes in `input_min`. An edit changes only the fields it sends. Errors: `value` (`command`, `description`, `input_min`, `schedule_type`), `limit` (`limit_scheduler`) |
+| `scheduler.delete`, `.suspend`, `.resume` | `ok`; `elid` = one id or a list; a job of another account answers `missed` |
+
+The crontab is cronie's spool file `/var/spool/cron/<account>` (root, 0600) in the old panel's layout:
+`MAILTO=""`, a `## description` line above each job, one `<schedule>\t<command>` line per job; a job switched off,
+and every job of a suspended account, stays in the file commented out with `#`. The file is written whole from the
+panel's list, before the store changes, so a refused write changes nothing.
+
+cronie ignores a whole crontab when one line of it is wrong, so the panel and the agent accept a schedule only when
+cronie 1.5 does (`internal/crontab`, `agent/src/cron.rs`; the integration test runs `crontab -T` on every accepted
+schedule and checks that `crond` runs the jobs as the account). That is narrower than cronie in places: no step after
+a single value (`5/10`, which cronie 1.5 refuses too), no reversed ranges, steps up to the field's maximum.
+
+**Importing cron jobs.** `anvisd import -cron-spool /var/spool/cron` reads the crontabs of user-level accounts
+only (root's holds the system's jobs). A line the node would refuse is not imported; its count is printed.
+
