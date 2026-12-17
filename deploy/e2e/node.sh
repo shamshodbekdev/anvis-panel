@@ -3,7 +3,20 @@
 # container): anvis-agent as root, anvisd as the unprivileged "anvis" user, two presets.
 # STAFF_PW comes from the environment. Never run it on a real server.
 set -e
-dnf -q -y install python3 procps-ng util-linux nginx httpd openssl >/dev/null 2>&1
+dnf -q -y install epel-release dnf-plugins-core >/dev/null 2>&1 && dnf config-manager --set-enabled crb
+dnf -q -y install --allowerasing python3 procps-ng util-linux nginx httpd openssl \
+  mysql-server exim dovecot proftpd cronie pdns libcap >/dev/null 2>&1
+dnf -q -y --setopt=tsflags= install pdns-backend-mysql >/dev/null 2>&1
+# MySQL for the databases and PowerDNS's tables (the agent writes zones there; no DNS
+# server needs to answer for the pages)
+setcap -r /usr/libexec/mysqld 2>/dev/null || true
+/usr/libexec/mysqld --initialize-insecure --user=mysql
+/usr/libexec/mysqld --user=mysql >/dev/null 2>&1 &
+printf '[client]\nuser=root\nsocket=/var/lib/mysql/mysql.sock\n' > /root/.my.cnf; chmod 600 /root/.my.cnf
+for _ in $(seq 60); do mysql -e 'SELECT 1' >/dev/null 2>&1 && break; sleep 1; done
+mysql -e 'CREATE DATABASE powerdns'
+mysql powerdns < "$(ls /usr/share/doc/pdns-backend-mysql*/schema.mysql.sql /usr/share/doc/pdns*/schema.mysql.sql 2>/dev/null | head -1)"
+mkdir -p /etc/exim/ssl /var/spool/cron
 groupadd -r anvisweb; useradd -r -M -s /sbin/nologin anvis
 # the web servers as the installer leaves them: nginx in front with the vhost layout,
 # Apache behind it on the loopback
@@ -28,9 +41,14 @@ import sqlite3, json
 db = sqlite3.connect("/var/lib/anvis/anvis.db")
 db.execute("INSERT INTO presets(name, level, limits) VALUES (?,?,?)", ("nano", 16, json.dumps({"limit_quota": "2048", "limit_webdomains": "1", "limit_shell": "on"})))
 db.execute("INSERT INTO presets(name, level, limits) VALUES (?,?,?)", ("pro", 16, json.dumps({"limit_quota": "20480", "limit_webdomains": "10", "limit_shell": "on"})))
+db.execute("INSERT INTO presets(name, level, limits) VALUES (?,?,?)", ("full", 16, json.dumps({"limit_quota": "20480", "limit_webdomains": "10",
+    "limit_emails": "10", "limit_emaildomains": "5", "limit_db": "5", "limit_ftp_users": "5", "limit_scheduler": "5", "limit_domains": "5",
+    "limit_shell": "on", "limit_cl_cpu": "100", "limit_cl_pmem": "1024", "limit_cl_nproc": "40", "limit_cl_io": "4096"})))
+db.execute("INSERT INTO presets(name, level, limits) VALUES (?,?,?)", ("rstart", 24, json.dumps({"limit_users": "5", "limit_quota": "51200",
+    "limit_webdomains": "20", "limit_emails": "50", "limit_db": "20"})))
 db.commit()
 PY
 ANVIS_DB=/var/lib/anvis/anvis.db ANVIS_AGENT_SOCKET=/run/anvis/agent.sock ANVIS_QUOTA_MOUNT=off \
 ANVIS_ACME_DIRECTORY=https://pebble:14000/dir ANVIS_ACME_INSECURE=1 ANVIS_ACME_EMAIL=admin@e2e-site.uz \
-ANVIS_LISTEN=0.0.0.0:1600 ANVIS_ALLOW_PUBLIC_LISTEN=1 runuser -u anvis -- /usr/sbin/anvisd >/var/log/anvisd.log 2>&1 &
+ANVIS_DNS_NS=ns1.e2e-host.uz,ns2.e2e-host.uz ANVIS_LISTEN=0.0.0.0:1600 ANVIS_ALLOW_PUBLIC_LISTEN=1 runuser -u anvis -- /usr/sbin/anvisd >/var/log/anvisd.log 2>&1 &
 sleep 1; touch /ready; sleep infinity

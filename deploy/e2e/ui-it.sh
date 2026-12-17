@@ -14,7 +14,7 @@ docker network create "$NET" >/dev/null
 docker run -d --name "$NODE" --network "$NET" --network-alias anvis -e STAFF_PW="$PW" \
   -v "$AGENT_BIN:/usr/sbin/anvis-agent:ro" \
   -v "$PWD/.bin/anvisd:/usr/sbin/anvisd:ro" -v "$PWD/deploy/e2e/node.sh:/node.sh:ro" "$ROCKY" bash /node.sh >/dev/null
-for _ in $(seq 240); do docker exec "$NODE" test -f /ready 2>/dev/null && break; sleep 1; done
+for _ in $(seq 600); do docker exec "$NODE" test -f /ready 2>/dev/null && break; sleep 1; done
 docker exec "$NODE" test -f /ready
 status=0
 shots=${SHOTS:-}
