@@ -86,6 +86,10 @@ agent_job() {
     dnf -q -y install python3 zip unzip tar procps-ng util-linux >/dev/null 2>&1 && python3 /fit.py'
 }
 
+# Actions on a Node.js version GitHub is dropping warn on every run: none allowed.
+step "workflow: actions on a supported Node.js"
+python3 deploy/tools/check-actions.py
+
 case "$what" in
   go) go_job ;;
   agent) agent_job ;;
