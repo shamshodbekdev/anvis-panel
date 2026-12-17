@@ -365,3 +365,23 @@ like a password sign-in (`auth`, `user`, `level`). A key works once, only with t
 a suspended account; a new password or the account's deletion drops its unused keys. So a session id never travels
 in an address, and a link opened twice (a preview bot, a reload) does not lock the customer out by itself.
 
+
+### Resellers (milestone 8)
+
+A reseller (level 24) exists only in the panel: no system user, no home, no sites. It signs
+in with an Argon2id hash kept with the account (`accounts.password_hash`); hosting accounts
+keep an empty hash and are checked against the system by the agent.
+
+| Function | Who | Notes |
+|---|---|---|
+| `reseller` | administrator | rows: `name`, `active`, `fullname`, `preset`, `clients`, `quota_used` (the clients' disk use), `limit_users`, `limit_quota`, `limit_webdomains`, `limit_emails`, `limit_db`, and `given_quota`, `given_webdomains`, `given_emails`, `given_db` (the clients' limits together) |
+| `reseller.edit` | administrator | create: `name`, `passwd`, `preset` (a level-24 preset, else `missed/preset`); update: `elid` with `passwd`, `preset` (all of its limits), `limit_*`, `fullname`; a name used by staff is `exists/user` |
+| `reseller.suspend` / `reseller.resume` | administrator | the reseller and all of its clients (with their sites, mail, FTP, databases and cron); a suspended reseller cannot sign in |
+| `reseller.delete` | administrator | the reseller and all of its clients; an unknown name is ok |
+
+A reseller's preset caps what its clients are given together, checked when it creates a
+client and when a client's preset or limits change: `limit_users` (how many clients),
+`limit_quota`, `limit_webdomains`, `limit_emails`, `limit_db` (sums of the clients'
+limits; a client without a limit counts as unlimited). Over a total:
+`limit/<limit>` "The reseller r… may give its clients N in all …". The `user.*` functions
+work on hosting accounts only.
