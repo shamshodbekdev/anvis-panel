@@ -113,7 +113,8 @@ Legend: **H** = hosting-service, **M** = mobile panel. `su` = called with `su=<a
 
 ## 3. Not needed
 
-- `file.*` — the mobile panel has its own UID-dropped file agent; it never calls the panel for files.
+- `file.*` from the platform — the mobile panel has its own file agent and never calls the panel
+  for files. AnvisPanel's own file manager uses the functions in "Files (milestone 6)" below.
 - Reseller white-label brands — handled by the host bridge (`deploy/ispmanager/reseller-brands.py`
   in xosting-backend); AnvisPanel replaces it natively (custom panel domain per reseller).
 
@@ -303,6 +304,31 @@ a single value (`5/10`, which cronie 1.5 refuses too), no reversed ranges, steps
 
 **Importing cron jobs.** `anvisd import -cron-spool /var/spool/cron` reads the crontabs of user-level accounts
 only (root's holds the system's jobs). A line the node would refuse is not imported; its count is printed.
+
+### Files (milestone 6)
+
+For a hosting account, signed in or through `su` (staff have no files: `access`). Paths are as the
+customer sees them, inside the home (`/www/site.uz`); `..` answers `value`.
+
+| Function | Parameters | Answer |
+|---|---|---|
+| `file` | `path` (default `/`) | rows `name`, `type` (`dir`, `file`, `link`, `other`), `size`, `mode` (`0644`), `mtime` (UTC), `target` for a link; `path`, `truncated` (`on` past 10 000 entries) |
+| `file.mkdir` | `path` | `ok`; `exists` |
+| `file.rename`, `file.copy` | `from`, `to` | `ok`; never replaces: `exists` (`to`). A copy takes whole directories, links as links |
+| `file.chmod` | `path`, `mode` (octal, at most `777`) | `ok`; never through a link |
+| `file.delete` | `path` (1–1000 times) | `ok`, `deleted`; a link goes, not what it points to |
+| `file.zip` | `path` (1–1000), `to` (`.zip`, new) | `ok` |
+| `file.extract` | `path` (`.zip`, `.tar`, `.tar.gz`/`.tgz`, `.tar.bz2`, `.tar.xz`), `to` | `ok`; never overwrites a file, never writes outside `to` |
+| `file.edit` | `path` | form `path`, `content`; UTF-8 text up to 1 MiB, else `value` |
+| `file.save` | `path`, `content` (UTF-8, up to 1 MiB) | `ok`; replaces the file at once, keeping its permissions |
+| `file.download` | `path` | the file as an attachment (`application/octet-stream`), or an error document |
+| `file.upload` | `multipart/form-data`: `path` (the directory), optional `name`, then the file part (fields first) | `ok`, `path`, `size`; up to 2 GiB; replaces a file of that name |
+
+Every job runs on the node in a helper started with the account's uid, gid and groups (`anvis-agent
+file-helper`), so the kernel keeps it out of other accounts' and root's files, also through links the
+customer planted. Contents move through the panel's spool (`ANVIS_SPOOL`, default `/var/lib/anvis/spool`,
+0700, the panel's user): an upload is spooled only after sign-in and spent by the agent; a download's copy is
+unlinked as soon as it is opened; anything left by a failure goes after an hour.
 
 ### One-time sign-in (milestone 6)
 

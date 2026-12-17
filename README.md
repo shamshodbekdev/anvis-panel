@@ -62,11 +62,11 @@ plan and dates: **[docs/ROADMAP.md](docs/ROADMAP.md)**
 | Area | State |
 |---|---|
 | `/ispmgr` wire protocol — request parsing, document encoding, errors, `su` delegation, auth ordering | ✅ done, 92 % test coverage, verified with both real clients |
-| Store + importer | in progress |
-| Accounts, presets, resellers, quotas | planned (day 3) |
-| Sites, SSL (ACME) | planned (day 4) |
-| Mail, databases, FTP | planned (day 5) |
-| Cron, sessions, one-time login | planned (day 6) |
+| Store + importer | ✅ done (day 2) |
+| Accounts, presets, resellers, quotas | ✅ done (day 3) |
+| Sites, SSL (ACME) | ✅ done (day 4) |
+| Mail, databases, FTP, phpMyAdmin sign-in | ✅ done (day 5) |
+| File manager (as the account), cron, one-time login | ✅ done (day 6) |
 | Panel UI | planned (days 7–8) |
 | AnvisGuard | designed; observe mode day 8 |
 
