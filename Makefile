@@ -2,7 +2,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X main.version=$(VERSION)
 GO_IMAGE := golang:1.27
 
-.PHONY: qr-it ci-local agent-files-it agent-cron-it agent-render-check agent-web-it agent-mail-it test build run fmt docker-test clean
+.PHONY: ui-it qr-it ci-local agent-files-it agent-cron-it agent-render-check agent-web-it agent-mail-it test build run fmt docker-test clean
 
 test:
 	@test -z "$$(gofmt -l .)" || { echo "gofmt needed:"; gofmt -l .; exit 1; }
@@ -71,6 +71,10 @@ agent-it: agent-build ## integration test: the agent as root in a disposable Roc
 
 ci-local: ## every CI step, locally; run before each push
 	deploy/tools/ci-local.sh
+
+ui-it: agent-build ## the panel's pages in Chromium (Playwright) against a disposable node
+	docker run --rm -v $(CURDIR):/src -w /src -e CGO_ENABLED=0 mirror.gcr.io/library/golang:1.27 go build -trimpath -o .bin/anvisd ./cmd/anvisd
+	deploy/e2e/ui-it.sh
 
 qr-it: ## the QR codes of two-factor sign-in scan: zbar reads a symbol of every version
 	deploy/tools/qr-it.sh

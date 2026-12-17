@@ -1,0 +1,211 @@
+// The panel's pages in a real browser (Chromium through Playwright) against a real
+// node: anvisd and anvis-agent in a disposable Rocky Linux 9 container (ui-it.sh).
+// Everything a person would do on day one: sign in, create an account, act for it,
+// make a site, look at its certificate, turn two-factor sign-in on and use it,
+// suspend and delete the account. Any script error or console error fails the run.
+import { chromium } from "playwright";
+import { createHmac } from "node:crypto";
+
+const BASE = process.env.PANEL || "http://anvis:1600";
+const PW = process.env.STAFF_PW;
+let failed = 0;
+const problems = [];
+
+function check(name, cond, detail = "") {
+  console.log((cond ? "PASS " : "FAIL ") + name + (cond ? "" : "  [" + detail + "]"));
+  if (!cond) failed++;
+}
+let shot = 0;
+// with SHOTS set, pictures of the main pages too (to look at the design)
+const picture = (name) => (process.env.SHOTS ? page.screenshot({ path: `${process.env.SHOTS}/${name}.png`, fullPage: true, animations: "disabled" }).catch(() => {}) : null);
+async function step(name, fn) {
+  try { await fn(); console.log("PASS " + name); }
+  catch (e) {
+    failed++;
+    console.log("FAIL " + name + "  [" + String(e.message || e).split("\n")[0] + "]");
+    // what the page showed: the address, its messages, and a picture when there is a place for it
+    const said = await page.locator(".err, .toast, .note").allTextContents().catch(() => []);
+    console.log("     at " + page.url() + (said.filter(Boolean).length ? " | " + said.filter(Boolean).join(" | ") : ""));
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/fail-${++shot}.png`, fullPage: true }).catch(() => {});
+    // the next step starts from a page without open panels
+    await page.keyboard.press("Escape").catch(() => {});
+    await page.keyboard.press("Escape").catch(() => {});
+  }
+}
+
+// RFC 6238 code from a base32 secret
+function totp(secret, at = Date.now()) {
+  const abc = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  let bits = "";
+  for (const c of secret.replace(/\s/g, "")) bits += abc.indexOf(c).toString(2).padStart(5, "0");
+  const key = Buffer.from(bits.match(/.{8}/g).map((b) => parseInt(b, 2)));
+  const msg = Buffer.alloc(8);
+  msg.writeBigUInt64BE(BigInt(Math.floor(at / 1000 / 30)));
+  const sum = createHmac("sha1", key).update(msg).digest();
+  const off = sum[sum.length - 1] & 15;
+  return String((sum.readUInt32BE(off) & 0x7fffffff) % 1e6).padStart(6, "0");
+}
+
+const browser = await chromium.launch();
+const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 } });
+const page = await ctx.newPage();
+page.on("pageerror", (e) => problems.push("page error: " + e.message));
+page.on("console", (m) => { if (m.type() === "error") problems.push("console: " + m.text()); });
+page.setDefaultTimeout(15000);
+
+const toast = (text) => page.locator(".toast", { hasText: text }).first().waitFor();
+const row = (text) => page.locator("tbody tr", { hasText: text }).first();
+// toolbar buttons by their whole label ("O'chirish" is not "2FA'ni o'chirish")
+const button = (name) => page.locator(".toolbar button").filter({ hasText: new RegExp("^" + name + "$") }).first();
+const drawerButton = (name) => page.locator(".drawer footer button", { hasText: name });
+async function signIn(user, pw) {
+  await page.fill("input[name=username]", user);
+  await page.fill("input[name=password]", pw);
+  await page.click("button[type=submit]");
+}
+
+await step("sign-in page", async () => {
+  await page.goto(BASE + "/");
+  await page.getByRole("heading", { name: "Hisobingizga kiring" }).waitFor();
+  await picture("01-login");
+});
+await step("a wrong password is refused", async () => {
+  await signIn("billing", "not the password");
+  await page.locator(".err", { hasText: "Login yoki parol noto'g'ri" }).waitFor();
+});
+await step("staff sign in: the server dashboard", async () => {
+  await signIn("billing", PW);
+  await page.locator(".hello", { hasText: "billing" }).waitFor();
+  await page.locator(".stat-head", { hasText: /^Foydalanuvchilar$/ }).waitFor();
+  await picture("02-dashboard-admin");
+});
+
+await step("create an account with a plan", async () => {
+  await page.click("a[href='#/users']");
+  await button("Yangi").click();
+  await page.fill(".drawer input[name=name]", "uitest1");
+  await page.fill(".drawer input[name=passwd]", "Ui test password 1");
+  await page.selectOption(".drawer select[name=preset]", "nano");
+  await picture("03-new-user");
+  await drawerButton("Yaratish").click();
+  await toast("Foydalanuvchi yaratildi");
+  await row("uitest1").waitFor();
+  check("  its plan shows", (await row("uitest1").textContent()).includes("nano"));
+});
+await step("act for the account", async () => {
+  await row("uitest1").click();
+  await button("Kirish").click();
+  await page.locator(".acting", { hasText: "uitest1" }).waitFor();
+  await page.locator(".stat-head", { hasText: /^Disk$/ }).waitFor();
+  await picture("04-dashboard-account");
+});
+await step("make a site with HTTPS", async () => {
+  await page.click("a[href='#/sites']");
+  await page.locator(".toolbar button", { hasText: "Yangi sayt" }).click();
+  await page.fill(".drawer input[name=name]", "ui-site.uz");
+  await drawerButton("Yaratish").click();
+  await toast("Sayt yaratildi");
+  await row("ui-site.uz").locator(".tag", { hasText: "HTTPS" }).waitFor();
+  await picture("05-sites");
+});
+await step("the plan's limit holds (nano: one site)", async () => {
+  await page.locator(".toolbar button", { hasText: "Yangi sayt" }).click();
+  await page.fill(".drawer input[name=name]", "second-site.uz");
+  await drawerButton("Yaratish").click();
+  await page.locator(".drawer .err").filter({ hasText: /\S/ }).waitFor();
+  await page.keyboard.press("Escape");
+});
+await step("its temporary certificate", async () => {
+  await page.click("a[href='#/ssl']");
+  await row("ui-site.uz").locator(".tag", { hasText: "Vaqtinchalik" }).waitFor();
+});
+await step("back to the staff view", async () => {
+  await page.locator(".acting button").click();
+  await row("uitest1").waitFor();
+  check("  no banner", (await page.locator(".acting").count()) === 0);
+});
+
+let recovery = [];
+await step("turn two-factor sign-in on", async () => {
+  await page.click("a[href='#/profile']");
+  await page.locator(".box button", { hasText: "Yoqish" }).click();
+  await page.locator(".drawer svg.qr path").waitFor();
+  await page.locator(".drawer details.more summary").click();
+  const secret = (await page.locator(".drawer .secret code").textContent()).replace(/\s/g, "");
+  check("  a 32-character secret", secret.length === 32, secret.length);
+  await picture("06-totp-setup");
+  await page.fill(".drawer input[name=code]", totp(secret));
+  await drawerButton("Yoqish").click();
+  await page.locator(".drawer h2", { hasText: "Zaxira kodlar" }).waitFor();
+  recovery = await page.locator(".drawer .codes li").allTextContents();
+  check("  ten recovery codes", recovery.length === 10, recovery.length);
+  await drawerButton("Saqladim").click();
+  await page.locator(".tag", { hasText: "Yoqilgan" }).waitFor();
+});
+await step("sign out; the password alone is not enough", async () => {
+  await page.click("button[aria-label=Chiqish]");
+  await signIn("billing", PW);
+  await page.getByRole("heading", { name: "Ikki bosqichli tasdiqlash" }).waitFor();
+  await picture("07-login-code");
+});
+await step("a wrong code is refused", async () => {
+  await page.locator(".link", { hasText: "Zaxira koddan" }).click();
+  await page.fill("input[name=totp]", "AAAA-AAAA");
+  await page.click("button[type=submit]");
+  await page.locator(".err", { hasText: "noto'g'ri" }).waitFor();
+});
+await step("a recovery code signs in", async () => {
+  await page.fill("input[name=totp]", recovery[0]);
+  await page.click("button[type=submit]");
+  await page.locator(".hello", { hasText: "billing" }).waitFor();
+});
+await step("turn it off with another recovery code", async () => {
+  await page.click("a[href='#/profile']");
+  await page.locator(".box button", { hasText: "O'chirish" }).click();
+  await page.fill(".drawer input[name=code]", recovery[1]);
+  await drawerButton("O'chirish").click();
+  await page.locator(".tag", { hasText: "O'chirilgan" }).waitFor();
+});
+
+await step("suspend the account (confirmation)", async () => {
+  await page.click("a[href='#/users']");
+  await row("uitest1").click();
+  await button("To'xtatish").click();
+  await page.locator(".dialog button[type=submit]").click();
+  await row("uitest1").locator(".tag", { hasText: "To'xtatilgan" }).waitFor();
+});
+await step("delete it: the button waits for the name", async () => {
+  await row("uitest1").click();
+  await button("O'chirish").click();
+  const ok = page.locator(".dialog button[type=submit]");
+  check("  disabled before typing", await ok.isDisabled());
+  await page.fill(".dialog input", "uitest1");
+  await picture("08-delete-confirm");
+  await ok.click();
+  await toast("O'chirildi");
+  await page.locator("tbody tr", { hasText: "uitest1" }).waitFor({ state: "detached" });
+});
+await step("the journal shows what was done", async () => {
+  await page.click("a[href='#/journal']");
+  await row("user.delete").waitFor();
+  await row("totp.enable").waitFor();
+});
+await step("dark theme", async () => {
+  await page.click("button[aria-label='Qorong\\'i mavzu']");
+  check("  html.dark", await page.evaluate(() => document.documentElement.classList.contains("dark")));
+  await picture("09-journal-dark");
+});
+await step("a phone: the menu slides in", async () => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  const side = page.locator(".side");
+  await page.click(".menu-btn");
+  await page.waitForFunction(() => getComputedStyle(document.querySelector(".side")).transform === "none");
+  await picture("10-phone-menu");
+  await side.locator("a[href='#/sites']").click();
+  await page.locator(".crumbs h1", { hasText: "Saytlar" }).waitFor();
+});
+
+check("no script or console errors", problems.length === 0, problems.join(" | "));
+await browser.close();
+console.log(`\n${failed ? "FAILED" : "OK"}: ${failed} failure(s)`);
+process.exit(failed ? 1 : 0);

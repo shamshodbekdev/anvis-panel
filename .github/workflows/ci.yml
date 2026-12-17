@@ -99,3 +99,11 @@ jobs:
           docker run --rm -v $PWD/agent/target/x86_64-unknown-linux-musl/release/anvis-agent:/usr/sbin/anvis-agent:ro \
             -v $PWD/agent/tests/files_it.py:/fit.py:ro mirror.gcr.io/library/rockylinux:9 sh -c '
             dnf -q -y install python3 zip unzip tar procps-ng util-linux >/dev/null 2>&1 && python3 /fit.py'
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: panel pages in Chromium against a real node (Playwright, Rocky Linux 9)
+        working-directory: .
+        run: |
+          CGO_ENABLED=0 go build -trimpath -o .bin/anvisd ./cmd/anvisd
+          deploy/e2e/ui-it.sh
