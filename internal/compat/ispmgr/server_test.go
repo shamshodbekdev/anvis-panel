@@ -254,3 +254,28 @@ func TestCanActAs(t *testing.T) {
 		}
 	}
 }
+
+func TestRedirect(t *testing.T) {
+	s := NewServer(fakeAuth{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	to := ""
+	s.HandlePublic("go", func(context.Context, *Call) (*Doc, error) { return &Doc{Func: "go", Redirect: to}, nil })
+	for _, c := range []struct {
+		to   string
+		code int
+	}{
+		{"/#login=a", http.StatusSeeOther}, {"/", http.StatusSeeOther},
+		{"//evil.example/", http.StatusOK}, {"/\\evil.example", http.StatusOK}, {"https://evil.example/", http.StatusOK},
+		{"/a\r\nSet-Cookie: x=1", http.StatusOK}, {"", http.StatusOK},
+	} {
+		to = c.to
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/ispmgr?func=go", nil))
+		if w.Code != c.code {
+			t.Errorf("%q: %d", c.to, w.Code)
+		}
+		if c.code == http.StatusSeeOther && (w.Header().Get("Location") != c.to ||
+			w.Header().Get("Referrer-Policy") != "no-referrer" || w.Header().Get("Cache-Control") != "no-store") {
+			t.Errorf("%q: %v", c.to, w.Header())
+		}
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -176,6 +177,14 @@ func (s *Server) authenticate(ctx context.Context, req *Request) (Principal, err
 }
 
 func (s *Server) write(w http.ResponseWriter, doc *Doc) {
+	if doc.Err == nil && localPath(doc.Redirect) {
+		h := w.Header()
+		h.Set("Location", doc.Redirect)
+		h.Set("Cache-Control", "no-store")
+		h.Set("Referrer-Policy", "no-referrer")
+		w.WriteHeader(http.StatusSeeOther)
+		return
+	}
 	body, err := json.Marshal(doc)
 	if err != nil {
 		s.log.Error("ispmgr encode failed", "func", doc.Func, "err", err)
@@ -189,4 +198,10 @@ func (s *Server) write(w http.ResponseWriter, doc *Doc) {
 	// they treat HTTP 5xx as "panel unavailable, retry" and 4xx as transport failures.
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(body)
+}
+
+// localPath reports whether p is a path on this site: "/x", never "//host" or "/\\host".
+func localPath(p string) bool {
+	return len(p) > 0 && p[0] == '/' && (len(p) == 1 || (p[1] != '/' && p[1] != '\\')) &&
+		!strings.ContainsAny(p, "\r\n")
 }

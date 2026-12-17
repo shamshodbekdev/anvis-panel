@@ -101,6 +101,9 @@ type Doc struct {
 	SLists []SList
 	OK     bool   // a form submit (sok=ok) succeeded
 	Err    *Error // the call failed
+	// Redirect sends a browser on to a path of this site (303) instead of a document:
+	// the one-time key sign-in. Only a path starting with a single "/" is followed.
+	Redirect string
 }
 
 // List makes a list answer. A list with no rows still sends "elem": [] so that
