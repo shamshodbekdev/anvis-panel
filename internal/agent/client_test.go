@@ -434,3 +434,19 @@ func TestDNSHelpersSendTheOperationsFields(t *testing.T) {
 		}
 	}
 }
+
+func TestGuardUsage(t *testing.T) {
+	f := startFake(t, func(op string, args map[string]any) (any, *Error) {
+		if op != "guard.usage" || len(args["accounts"].([]any)) != 2 {
+			return nil, &Error{Code: "invalid", Message: op}
+		}
+		return map[string]any{"clk_tck": 100, "missing": []string{"x"},
+			"accounts": map[string]any{"u1": map[string]any{"procs": 2, "rss_kb": 4000, "ticks": 75, "read_bytes": 1, "write_bytes": 2}}}, nil
+	})
+	c := &Client{Socket: f.path}
+	defer c.Close()
+	u, err := c.GuardUsage(context.Background(), []string{"u1", "x"})
+	if err != nil || u.ClockTicks != 100 || u.Accounts["u1"] != (GuardCounters{Procs: 2, RSSKB: 4000, Ticks: 75, ReadBytes: 1, WriteBytes: 2}) || u.Missing[0] != "x" {
+		t.Fatal(u, err)
+	}
+}

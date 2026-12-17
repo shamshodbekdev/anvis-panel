@@ -82,7 +82,7 @@ func (s *Store) DeleteAccount(ctx context.Context, name string) (bool, error) {
 	}
 	defer tx.Rollback()
 	for _, t := range []string{"certificates", "mail_domains", "db_users", "databases", // mailboxes cascade
-		"ftp_users", "dns_domains", "sites", "cron_jobs"} {
+		"ftp_users", "dns_domains", "sites", "cron_jobs", "guard_samples"} {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM `+t+` WHERE account = ?`, name); err != nil {
 			return false, err
 		}

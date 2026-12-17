@@ -304,3 +304,29 @@ func (c *Client) SetDNSRecord(ctx context.Context, zone string, id uint64, r DNS
 func (c *Client) DeleteDNSRecord(ctx context.Context, zone string, id uint64) error {
 	return c.Call(ctx, "dns.record.delete", map[string]any{"zone": zone, "id": id}, nil)
 }
+
+// GuardCounters are an account's process counters at one moment (AnvisGuard).
+type GuardCounters struct {
+	Procs      uint64 `json:"procs"`
+	RSSKB      uint64 `json:"rss_kb"`
+	Ticks      uint64 `json:"ticks"`
+	ReadBytes  uint64 `json:"read_bytes"`
+	WriteBytes uint64 `json:"write_bytes"`
+}
+
+// GuardUsage is what guard.usage answers.
+type GuardUsage struct {
+	ClockTicks uint64                   `json:"clk_tck"`
+	Accounts   map[string]GuardCounters `json:"accounts"`
+	Missing    []string                 `json:"missing"`
+}
+
+// GuardUsage reads the accounts' process counters.
+func (c *Client) GuardUsage(ctx context.Context, accounts []string) (GuardUsage, error) {
+	var out GuardUsage
+	if accounts == nil {
+		accounts = []string{}
+	}
+	err := c.Call(ctx, "guard.usage", map[string]any{"accounts": accounts}, &out)
+	return out, err
+}
