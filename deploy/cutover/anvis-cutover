@@ -182,6 +182,16 @@ wait_ok() {
   return 1
 }
 
+# port_free IP:PORT [seconds]: nobody listens there (nginx lets a port go a moment after reload)
+port_free() {
+  local i
+  for ((i = 0; i < ${2:-15} * 5; i++)); do
+    grep -qxF "$1" <<< "$(ss -Hltn 2>/dev/null | awk '{print $4}')" || return 0
+    sleep 0.2
+  done
+  return 1
+}
+
 # check_answers BASE DB: the imported accounts are listed through /ispmgr
 check_answers() {
   local base=$1 user=$2 pw=$3 want got
@@ -310,7 +320,14 @@ cmd_rollback() {
   nginx -t >/dev/null 2>&1 && systemctl reload nginx || say "WARN  nginx -t fails: check $LE_INCLUDE"
   [ -f "$STATE/crontab.before" ] && crontab "$STATE/crontab.before"
   [ "$(cat "$STATE/ihttpd.enabled" 2>/dev/null)" = enabled ] && systemctl enable ihttpd.service >/dev/null 2>&1
-  systemctl start ihttpd.service
+  local ip; ip=$(old_ip)
+  port_free "$ip:1500" 15 || say "WARN  $ip:1500 is still taken"
+  local try
+  for try in 1 2 3; do
+    systemctl start ihttpd.service && break
+    [ "$try" = 3 ] && die "the old panel's server did not start (anvis-cutover rollback again, or systemctl start ihttpd)"
+    sleep 2
+  done
   local since; since=$(cat "$STATE/switched")
   mv "$STATE/switched" "$STATE/rolled-back-$(date -u +%Y%m%dT%H%M%SZ)"
   ok "the old panel is back (AnvisPanel ran from $since; what was changed through it since then stays on the node but is not in the old panel)"
