@@ -14,6 +14,7 @@
 - Code is written from scratch. Never copy another panel's code, CSS, icons or images.
 - No IP addresses, customer names or customer counts in the repository.
 - Small commits: one logical unit with its tests. Pushed history is never rewritten.
+  Commits are dated in the maintainer's time zone: `TZ=Asia/Tashkent git commit …`.
 - The node is changed first, the store follows: a refused write leaves both as they were.
 - Only password hashes reach the agent, never passwords.
 - Page text is written in Uzbek; every new string gets its Russian and English line in
