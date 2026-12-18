@@ -120,3 +120,8 @@ jobs:
       - name: anvisctl update, backup and restore on a real installation (signed test releases, Rocky Linux 9)
         working-directory: .
         run: deploy/tools/update-it.sh
+      - name: cut-over and rollback on a stand-in of a server with the previous panel (Rocky Linux 9)
+        working-directory: .
+        run: |
+          docker run --rm -v "$PWD":/s:ro -w /s mirror.gcr.io/koalaman/shellcheck:stable -e SC2015 deploy/cutover/anvis-cutover
+          deploy/cutover/cutover-it.sh
