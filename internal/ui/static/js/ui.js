@@ -62,7 +62,9 @@ export function drawer(title, fields, { submit = "Saqlash", onSubmit, wide = fal
     catch (x) { err.textContent = errText(x); }
     finally { btn.disabled = false; btn.classList.remove("busy"); }
   });
-  requestAnimationFrame(() => { const f = form.querySelector(FOCUSABLE); (f || panel.querySelector(".icon-btn")).focus(); });
+  // focus now, not on a later frame: a deferred focus lands wherever the person (or a slow
+  // page) has typed meanwhile and moves the next keys into the first field
+  (form.querySelector(FOCUSABLE) || panel.querySelector(".icon-btn")).focus({ preventScroll: true });
   return { close, form, panel };
 }
 
@@ -83,7 +85,7 @@ export function confirm({ title, text, ok = "Tasdiqlash", danger = true, typed =
       h("div", { class: "row end" }, h("button", { class: "btn", type: "button", onclick: () => { close(); } }, "Bekor qilish"), okBtn));
     form.addEventListener("submit", (e) => { e.preventDefault(); if (okBtn.disabled) return; done(true); close(); });
     const close = layer(form, () => done(false));
-    requestAnimationFrame(() => (typedInput || okBtn).focus());
+    (typedInput || okBtn).focus({ preventScroll: true });
   });
 }
 
