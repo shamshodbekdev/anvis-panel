@@ -4,7 +4,7 @@
 # STAFF_PW comes from the environment. Never run it on a real server.
 set -e
 dnf -q -y install epel-release dnf-plugins-core >/dev/null 2>&1 && dnf config-manager --set-enabled crb
-dnf -q -y install --allowerasing python3 procps-ng util-linux nginx httpd openssl \
+dnf -q -y install --allowerasing python3 procps-ng util-linux zip unzip tar nginx httpd openssl \
   mysql-server exim dovecot proftpd cronie pdns libcap >/dev/null 2>&1
 dnf -q -y --setopt=tsflags= install pdns-backend-mysql >/dev/null 2>&1
 # MySQL for the databases and PowerDNS's tables (the agent writes zones there; no DNS

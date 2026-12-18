@@ -77,6 +77,12 @@ await step("sign-in page", async () => {
   await page.goto(BASE + "/");
   await page.getByRole("heading", { name: "Hisobingizga kiring" }).waitFor();
   await picture("01-login");
+  await page.fill("input[name=password]", "secret");
+  await page.locator(".eye").click();
+  check("  the eye shows the password", (await page.getAttribute("input[name=password]", "type")) === "text");
+  await page.locator(".eye").click();
+  check("  and hides it again", (await page.getAttribute("input[name=password]", "type")) === "password");
+  await page.fill("input[name=password]", "");
 });
 await step("a wrong password is refused", async () => {
   await signIn("billing", "not the password");
@@ -279,30 +285,106 @@ await step("cron: a job from a ready schedule, then a custom one", async () => {
   await row("7 */2 * * *").waitFor();
   await picture("14-cron");
 });
-await step("files: a folder, an upload, editing, deleting", async () => {
+await step("files: new file and folder, uploads, the editor, preview, choosing several", async () => {
+  const tool = (name) => page.locator(".fm-tools button").filter({ hasText: new RegExp("^" + name + "$") }).first();
+  const answer = async (value) => { await page.fill(".dialog input[name=v]", value); await page.locator(".dialog button[type=submit]").click(); };
+  const item = (name) => page.locator(".menu-item", { hasText: new RegExp("^" + name + "$") }).first();
   await nav("files");
   await row("www").dblclick();
   await page.locator(".crumbs-path a", { hasText: "www" }).waitFor();
-  await button("Yangi papka").click();
-  await fill("v", "assets");
-  await drawerButton("Saqlash").click();
+  // a folder, from the "Yangi" menu
+  await tool("Yangi").click();
+  await item("Yangi papka").click();
+  await answer("assets");
   await toast("Papka yaratildi");
   await row("assets").waitFor();
-  await button("Yuklash").click();
-  await page.setInputFiles(".drawer input[type=file]", { name: "hello.txt", mimeType: "text/plain", buffer: Buffer.from("salom\n") });
-  await drawerButton("Yuklash").click();
-  await toast("Yuklandi: hello.txt");
+  // a new file opens in the editor; Ctrl+S saves it
+  await tool("Yangi fayl").click();
+  await answer("index.php");
+  await toast("Fayl yaratildi");
+  const editor = page.locator(".editor-pane textarea[name=content]");
+  await editor.waitFor();
+  check("  a new file is empty", (await editor.inputValue()) === "", await editor.inputValue());
+  await editor.fill("<?php echo 'salom';\n");
+  await page.locator(".editor-pane .ed-dirty").waitFor();
+  await page.keyboard.press("Control+s");
+  await toast("Saqlandi");
+  await page.locator(".editor-pane .ed-dirty").waitFor({ state: "hidden" });
+  await picture("15-files-editor");
+  await page.keyboard.press("Escape");
+  await page.locator(".editor-pane").waitFor({ state: "detached" });
+  // the same name again: refused, the file is kept
+  await tool("Yangi fayl").click();
+  await answer("index.php");
+  await page.locator(".dialog .err", { hasText: "Allaqachon mavjud" }).waitFor();
+  await page.keyboard.press("Escape");
+  await page.locator(".dialog").waitFor({ state: "detached" });
+  // two files at once, with their progress
+  const svgPic = '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="#4f46e5"/></svg>';
+  await page.setInputFiles(".fm input[type=file]", [
+    { name: "hello.txt", mimeType: "text/plain", buffer: Buffer.from("salom\n") },
+    { name: "logo.svg", mimeType: "image/svg+xml", buffer: Buffer.from(svgPic) }]);
+  await toast("2 ta fayl yuklandi");
+  await row("hello.txt").waitFor();
+  await row("logo.svg").waitFor();
   await row("hello.txt").dblclick();
-  const editor = page.locator(".drawer textarea[name=content]");
+  await editor.waitFor();
   check("  the uploaded text", (await editor.inputValue()) === "salom\n", await editor.inputValue());
   await editor.fill("salom dunyo\n");
-  await drawerButton("Saqlash").click();
+  await page.locator(".editor-pane button", { hasText: "Saqlash" }).click();
   await toast("Saqlandi");
+  await page.locator(".editor-pane button[aria-label=Yopish]").click();
+  await page.locator(".editor-pane").waitFor({ state: "detached" });
+  // a picture opens in a preview
+  await row("logo.svg").dblclick();
+  await page.locator(".preview img").waitFor();
+  await page.waitForFunction(() => document.querySelector(".preview img").naturalWidth === 40);
+  await page.keyboard.press("Escape");
+  await page.locator(".preview").waitFor({ state: "detached" });
   await picture("15-files");
-  await row("hello.txt").click();
-  await button("O'chirish").click();
+  // permissions from the right-click menu, with the boxes in step
+  await row("index.php").click({ button: "right" });
+  await item("Huquqlar").click();
+  await page.fill(".dialog input[name=mode]", "600");
+  const boxes = await page.locator(".perm-grid input").evaluateAll((l) => l.map((c) => c.checked));
+  check("  the boxes follow the number", boxes.join() === [true, true, false, false, false, false, false, false, false].join(), boxes.join());
   await page.locator(".dialog button[type=submit]").click();
-  await page.locator("tbody tr", { hasText: "hello.txt" }).waitFor({ state: "detached" });
+  await toast("Huquqlar o'zgartirildi");
+  await page.locator("tbody tr", { hasText: "index.php" }).filter({ hasText: "rw-------" }).waitFor();
+  // several at once: Ctrl+click, a copy into a folder, then a ZIP of them
+  await row("hello.txt").click();
+  await row("logo.svg").click({ modifiers: ["Control"] });
+  await page.locator(".sel-count", { hasText: "2 ta tanlandi" }).waitFor();
+  await tool("Nusxa olish").click();
+  await answer("/www/assets");
+  await toast("Nusxa olindi");
+  await row("hello.txt").click();
+  await row("logo.svg").click({ modifiers: ["Shift"] }); // index.php, in between, too
+  await page.locator(".sel-count", { hasText: "3 ta tanlandi" }).waitFor();
+  await page.locator(".fm-tools button", { hasText: "Yana" }).click();
+  await item("ZIP arxivlash").click();
+  await answer("site.zip");
+  await toast("Arxivlandi");
+  await row("site.zip").waitFor();
+  await page.locator(".seg-btn[data-view=grid]").click();
+  await page.locator(".fm-tile", { hasText: "site.zip" }).waitFor();
+  await picture("15-files-grid");
+  await page.locator(".seg-btn[data-view=list]").click();
+  // the copies are in the folder
+  await row("assets").dblclick();
+  await row("logo.svg").waitFor();
+  await row("hello.txt").waitFor();
+  await page.locator(".crumbs-path a", { hasText: "www" }).click();
+  // deleting several with the Delete key
+  await row("hello.txt").click();
+  await row("site.zip").click({ modifiers: ["Control"] });
+  await row("logo.svg").click({ modifiers: ["Control"] });
+  await page.keyboard.press("Delete");
+  await page.locator(".dialog", { hasText: "3 ta element" }).waitFor();
+  await page.locator(".dialog button[type=submit]").click();
+  await toast("O'chirildi");
+  for (const n of ["hello.txt", "site.zip", "logo.svg"]) await page.locator("tbody tr", { hasText: n }).waitFor({ state: "detached" });
+  await row("index.php").waitFor();
 });
 await step("DNS: a zone and a record", async () => {
   await nav("dns");
@@ -402,7 +484,7 @@ await step("a plan in use cannot be deleted", async () => {
 });
 await step("a reseller signs in and sees its own pages", async () => {
   await page.click("button[aria-label=Chiqish]");
-  await page.locator(".login-card", { hasText: "Xost Panel" }).waitFor();
+  await page.locator(".auth-brand", { hasText: "Xost Panel" }).waitFor();
   await signIn("agent1", "Reseller pass 12");
   await page.locator(".hello", { hasText: "agent1" }).waitFor();
   check("  no resellers page", (await page.locator(".side a[href='#/resellers']").count()) === 0);
@@ -447,8 +529,9 @@ await step("the journal shows what was done", async () => {
   await row("user.delete").waitFor();
   await row("totp.enable").waitFor();
 });
+// words that would show a page was left in Uzbek
+const UZ = /\b(Yangi|Saqlash|O'chirish|Hammasi|Holat|Qidirish|Foydalanuvchi|Saytlar|Sozlash|yo'q|Parol|Kirish|bilan)\b/;
 await step("Russian and English: every page, no Uzbek left", async () => {
-  const UZ = /\b(Yangi|Saqlash|O'chirish|Hammasi|Holat|Qidirish|Foydalanuvchi|Saytlar|Sozlash|yo'q)\b/;
   for (const [lng, sites] of [["ru", "Сайты"], ["en", "Sites"]]) {
     await page.selectOption(".top .lang-pick", lng);
     await page.locator(".side a[href='#/sites']", { hasText: sites }).waitFor();
@@ -457,7 +540,7 @@ await step("Russian and English: every page, no Uzbek left", async () => {
       await page.waitForLoadState("networkidle");
       await page.locator(".content .page").waitFor();
       const text = await page.locator(".shell").innerText();
-      const left = text.match(UZ);
+      const left = text.match(UZ) || text.match(/\b(null|undefined|NaN)\b/);
       check(`  ${lng} #/${id}`, !left, left && left[0]);
     }
     await picture(`22-users-${lng}`);
@@ -470,7 +553,9 @@ await step("the sign-in page in Russian", async () => {
   await page.click("button[aria-label='Выйти']");
   await page.getByRole("heading", { name: "Войдите в аккаунт" }).waitFor();
   await picture("23-login-ru");
-  await page.selectOption(".login-lang .lang-pick", "uz");
+  const left = (await page.locator(".auth").innerText()).match(UZ);
+  check("  no Uzbek left on it", !left, left && left[0]);
+  await page.selectOption(".auth-tools .lang-pick", "uz");
   await page.getByRole("heading", { name: "Hisobingizga kiring" }).waitFor();
   await signIn("billing", PW);
   await page.locator(".hello", { hasText: "billing" }).waitFor();
