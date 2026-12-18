@@ -79,3 +79,15 @@ func TestKeys(t *testing.T) {
 		t.Fatal(ArchiveName("1.2.3"))
 	}
 }
+
+// The cut-over tool checks a release with openssl before any AnvisPanel program exists on
+// the server, so it carries the public key itself: it must be this one.
+func TestCutoverToolCarriesTheReleaseKey(t *testing.T) {
+	b, err := os.ReadFile("../../deploy/cutover/anvis-cutover")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "\nRELEASE_KEY="+PublicKey+"\n") {
+		t.Error("deploy/cutover/anvis-cutover: RELEASE_KEY differs from release.PublicKey")
+	}
+}

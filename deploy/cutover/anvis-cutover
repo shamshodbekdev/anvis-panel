@@ -1,0 +1,332 @@
+#!/usr/bin/env bash
+# anvis-cutover: moves a server from ISPmanager 6 to AnvisPanel, and back.
+#
+#   anvis-cutover preflight                 checks only; changes nothing
+#   anvis-cutover install <release dir|URL> [-pubkey KEY]
+#                                           binaries (signature checked with openssl), user,
+#                                           directories, units, configuration; starts nothing
+#   anvis-cutover rehearse                  imports into a scratch database and serves it on
+#                                           loopback, read-only, while the old panel keeps
+#                                           running; checks the import answers; removes it all
+#   anvis-cutover switch [-staff-env FILE]  freeze, final import, stop the old panel, AnvisPanel
+#                                           answers on the old panel's address and port
+#   anvis-cutover rollback                  the old panel back, exactly as it was
+#   anvis-cutover status
+#
+# What switch changes, and rollback puts back (kept in /var/lib/anvis-cutover, root only):
+#   - root's crontab: the old panel's jobs are commented out (its own Let's Encrypt renewals
+#     and periodic tasks would wake it up and compete);
+#   - the old panel's web server (ihttpd): stopped and disabled;
+#   - /etc/nginx/vhosts-includes/letsencrypt.conf: challenges served from AnvisPanel's webroot;
+#   - /etc/nginx/conf.d/anvis-panel.conf: the old panel's address:port, with its certificate,
+#     proxied to anvisd;
+#   - anvis-agent and anvisd: enabled and started.
+# Hosted sites, mail, databases, DNS and FTP keep running throughout: nothing here touches
+# them. Changes made through AnvisPanel after the switch are not carried back by a rollback.
+set -euo pipefail
+
+MGR=${ANVIS_CUTOVER_MGR:-/usr/local/mgr5}
+STATE=${ANVIS_CUTOVER_STATE:-/var/lib/anvis-cutover}
+NGINX_SITE=/etc/nginx/conf.d/anvis-panel.conf
+LE_INCLUDE=/etc/nginx/vhosts-includes/letsencrypt.conf
+BIN=/usr/sbin
+ETC=/etc/anvis
+LIB=/var/lib/anvis
+UNITS=/etc/systemd/system
+# the project's release key (internal/release.PublicKey; a test keeps the two equal)
+RELEASE_KEY=6gzYLzgKK6jFy9PR2cYiTaAp97buCfhMkDKAw+p6ywY=
+HERE=$(cd "$(dirname "$0")" && pwd)
+
+say() { printf '%s\n' "$*"; }
+die() { printf 'anvis-cutover: %s\n' "$*" >&2; exit 1; }
+ok() { printf 'ok    %s\n' "$*"; }
+bad() { printf 'FAIL  %s\n' "$*"; fails=$((fails + 1)); }
+
+need_root() { [ "$(id -u)" = 0 ] || die "run as root"; }
+
+# The old panel's listening address, and the certificate, key and name it serves under its
+# host name (ihttpd.conf: listen { ip …; sni { domain_cert …; domain_key …; domains … } })
+old_ip() { awk '$1 == "ip" {print $2; exit}' "$MGR/etc/ihttpd.conf"; }
+old_cert_domain() {
+  awk '$1 == "domain_cert" {c=$2} $1 == "domain_key" {k=$2}
+       $1 == "domains" && $2 !~ /^[0-9.:]+$/ && c != "" && k != "" {print c, k, $2; exit}' "$MGR/etc/ihttpd.conf"
+}
+
+# ---- release ------------------------------------------------------------------------------
+# verify DIR KEY: SHA256SUMS.sig (anvis-release-signature-v1) over SHA256SUMS, then the files
+verify_release() {
+  local dir=$1 key=$2 t
+  t=$(mktemp -d)
+  { printf '\x30\x2a\x30\x05\x06\x03\x2b\x65\x70\x03\x21\x00'; printf '%s' "$key" | base64 -d; } > "$t/pub.der"
+  openssl pkey -pubin -inform DER -in "$t/pub.der" -out "$t/pub.pem" 2>/dev/null || { rm -rf "$t"; die "the release key is not an Ed25519 key"; }
+  [ "$(head -n1 "$dir/SHA256SUMS.sig")" = anvis-release-signature-v1 ] || { rm -rf "$t"; die "SHA256SUMS.sig: unknown format"; }
+  sed -n 2p "$dir/SHA256SUMS.sig" | base64 -d > "$t/sig" 2>/dev/null || true
+  if ! openssl pkeyutl -verify -pubin -inkey "$t/pub.pem" -rawin -in "$dir/SHA256SUMS" -sigfile "$t/sig" >/dev/null 2>&1; then
+    rm -rf "$t"; die "the release's signature does not verify: refusing it"
+  fi
+  rm -rf "$t"
+  (cd "$dir" && sha256sum --quiet -c SHA256SUMS) || die "a release file does not match its signed checksum"
+}
+
+fetch_release() { # SRC DEST: a directory, or a URL of one (…/releases/download/vX.Y.Z/)
+  local src=$1 dest=$2 f
+  if [ -d "$src" ]; then cp "$src"/SHA256SUMS "$src"/SHA256SUMS.sig "$dest"/
+  else
+    for f in SHA256SUMS SHA256SUMS.sig; do curl -fsSL -o "$dest/$f" "${src%/}/$f" || die "download ${src%/}/$f"; done
+  fi
+  f=$(awk '{print $2}' "$dest/SHA256SUMS" | grep -E '^anvis-[0-9][^/]*-linux-amd64\.tar\.gz$' | head -n1)
+  [ -n "$f" ] || die "no linux-amd64 archive in the release"
+  if [ -d "$src" ]; then cp "$src/$f" "$dest/"; else curl -fsSL -o "$dest/$f" "${src%/}/$f" || die "download $f"; fi
+  # only the archive is checked against the list: keep the list to it
+  grep -E "  $f\$" "$dest/SHA256SUMS" > "$dest/archive.sum"
+  printf '%s\n' "$f"
+}
+
+cmd_install() {
+  need_root
+  local src="" key=$RELEASE_KEY
+  while [ $# -gt 0 ]; do
+    case $1 in
+      -pubkey) key=$2; shift 2 ;;
+      *) src=$1; shift ;;
+    esac
+  done
+  [ -n "$src" ] || die "install: a release directory or URL"
+  local t archive
+  t=$(mktemp -d); trap 'rm -rf "$t"' RETURN
+  archive=$(fetch_release "$src" "$t")
+  verify_release "$t" "$key"
+  (cd "$t" && sha256sum --quiet -c archive.sum) || die "the archive does not match its signed checksum"
+  mkdir "$t/x" && tar -xzf "$t/$archive" -C "$t/x" anvisd anvis-agent anvisctl
+  local b
+  for b in anvisd anvis-agent anvisctl; do install -m 0755 "$t/x/$b" "$BIN/$b.new" && mv -f "$BIN/$b.new" "$BIN/$b"; done
+  ok "programs: $("$BIN/anvisd" -version)"
+
+  getent group anvisweb >/dev/null || groupadd -r anvisweb
+  id anvis >/dev/null 2>&1 || useradd -r -M -d "$LIB" -s /sbin/nologin anvis
+  install -d -m 0755 -o anvis -g anvis "$LIB" "$LIB/acme-challenge"
+  install -d -m 0750 -o root -g anvis "$ETC"
+  install -m 0644 "$HERE/../systemd/anvisd.service" "$HERE/../systemd/anvis-agent.service" "$UNITS/" 2>/dev/null ||
+    die "the unit files are not next to this script (deploy/systemd)"
+  local ip; ip=$(old_ip || true)
+  if [ ! -f "$ETC/agent.env" ]; then
+    { echo "# anvis-agent's arguments (see anvis-agent --help)"
+      printf 'ANVIS_AGENT_ARGS=--allow-uid %s --socket-gid %s --default-ip %s --backend-ip 127.0.0.1' \
+        "$(id -u anvis)" "$(id -g anvis)" "${ip:-0.0.0.0}"
+      [ -f /etc/ssl/certs/dhparam4096.pem ] && printf ' --dhparam /etc/ssl/certs/dhparam4096.pem'
+      echo; } > "$ETC/agent.env"
+    chmod 0640 "$ETC/agent.env"; chgrp anvis "$ETC/agent.env"
+  fi
+  if [ ! -f "$ETC/anvisd.env" ]; then
+    { echo "# anvisd's settings (docs/INSTALL.md)"
+      echo "ANVIS_LISTEN=127.0.0.1:1600"
+      echo "ANVIS_DB=$LIB/anvis.db"
+      echo "ANVIS_AGENT_SOCKET=/run/anvis/agent.sock"
+      [ -n "$ip" ] && echo "ANVIS_SITE_IP=$ip"
+      # the previous panel's phpMyAdmin address, as its nginx include publishes it
+      local pma; pma=$(awk '$1 == "location" && $2 ~ /^\// {print $2; exit}' /etc/nginx/vhosts-includes/phpmyadmin-nginx.conf 2>/dev/null || true)
+      [ -n "$pma" ] && echo "ANVIS_PHPMYADMIN_URL=${pma%/}/"
+      true; } > "$ETC/anvisd.env"
+    chmod 0640 "$ETC/anvisd.env"; chgrp anvis "$ETC/anvisd.env"
+  fi
+  systemctl daemon-reload
+  ok "installed; nothing started (anvis-cutover rehearse, then switch)"
+}
+
+# ---- checks -------------------------------------------------------------------------------
+cmd_preflight() {
+  need_root
+  fails=0
+  [ -f "$MGR/etc/ispmgr.conf" ] && ok "the old panel's configuration" || bad "no $MGR/etc/ispmgr.conf"
+  [ -n "$(old_ip)" ] && ok "the old panel listens on a known address" || bad "no listen ip in $MGR/etc/ihttpd.conf"
+  local crt key dom
+  if read -r crt key dom < <(old_cert_domain) && [ -f "$MGR/$crt" ] && [ -f "$MGR/$key" ]; then
+    local end; end=$(openssl x509 -in "$MGR/$crt" -noout -enddate 2>/dev/null | cut -d= -f2)
+    if openssl x509 -in "$MGR/$crt" -noout -checkend $((30 * 86400)) >/dev/null 2>&1; then ok "its certificate for $dom, until $end"
+    else bad "its certificate for $dom ends within 30 days ($end): renew it first"; fi
+  else bad "no certificate for a host name in ihttpd.conf"; fi
+  local b
+  for b in anvisd anvis-agent anvisctl; do [ -x "$BIN/$b" ] || bad "$BIN/$b missing (anvis-cutover install)"; done
+  [ -x "$BIN/anvisd" ] && ok "$("$BIN/anvisd" -version)"
+  [ -f "$UNITS/anvisd.service" ] && [ -f "$UNITS/anvis-agent.service" ] && ok "units" || bad "units missing"
+  [ -f "$ETC/anvisd.env" ] && [ -f "$ETC/agent.env" ] && ok "configuration" || bad "configuration missing"
+  id anvis >/dev/null 2>&1 && ok "user anvis" || bad "no user anvis"
+  nginx -t >/dev/null 2>&1 && ok "nginx -t" || bad "nginx -t fails as it is"
+  if grep -qE ':1600$' <<< "$(ss -ltn 2>/dev/null | awk '{print $4}')"; then
+    [ -f "$STATE/switched" ] && ok "anvisd is serving" || bad "port 1600 is taken"
+  else ok "port 1600 free"; fi
+  local free; free=$(df -Pm "$(dirname "$LIB")" | awk 'NR == 2 {print $4}')
+  [ "${free:-0}" -ge 1024 ] && ok "free space ${free} MB" || bad "less than 1 GB free under $(dirname "$LIB")"
+  [ -f "$STATE/switched" ] && say "note  switched since $(cat "$STATE/switched")"
+  [ "$fails" -eq 0 ] || die "preflight: $fails problem(s)"
+  say "preflight: all good"
+}
+
+import_into() { # DB: the old panel's state into a fresh database (the previous one kept aside)
+  local db=$1
+  if [ -f "$db" ]; then
+    local aside; aside="$db.before-import-$(date -u +%Y%m%dT%H%M%SZ)"
+    mv "$db" "$aside"; for x in -wal -shm; do [ -f "$db$x" ] && mv "$db$x" "$aside$x"; done
+  fi
+  # shellcheck disable=SC2086 # ANVIS_IMPORT_ARGS: extra import flags, split on purpose
+  "$BIN/anvisd" import -db "$db" -ispmgr-dir "$MGR/etc" ${ANVIS_IMPORT_ARGS:-} > "$db.import.txt" || {
+    cat "$db.import.txt"; return 1; }
+  cat "$db.import.txt"
+  chown anvis:anvis "$db"*; chmod 0600 "$db"
+}
+
+# wait_ok URL [seconds]
+wait_ok() {
+  local i
+  for ((i = 0; i < ${2:-60} * 5; i++)); do curl -fsS -o /dev/null --max-time 2 "$1" 2>/dev/null && return 0; sleep 0.2; done
+  return 1
+}
+
+# check_answers BASE DB: the imported accounts are listed through /ispmgr
+check_answers() {
+  local base=$1 user=$2 pw=$3 want got
+  want=$(awk '$1 == "accounts" {print $2}' "$4.import.txt" 2>/dev/null)
+  got=$(curl -fsS --max-time 30 --data-urlencode "authinfo=$user:$pw" -d func=user -d out=json "$base/ispmgr" |
+    python3 -c 'import json,sys; d=json.load(sys.stdin)["doc"]; print(len(d.get("elem", [])) if "error" not in d else "error")')
+  [ "$got" != error ] && [ -n "$got" ] || { bad "func=user answers an error"; return; }
+  ok "func=user lists $got accounts${want:+ (imported: $want)}"
+}
+
+cmd_rehearse() {
+  need_root
+  [ -f "$STATE/switched" ] && die "already switched"
+  fails=0
+  # globals: the EXIT trap runs after this function has returned
+  R_DIR=$(mktemp -d /var/tmp/anvis-rehearsal-XXXXXX); chmod 0755 "$R_DIR"; chown anvis "$R_DIR"
+  R_PID=""
+  trap 'if [ -n "$R_PID" ]; then kill "$R_PID" 2>/dev/null; wait "$R_PID" 2>/dev/null; fi; rm -rf "$R_DIR"' EXIT
+  local d=$R_DIR
+  say "== import into a scratch database"
+  import_into "$d/anvis.db"
+  local pw; pw=$(head -c 24 /dev/urandom | base64 | tr -d '/+=')
+  printf '%s\n' "$pw" | runuser -u anvis -- "$BIN/anvisd" staff set rehearsal -db "$d/anvis.db" >/dev/null
+  say "== served read-only on loopback (no agent, no certificates, nothing changes on the node)"
+  ( cd "$d" && exec setpriv --reuid anvis --regid anvis --init-groups env -i PATH=/usr/bin:/bin ANVIS_DB="$d/anvis.db" \
+      ANVIS_LISTEN=127.0.0.1:16099 ANVIS_ACME_DIRECTORY=off ANVIS_GUARD=off ANVIS_SPOOL=off ANVIS_QUOTA_MOUNT=off \
+      ANVIS_REHASH_LEGACY_PASSWORDS=off "$BIN/anvisd" ) > "$d/anvisd.log" 2>&1 &
+  R_PID=$!
+  wait_ok http://127.0.0.1:16099/healthz 30 && ok "anvisd answers" || bad "anvisd did not start: $(tail -n 3 "$d/anvisd.log")"
+  check_answers http://127.0.0.1:16099 rehearsal "$pw" "$d/anvis.db"
+  if [ -n "${ANVIS_REHEARSE_HOOK:-}" ]; then
+    say "== $ANVIS_REHEARSE_HOOK"
+    ANVIS_URL=http://127.0.0.1:16099 ANVIS_USER=rehearsal ANVIS_PASSWORD=$pw $ANVIS_REHEARSE_HOOK || bad "the rehearsal hook failed"
+  fi
+  if grep -q '"level":"ERROR"' "$d/anvisd.log"; then bad "anvisd logged errors"; grep '"level":"ERROR"' "$d/anvisd.log" | head -n 5; else ok "no errors in anvisd's log"; fi
+  [ "$fails" -eq 0 ] || die "rehearsal: $fails problem(s)"
+  say "rehearsal: all good (the scratch database is removed)"
+}
+
+# ---- switch and rollback ------------------------------------------------------------------
+nginx_site() { # IP CERT KEY
+  cat <<EOF
+# AnvisPanel on the previous panel's address (anvis-cutover switch; removed by rollback)
+server {
+	listen $1:1500 ssl;
+	server_name _;
+	ssl_certificate $2;
+	ssl_certificate_key $3;
+	ssl_protocols TLSv1.2 TLSv1.3;
+	client_max_body_size 512m;
+	proxy_read_timeout 300s;
+	location / {
+		proxy_pass http://127.0.0.1:1600;
+		proxy_set_header Host \$host:\$server_port;
+		proxy_set_header X-Forwarded-For \$remote_addr;
+		proxy_set_header X-Forwarded-Proto https;
+		proxy_request_buffering off;
+	}
+}
+EOF
+}
+
+cmd_switch() {
+  need_root
+  local staff_env=""
+  while [ $# -gt 0 ]; do case $1 in -staff-env) staff_env=$2; shift 2 ;; *) die "switch: unknown $1" ;; esac; done
+  [ -f "$STATE/switched" ] && die "already switched (anvis-cutover rollback first)"
+  cmd_preflight
+  install -d -m 0700 "$STATE"
+  local ip crt key dom
+  ip=$(old_ip); read -r crt key dom < <(old_cert_domain)
+
+  say "== freeze: the old panel's jobs and server stop"
+  crontab -l > "$STATE/crontab.before" 2>/dev/null || : > "$STATE/crontab.before"
+  systemctl is-enabled ihttpd.service > "$STATE/ihttpd.enabled" 2>/dev/null || true
+  cp -p "$LE_INCLUDE" "$STATE/letsencrypt.conf.before" 2>/dev/null || true
+  # from here on a rollback has what it needs, and a switch that does not finish takes it
+  date -u +%FT%TZ > "$STATE/switched"
+  switched=0
+  trap 'if [ "$switched" != 1 ] && [ -f "$STATE/switched" ]; then say "switch did not finish: rolling back"; cmd_rollback; fi' EXIT
+  sed -E "/^[^#].*${MGR//\//\\/}\//s/^/#anvis-cutover# /" "$STATE/crontab.before" | crontab -
+  systemctl stop ihttpd.service
+  systemctl disable ihttpd.service >/dev/null 2>&1 || true
+  "$MGR/sbin/mgrctl" -m ispmgr exit >/dev/null 2>&1 || true
+  ok "old panel stopped"
+
+  say "== final import"
+  import_into "$LIB/anvis.db"
+  if [ -n "$staff_env" ]; then # the account the platform signs in with, unchanged
+    local u p
+    u=$(sed -n 's/^ISPMANAGER_USERNAME=//p' "$staff_env" | tr -d '"'"'"); p=$(sed -n 's/^ISPMANAGER_PASSWORD=//p' "$staff_env" | tr -d '"'"'")
+    [ -n "$u" ] && [ -n "$p" ] || die "no ISPMANAGER_USERNAME/PASSWORD in $staff_env"
+    printf '%s\n' "$p" | runuser -u anvis -- "$BIN/anvisd" staff set "$u" -db "$LIB/anvis.db" >/dev/null
+    ok "staff account of the platform"
+  fi
+
+  say "== AnvisPanel on $dom:1500"
+  install -d -m 0700 "$ETC/tls"
+  install -m 0600 "$MGR/$crt" "$ETC/tls/panel.crt"
+  install -m 0600 "$MGR/$key" "$ETC/tls/panel.key"
+  printf 'location ^~ /.well-known/acme-challenge/ {\n\talias %s/acme-challenge/;\n}\n' "$LIB" > "$LE_INCLUDE"
+  nginx_site "$ip" "$ETC/tls/panel.crt" "$ETC/tls/panel.key" > "$NGINX_SITE"
+  if ! nginx -t >/dev/null 2>&1; then nginx -t || true; die "nginx refused the panel's site"; fi
+  systemctl enable anvis-agent.service anvisd.service >/dev/null 2>&1 || true
+  systemctl start anvis-agent.service anvisd.service
+  systemctl reload nginx
+  # the certificate is the one the old panel served: what is checked here is that it answers
+  if ! wait_ok http://127.0.0.1:1600/healthz "${ANVIS_CUTOVER_WAIT:-60}" ||
+     ! curl -fsSk -o /dev/null --max-time 10 --resolve "$dom:1500:$ip" "https://$dom:1500/healthz"; then
+    say "$(journalctl -u anvisd.service -n 5 --no-pager 2>/dev/null || true)"
+    die "AnvisPanel did not answer on $dom:1500"
+  fi
+  ok "AnvisPanel answers on https://$dom:1500 ($(curl -fsS --max-time 5 http://127.0.0.1:1600/healthz))"
+  switched=1
+  say "switched. Run the platform's end-to-end suites now; anvis-cutover rollback puts the old panel back."
+}
+
+cmd_rollback() {
+  need_root
+  [ -f "$STATE/switched" ] || die "not switched"
+  say "== rollback"
+  systemctl stop anvisd.service anvis-agent.service 2>/dev/null || true
+  systemctl disable anvisd.service anvis-agent.service >/dev/null 2>&1 || true
+  rm -f "$NGINX_SITE"
+  [ -f "$STATE/letsencrypt.conf.before" ] && cp -p "$STATE/letsencrypt.conf.before" "$LE_INCLUDE"
+  nginx -t >/dev/null 2>&1 && systemctl reload nginx || say "WARN  nginx -t fails: check $LE_INCLUDE"
+  [ -f "$STATE/crontab.before" ] && crontab "$STATE/crontab.before"
+  [ "$(cat "$STATE/ihttpd.enabled" 2>/dev/null)" = enabled ] && systemctl enable ihttpd.service >/dev/null 2>&1
+  systemctl start ihttpd.service
+  local since; since=$(cat "$STATE/switched")
+  mv "$STATE/switched" "$STATE/rolled-back-$(date -u +%Y%m%dT%H%M%SZ)"
+  ok "the old panel is back (AnvisPanel ran from $since; what was changed through it since then stays on the node but is not in the old panel)"
+}
+
+cmd_status() {
+  if [ -f "$STATE/switched" ]; then say "switched since $(cat "$STATE/switched")"; else say "not switched"; fi
+  local u; for u in ihttpd anvis-agent anvisd; do printf '%-12s %s\n' "$u" "$(systemctl is-active "$u.service" 2>/dev/null || true)"; done
+}
+
+case ${1:-} in
+  preflight) shift; cmd_preflight "$@" ;;
+  install) shift; cmd_install "$@" ;;
+  rehearse) shift; cmd_rehearse "$@" ;;
+  switch) shift; cmd_switch "$@" ;;
+  rollback) shift; cmd_rollback "$@" ;;
+  status) shift; cmd_status "$@" ;;
+  *) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac
