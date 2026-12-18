@@ -221,8 +221,13 @@ r = cut("preflight")
 check("preflight", r.returncode == 0, r.stdout + r.stderr)
 
 # ---- rehearse ---------------------------------------------------------------------------
-r = cut("rehearse")
+open("/hook.sh", "w").write('#!/bin/sh\ntest -s "$ANVIS_DB" && curl -fs "$ANVIS_URL/healthz" >/dev/null && '
+                         'test -n "$ANVIS_USER" && test -n "$ANVIS_PASSWORD" && echo hook-ran > /tmp/hook.out\n')
+os.chmod("/hook.sh", 0o755)
+r = cut("rehearse", ANVIS_REHEARSE_HOOK="/hook.sh")
 check("rehearse", r.returncode == 0 and "rehearsal: all good" in r.stdout, r.stdout + r.stderr)
+check("  its hook ran against the scratch panel and database",
+      os.path.exists("/tmp/hook.out") and open("/tmp/hook.out").read() == "hook-ran\n")
 check("  the import answers through /ispmgr", "func=user lists" in r.stdout, r.stdout)
 check("  nothing left behind", not [d for d in os.listdir("/var/tmp") if d.startswith("anvis-rehearsal")]
       and not os.path.exists("/var/lib/anvis/anvis.db") and "16099" not in sh("ss", "-ltn").stdout)

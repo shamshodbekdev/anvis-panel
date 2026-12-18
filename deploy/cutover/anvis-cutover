@@ -224,7 +224,8 @@ cmd_rehearse() {
   check_answers http://127.0.0.1:16099 rehearsal "$pw" "$d/anvis.db"
   if [ -n "${ANVIS_REHEARSE_HOOK:-}" ]; then
     say "== $ANVIS_REHEARSE_HOOK"
-    ANVIS_URL=http://127.0.0.1:16099 ANVIS_USER=rehearsal ANVIS_PASSWORD=$pw $ANVIS_REHEARSE_HOOK || bad "the rehearsal hook failed"
+    ANVIS_URL=http://127.0.0.1:16099 ANVIS_USER=rehearsal ANVIS_PASSWORD=$pw ANVIS_DB="$d/anvis.db" $ANVIS_REHEARSE_HOOK ||
+      bad "the rehearsal hook failed"
   fi
   if grep -q '"level":"ERROR"' "$d/anvisd.log"; then bad "anvisd logged errors"; grep '"level":"ERROR"' "$d/anvisd.log" | head -n 5; else ok "no errors in anvisd's log"; fi
   [ "$fails" -eq 0 ] || die "rehearsal: $fails problem(s)"
