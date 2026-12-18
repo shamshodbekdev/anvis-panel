@@ -2275,6 +2275,36 @@ fn file_manager_operations() {
             .code,
         Code::Exists
     );
+    // a new, empty file: never over one that is there
+    f("file.touch", json!({"path": "/www/a.uz/new.txt"})).unwrap();
+    assert_eq!(
+        std::fs::metadata(home.join("www/a.uz/new.txt"))
+            .unwrap()
+            .len(),
+        0
+    );
+    assert_eq!(
+        std::fs::metadata(home.join("www/a.uz/new.txt"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o644
+    );
+    std::fs::write(home.join("www/a.uz/new.txt"), "kept").unwrap();
+    assert_eq!(
+        f("file.touch", json!({"path": "/www/a.uz/new.txt"}))
+            .unwrap_err()
+            .code,
+        Code::Exists
+    );
+    assert_eq!(
+        std::fs::read_to_string(home.join("www/a.uz/new.txt")).unwrap(),
+        "kept"
+    );
+    f("file.touch", json!({"path": "/www/none/x.txt"})).expect_err("parents are not made");
+    f("file.touch", json!({"path": "/../../etc/x"})).expect_err("stays in the home");
+    std::fs::remove_file(home.join("www/a.uz/new.txt")).unwrap();
     std::fs::write(home.join("www/a.uz/index.php"), "<?php echo 1;").unwrap();
     std::os::unix::fs::symlink("/etc", home.join("www/a.uz/etc-link")).unwrap();
     let l = f("file.list", json!({"path": "/www/a.uz"})).unwrap();

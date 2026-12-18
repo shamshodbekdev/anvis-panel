@@ -65,6 +65,12 @@ check("made by the account, 0755", st.st_uid == u1.pw_uid and st.st_gid == u1.pw
       and stat.S_IMODE(st.st_mode) == 0o755, (st.st_uid, oct(st.st_mode)))
 r = call("file.list", account="u1", path="/www")
 check("list", code(r) == "ok" and [i["name"] for i in r["result"]["items"]] == ["a.uz"], r)
+check("touch: a new empty file", code(call("file.touch", account="u1", path="/www/empty.txt")) == "ok")
+st = os.stat(f"{H1}/www/empty.txt")
+check("  the account's, 0644, empty", st.st_uid == u1.pw_uid and stat.S_IMODE(st.st_mode) == 0o644 and st.st_size == 0,
+      (st.st_uid, oct(st.st_mode), st.st_size))
+check("  never over a file that is there", code(call("file.touch", account="u1", path="/www/empty.txt")) == "exists")
+os.remove(f"{H1}/www/empty.txt")
 
 # ---- another account's files and root's, even through planted links -------------------
 with open(f"{H2}/secret.txt", "w") as f:
@@ -74,6 +80,9 @@ os.chmod(f"{H2}/secret.txt", 0o644)  # world-readable, yet behind u2's 0705 home
 for link, target in (("u2", H2), ("u2file", f"{H2}/secret.txt"), ("shadow", "/etc/shadow"), ("root", "/root")):
     os.symlink(target, f"{H1}/{link}")
     os.lchown(f"{H1}/{link}", u1.pw_uid, u1.pw_gid)
+check("touch through a planted link: refused, nothing made",
+      code(call("file.touch", account="u1", path="/root/x.txt")) != "ok" and not os.path.exists("/root/x.txt")
+      and code(call("file.touch", account="u1", path="/u2/x.txt")) != "ok" and not os.path.exists(f"{H2}/x.txt"))
 r = call("file.list", account="u1", path="/u2")
 check("another account's home: refused", code(r) == "refused", r)
 r = call("file.download", account="u1", path="/u2file", spool="dl-u2file-0123456789")

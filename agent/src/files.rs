@@ -33,6 +33,10 @@ pub enum Req {
     Mkdir {
         path: String,
     },
+    /// An empty file (0644) where nothing is yet: never replaces.
+    Touch {
+        path: String,
+    },
     Rename {
         from: String,
         to: String,
@@ -168,6 +172,21 @@ fn list(home: &Path, path: &str) -> Result<Value, OpError> {
     }
     items.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
     Ok(json!({"items": items, "truncated": truncated}))
+}
+
+fn touch(home: &Path, path: &str) -> Result<Value, OpError> {
+    let p = resolve_in(home, path)?;
+    if p.file_name().is_none() {
+        return Err(invalid("path: a file name"));
+    }
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o644)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(&p)
+        .map_err(|e| io_err(&p, e))?;
+    Ok(json!({}))
 }
 
 fn mkdir(home: &Path, path: &str) -> Result<Value, OpError> {
@@ -464,6 +483,7 @@ pub fn exec(job: Job, input: &mut dyn Read, output: &mut dyn Write) -> Result<Va
     match job.req {
         Req::List { path } => list(h, &path),
         Req::Mkdir { path } => mkdir(h, &path),
+        Req::Touch { path } => touch(h, &path),
         Req::Rename { from, to } => rename(h, &from, &to),
         Req::Copy { from, to } => copy(h, &from, &to),
         Req::Chmod { path, mode } => chmod(h, &path, mode),
@@ -580,7 +600,8 @@ impl<S: Sys> Ops<S> {
         let op = match name {
             "download" => "read",
             "upload" => "write",
-            "list" | "mkdir" | "rename" | "copy" | "chmod" | "delete" | "zip" | "extract" => name,
+            "list" | "mkdir" | "touch" | "rename" | "copy" | "chmod" | "delete" | "zip"
+            | "extract" => name,
             _ => {
                 return Err(OpError::new(
                     Code::Unsupported,
