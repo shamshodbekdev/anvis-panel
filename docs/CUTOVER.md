@@ -1,0 +1,83 @@
+# Cut-over: from ISPmanager 6 to AnvisPanel, and back
+
+`deploy/cutover/anvis-cutover` moves a server that runs ISPmanager 6 to AnvisPanel without
+touching what it hosts: nginx, Apache, PHP, mail, MySQL, DNS and FTP keep running throughout,
+and sites never stop. It is tested end to end in CI (`make cutover-it`) on a stand-in of such
+a server: install, rehearsal, a switch that fails and rolls itself back, a switch, a rollback
+that restores every file byte for byte.
+
+```
+anvis-cutover preflight                  checks only
+anvis-cutover install <release>          programs, user, units, configuration; starts nothing
+anvis-cutover rehearse                   import + read-only panel on loopback; checks; removes it all
+anvis-cutover switch [-staff-env FILE]   the switch
+anvis-cutover rollback                   the old panel back
+anvis-cutover status
+```
+
+## Before the day
+
+1. **Install** from a signed release (the GitHub release's download directory, or a directory
+   with its files):
+
+   ```
+   anvis-cutover install https://github.com/shamshodbekdev/anvis-panel/releases/download/vX.Y.Z/
+   ```
+
+   The signature of `SHA256SUMS` is checked with `openssl` and the project's public key
+   (carried by the script itself: no AnvisPanel program is trusted before it is verified), then
+   the archive against it. Installs `anvisd`, `anvis-agent`, `anvisctl` into `/usr/sbin`, the
+   user `anvis`, `/var/lib/anvis`, `/etc/anvis/{anvisd,agent}.env` (only when missing: the
+   server's address and the previous panel's phpMyAdmin address are taken from its files) and
+   the units `anvisd.service`, `anvis-agent.service` — neither enabled nor started.
+
+   Review `/etc/anvis/anvisd.env` (docs/INSTALL.md lists the settings): name servers
+   (`ANVIS_DNS_NS`), the ACME contact (`ANVIS_ACME_EMAIL`), extensions.
+
+2. **Rehearse**, as often as wanted: the old panel's state is imported into a scratch database
+   and served by `anvisd` on loopback, without the agent and without certificates — nothing on
+   the node changes, the old panel keeps serving. The accounts must list through `/ispmgr`,
+   and the log must stay free of errors. `ANVIS_REHEARSE_HOOK` runs a command against it
+   (`ANVIS_URL`, `ANVIS_USER`, `ANVIS_PASSWORD` set), e.g. the field-by-field diff against the
+   old panel (`deploy/tools/shadow-diff.py`).
+
+3. `anvis-cutover preflight` until it says `all good`.
+
+## The switch
+
+`anvis-cutover switch -staff-env <the platform's env file>` (the file's `ISPMANAGER_USERNAME`
+and `ISPMANAGER_PASSWORD` become an AnvisPanel staff account, so the platform signs in as
+before; the password is never printed):
+
+1. **Freeze.** root's crontab, the previous panel's nginx include for ACME challenges and the
+   state of its web server are saved. Its cron jobs are commented out (its Let's Encrypt
+   renewals and periodic tasks would wake it up), its web server (`ihttpd`) is stopped and
+   disabled, its core is told to exit.
+2. **Final import** into `/var/lib/anvis/anvis.db`.
+3. **AnvisPanel takes the old address.** The previous panel's certificate is copied to
+   `/etc/anvis/tls` (root only), nginx listens on the old panel's address and port with it
+   (`/etc/nginx/conf.d/anvis-panel.conf`) and proxies to `anvisd`; ACME challenges come from
+   `/var/lib/anvis/acme-challenge`. The agent and `anvisd` are enabled and started.
+4. **Checked:** `anvisd` must answer on the old panel's address and port. If it does not — or
+   anything before fails — the switch rolls itself back before it exits.
+
+Clients keep their base URL, and customers' bookmarks and one-time login links keep working:
+the address is the same, the program behind it is not. Then run the platform's end-to-end
+suites against it (temporary test accounts, removed afterwards).
+
+## Rollback
+
+`anvis-cutover rollback` stops and disables AnvisPanel, removes its nginx site, puts root's
+crontab and the challenge include back exactly as they were and starts the old panel. Changes
+made through AnvisPanel since the switch stay on the node (a new site keeps serving) but are
+not in the old panel's database: re-enter them there, or switch again. The rollback window
+lasts as long as the old panel's licence.
+
+## Afterwards
+
+- The panel's own certificate is the copy of the old panel's (`/etc/anvis/tls`); `preflight`
+  prints its end date and refuses one that ends within 30 days. Renewing it through AnvisPanel's
+  ACME client is a step after the cut-over (ROADMAP.md).
+- `anvisctl update` installs later releases; `anvisctl backup` keeps the panel's state.
+- PHP-FPM per account, AnvisGuard enforcement and the CloudLinux conversion follow as their own
+  steps (ROADMAP.md).

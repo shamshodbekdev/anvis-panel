@@ -128,7 +128,7 @@ internal/auth/           sessions, passwords, TOTP, one-time keys
 internal/jobs/           persistent job queue
 internal/audit/          audit log
 web/                     panel UI
-deploy/                  systemd units, nginx site, installer
+deploy/                  systemd units, cut-over tool (docs/CUTOVER.md), test nodes
 docs/                    design documents
 ```
 

@@ -39,6 +39,7 @@ installs on any server, not only xosting.net.
 | When | Step |
 |---|---|
 | Dec 25–27 | PHP-FPM per account (Remi PHP 5.6–8.4) replacing alt-php + LSAPI — canary account first, then the rest |
+| Dec 25–26 | The panel's own certificate (copied from the old panel at the switch) renewed by AnvisPanel's ACME client |
 | Dec 26–27 | AnvisGuard enforcement (cgroups v2 limits, PHP sandboxing, MySQL per-user limits) |
 | maintenance window | CloudLinux → AlmaLinux 9 conversion with a full server snapshot; reboot; verification |
 

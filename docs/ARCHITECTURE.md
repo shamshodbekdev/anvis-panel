@@ -213,7 +213,7 @@ and dark themes, Uzbek / Russian / English, and open-source icons (Lucide, ISC l
 
 ## 10. Migration (cut-over)
 
-See [ROADMAP.md](ROADMAP.md) for dates. In short:
+See [ROADMAP.md](ROADMAP.md) for dates and [CUTOVER.md](CUTOVER.md) for the tool and runbook. In short:
 
 1. **Build alongside.** ISPmanager stays authoritative; AnvisPanel runs in read-only shadow mode.
 2. **Import + diff.** The importer copies state from the previous panel's database; every read
