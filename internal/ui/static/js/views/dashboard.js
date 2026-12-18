@@ -74,7 +74,7 @@ async function server(el) {
       h("p", { class: "muted" }, session.admin() ? "Server holati" : "Mijozlaringiz holati")),
     session.admin() && val(setup.done) === "off" ? h("div", { class: "note setup-note" }, icon("list", 16),
       h("span", {}, h("b", {}, "Serverni sozlash tugallanmagan. "), "Panel nomi, nom serverlari, birinchi tarif va ikki bosqichli kirish."),
-      h("a", { class: "btn small primary", href: "#/setup" }, "Davom ettirish")) : null,
+      h("a", { class: "btn small primary", href: "#/setup" }, "Davom ettirish")) : "", // append() writes null as "null"
     h("div", { class: "stats" },
       stat({ label: "Foydalanuvchilar", icon: "users", color: "#7c3aed" }, u.length, `${active} faol · ${u.length - active} to'xtatilgan`,
         bar(active, u.length, "#7c3aed")),
