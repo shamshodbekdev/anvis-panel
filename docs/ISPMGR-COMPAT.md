@@ -154,9 +154,10 @@ Legend: **H** = hosting-service, **M** = mobile panel. `su` = called with `su=<a
 
    The run fails on any failed check and on any error in the logs of anvisd, the mobile
    panel or the file agent. Last result: 149 checks, all passed.
-5. **End-to-end on the server** — at the cut-over rehearsal the platform's suites
-   (`mobile-e2e.sh`, `reseller-e2e.sh`, provisioning) run against AnvisPanel on the real node
-   with temporary test accounts that are removed afterwards.
+5. **End-to-end on the server** — the read-only rehearsal (`anvis-cutover rehearse`,
+   [CUTOVER.md](CUTOVER.md)) repeats the field-by-field diff on the node; right after the
+   switch the platform's suites (`mobile-e2e.sh`, `reseller-e2e.sh`, provisioning) run against
+   AnvisPanel on the real node with temporary test accounts that are removed afterwards.
 
 ## 5. Parity status
 
@@ -183,6 +184,12 @@ the database list's `version` (`mysql-8.0.46`, read by the mobile panel) and
 `php`, `php_mode`, `php_version` and `handler` as the live panel lists them. 34 of 35 sites
 render to the same nginx and Apache configuration (`vhost-diff.py`); the one left is a disabled
 site whose Apache host the previous panel removed — it serves the disabled page either way.
+
+**Cut-over rehearsal on the production node, 2026-12-18 (milestone 10).** `anvis-cutover
+rehearse` with `deploy/cutover/rehearse-diff.sh`, from the signed release v0.10.0: the same
+result — no errors, the same rows, only the differences in the table below and the database
+list's `version`, which needs the agent and the rehearsal runs without one; 34 of 35 sites
+render the same.
 
 Differences that remain, none read by the clients:
 

@@ -18,7 +18,7 @@ its functions pass the compatibility tests against the shapes of the live panel.
 | 7 ✅ | Dec 21–22 | **Panel UI I** | Shell (navigation tree, lists, forms), sign-in + TOTP, dashboard, accounts, sites, SSL |
 | 8 ✅ | Dec 22–23 | **Panel UI II + AnvisGuard** | Mail, DNS, databases, FTP, file manager, cron, reseller views, branding, i18n. AnvisGuard in observe mode |
 | 9 ✅ | Dec 23–24 | **Shadow run** | Staging copies of `hosting-service` and the mobile panel pointed at AnvisPanel; the platform's e2e suites (mobile 68 checks, reseller, provisioning) run green with temporary test accounts; parity fixes |
-| 10 | Dec 24–25 | **Cut-over** | Rehearsal, then cut-over: freeze, final import, stop the old panel daemon, switch base URLs, e2e suites, monitoring. Rollback ready until Dec 28 |
+| 10 | Dec 24–25 | **Cut-over** | Rehearsal, then cut-over: freeze, final import, stop the old panel daemon, switch base URLs, e2e suites, monitoring. Rollback ready until Dec 28. *Done 2026-12-18:* the tool ([CUTOVER.md](CUTOVER.md): install, rehearse, switch, rollback; tested in CI), the first signed release v0.10.0 installed on the server, the read-only rehearsal there. *Left:* the switch itself, in an agreed window |
 
 ## Parallel track: a panel for any server
 

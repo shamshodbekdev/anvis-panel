@@ -38,8 +38,11 @@ anvis-cutover status
    and served by `anvisd` on loopback, without the agent and without certificates — nothing on
    the node changes, the old panel keeps serving. The accounts must list through `/ispmgr`,
    and the log must stay free of errors. `ANVIS_REHEARSE_HOOK` runs a command against it
-   (`ANVIS_URL`, `ANVIS_USER`, `ANVIS_PASSWORD` set), e.g. the field-by-field diff against the
-   old panel (`deploy/tools/shadow-diff.py`).
+   (`ANVIS_URL`, `ANVIS_USER`, `ANVIS_PASSWORD`, `ANVIS_DB` set);
+   `ANVIS_REHEARSE_HOOK=deploy/cutover/rehearse-diff.sh` compares it with the old panel field
+   by field (`deploy/tools/shadow-diff.py`, through `mgrctl`, read-only) and the web server
+   configuration AnvisPanel would write with the files the node runs
+   (`deploy/tools/vhost-diff.py`). Both print masked shapes, never names or values.
 
 3. `anvis-cutover preflight` until it says `all good`.
 
