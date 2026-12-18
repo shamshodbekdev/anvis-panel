@@ -22,7 +22,9 @@ async function step(name, fn) {
   try { await fn(); console.log("PASS " + name); }
   catch (e) {
     failed++;
-    console.log("FAIL " + name + "  [" + String(e.message || e).split("\n")[0] + "]");
+    const lines = String(e.message || e).split("\n");
+    const what = lines.find((l) => /waiting for/.test(l));
+    console.log("FAIL " + name + "  [" + lines[0] + (what ? " " + what.trim() : "") + "]");
     // what the page showed: the address, its messages, and a picture when there is a place for it
     const said = await page.locator(".err, .toast, .note").allTextContents().catch(() => []);
     console.log("     at " + page.url() + (said.filter(Boolean).length ? " | " + said.filter(Boolean).join(" | ") : ""));
@@ -51,9 +53,16 @@ const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 } })
 const page = await ctx.newPage();
 page.on("pageerror", (e) => problems.push("page error: " + e.message));
 page.on("console", (m) => { if (m.type() === "error") problems.push("console: " + m.text()); });
-page.setDefaultTimeout(15000);
+// generous: shared CI runners are slower than any machine this is written on; a wait only
+// lasts this long when something is wrong
+page.setDefaultTimeout(30000);
 
-const toast = (text) => page.locator(".toast", { hasText: text }).first().waitFor();
+// a toast shown since the last one a step waited for (an earlier one with the same text may
+// still be on screen for a few seconds)
+async function toast(text) {
+  await page.locator(".toast:not([data-seen])", { hasText: text }).first().waitFor();
+  await page.evaluate(() => document.querySelectorAll(".toast").forEach((t) => { t.dataset.seen = "1"; }));
+}
 const row = (text) => page.locator("tbody tr", { hasText: text }).first();
 // toolbar buttons by their whole label ("O'chirish" is not "2FA'ni o'chirish")
 const button = (name) => page.locator(".toolbar button").filter({ hasText: new RegExp("^" + name + "$") }).first();
