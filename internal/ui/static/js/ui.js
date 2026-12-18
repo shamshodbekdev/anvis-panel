@@ -16,26 +16,39 @@ export function toast(msg, bad = false) {
 const FOCUSABLE = "a[href],button:not([disabled]),input:not([disabled]):not([type=hidden]),select:not([disabled]),textarea:not([disabled]),[tabindex='0']";
 
 /** a layer over the page (drawer or dialog) that keeps focus inside and closes on Escape */
-function layer(panel, onClose) {
+const layers = [];
+/**
+ * layer(panel, onClose, guard) — guard(), when given, is asked before Escape or the veil
+ * close the layer (unsaved work); only the topmost layer answers keys.
+ */
+export function layer(panel, onClose, guard) {
   const before = document.activeElement;
   const veil = h("div", { class: "veil" });
+  let closed = false;
   const close = () => {
+    if (closed) return;
+    closed = true;
     veil.remove(); panel.remove(); document.removeEventListener("keydown", keys, true);
-    if (before && before.focus) before.focus();
+    layers.splice(layers.indexOf(panel), 1);
+    if (before && before.focus) before.focus({ preventScroll: true });
     onClose && onClose();
   };
+  const ask = async () => { if (!guard || (await guard())) close(); };
   const keys = (e) => {
-    if (e.key === "Escape") { e.preventDefault(); close(); }
-    if (e.key === "Tab") { // focus stays in the layer
+    if (layers[layers.length - 1] !== panel || document.querySelector(".menu")) return;
+    if (e.key === "Escape") { e.preventDefault(); ask(); }
+    if (e.key === "Tab" && !(e.target.closest && e.target.closest("[data-tabs]"))) { // focus stays in the layer
       const f = [...panel.querySelectorAll(FOCUSABLE)];
       if (!f.length) return;
       if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f[f.length - 1].focus(); }
       else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
     }
   };
-  veil.addEventListener("click", close);
+  veil.addEventListener("click", ask);
   document.addEventListener("keydown", keys, true);
+  layers.push(panel);
   document.body.append(veil, panel);
+  close.ask = ask;
   return close;
 }
 
@@ -87,6 +100,51 @@ export function confirm({ title, text, ok = "Tasdiqlash", danger = true, typed =
     const close = layer(form, () => done(false));
     (typedInput || okBtn).focus({ preventScroll: true });
   });
+}
+
+// ---------------------------------------------------------------- menus
+/**
+ * menu(at, items) — a small menu by a button (an element) or at a point ({x, y}: a
+ * right click). items: {label, icon, run, danger, disabled, hint} or "-" for a line.
+ */
+export function menu(at, items) {
+  document.querySelectorAll(".menu").forEach((m) => m.remove());
+  const before = document.activeElement;
+  const box = h("div", { class: "menu", role: "menu" });
+  const close = (back = true) => {
+    box.remove(); document.removeEventListener("mousedown", outside, true); document.removeEventListener("keydown", keys, true);
+    window.removeEventListener("resize", shut); window.removeEventListener("scroll", shut, true);
+    if (back && before && before.focus) before.focus({ preventScroll: true });
+  };
+  const shut = () => close(false);
+  for (const it of items) {
+    if (it === "-") { box.append(h("div", { class: "menu-sep", role: "separator" })); continue; }
+    if (!it) continue;
+    box.append(h("button", { type: "button", role: "menuitem", class: "menu-item" + (it.danger ? " danger" : ""), disabled: !!it.disabled,
+      onclick: () => { close(); Promise.resolve().then(it.run).catch((e) => toast(errText(e), true)); } },
+    it.icon ? icon(it.icon, 16) : h("span", { class: "menu-pad" }), h("span", { class: "grow" }, it.label), it.hint ? h("kbd", {}, it.hint) : null));
+  }
+  const buttons = () => [...box.querySelectorAll(".menu-item:not([disabled])")];
+  const outside = (e) => { if (!box.contains(e.target) && !(at instanceof Element && at.contains(e.target))) close(false); };
+  const keys = (e) => {
+    const b = buttons(), i = b.indexOf(document.activeElement);
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); }
+    else if (e.key === "ArrowDown") { e.preventDefault(); (b[i + 1] || b[0]).focus(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); (b[i - 1] || b[b.length - 1]).focus(); }
+    else if (e.key === "Tab") close(false);
+  };
+  document.body.append(box);
+  const r = at instanceof Element ? at.getBoundingClientRect() : { left: at.x, right: at.x, top: at.y, bottom: at.y };
+  const w = box.offsetWidth, ht = box.offsetHeight;
+  const x = Math.max(8, Math.min(at instanceof Element ? r.right - w : r.left, innerWidth - w - 8));
+  const y = r.bottom + 4 + ht > innerHeight - 8 ? Math.max(8, r.top - ht - 4) : r.bottom + 4;
+  box.style.left = x + "px"; box.style.top = y + "px";
+  document.addEventListener("mousedown", outside, true);
+  document.addEventListener("keydown", keys, true);
+  window.addEventListener("resize", shut); window.addEventListener("scroll", shut, true);
+  const first = buttons()[0];
+  if (first) first.focus({ preventScroll: true });
+  return close;
 }
 
 // ---------------------------------------------------------------- form fields
