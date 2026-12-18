@@ -251,13 +251,19 @@ await step("FTP: a user locked into a folder", async () => {
 });
 await step("cron: a job from a ready schedule, then a custom one", async () => {
   await nav("cron");
-  await button("Yangi").waitFor();
   // focus is given as the panel opens, not a frame later (where it would take over whatever
-  // field is being typed in by then): click and read the focus in one task of the page
-  check("  the first field has the focus at once", await page.evaluate(() => {
-    [...document.querySelectorAll(".toolbar button")].find((b) => b.textContent.trim() === "Yangi").click();
-    return document.activeElement?.name === "command";
-  }));
+  // field is being typed in by then): read it when the panel enters the page, before any frame
+  await page.evaluate(() => {
+    window.focusAtOpen = null;
+    const seen = new MutationObserver(() => {
+      if (document.querySelector(".drawer")) { window.focusAtOpen = document.activeElement?.name || "-"; seen.disconnect(); }
+    });
+    seen.observe(document.body, { childList: true });
+  });
+  await button("Yangi").click();
+  await page.locator(".drawer [name=command]").waitFor();
+  const focused = await page.evaluate(() => window.focusAtOpen);
+  check("  the first field has the focus at once", focused === "command", focused);
   await fill("command", "/bin/true");
   await page.selectOption(".drawer select[name=preset]", "0 3 * * *");
   await drawerButton("Yaratish").click();
