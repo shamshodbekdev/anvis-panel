@@ -1,0 +1,48 @@
+# The control plane: the panel, its API (/ispmgr) and jobs, as the unprivileged user anvis.
+# Privileged work goes to anvis-agent; anvisd needs no capabilities.
+[Unit]
+Description=AnvisPanel control plane
+Documentation=https://github.com/shamshodbekdev/anvis-panel
+After=network-online.target anvis-agent.service
+Wants=network-online.target anvis-agent.service
+
+[Service]
+Type=simple
+User=anvis
+Group=anvis
+EnvironmentFile=/etc/anvis/anvisd.env
+ExecStart=/usr/sbin/anvisd
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=30
+
+StateDirectory=anvis
+# nginx reads the ACME challenges under it; the database itself is 0600 (UMask)
+StateDirectoryMode=0755
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ReadWritePaths=/var/lib/anvis
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+
+[Install]
+WantedBy=multi-user.target

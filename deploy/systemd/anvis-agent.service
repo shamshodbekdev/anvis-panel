@@ -1,0 +1,24 @@
+# The node agent: the only part of AnvisPanel that runs as root. It serves anvisd over
+# /run/anvis/agent.sock (group anvis) and accepts only the uids in its arguments.
+[Unit]
+Description=AnvisPanel node agent
+Documentation=https://github.com/shamshodbekdev/anvis-panel
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/anvis/agent.env
+ExecStart=/usr/sbin/anvis-agent $ANVIS_AGENT_ARGS
+RuntimeDirectory=anvis
+# anvisd (another user) reaches the socket inside; the socket itself is 0660, group anvis
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+Restart=on-failure
+RestartSec=2
+# sites keep serving when the agent stops: it only changes the node when asked
+KillMode=mixed
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target
