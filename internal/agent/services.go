@@ -204,6 +204,11 @@ func (c *Client) MakeDir(ctx context.Context, account, path string) error {
 	return c.Call(ctx, "file.mkdir", map[string]any{"account": account, "path": path}, nil)
 }
 
+// CreateFile makes an empty file (0644) as the account; it never replaces one that is there.
+func (c *Client) CreateFile(ctx context.Context, account, path string) error {
+	return c.Call(ctx, "file.touch", map[string]any{"account": account, "path": path}, nil)
+}
+
 // RenameFile moves from to to; it never replaces what is at to.
 func (c *Client) RenameFile(ctx context.Context, account, from, to string) error {
 	return c.Call(ctx, "file.rename", map[string]any{"account": account, "from": from, "to": to}, nil)

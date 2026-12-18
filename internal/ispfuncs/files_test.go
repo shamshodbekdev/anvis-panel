@@ -35,6 +35,17 @@ func TestFileManager(t *testing.T) {
 	if d := e.call(t, u, "file.mkdir", url.Values{"path": {"/www"}}); errOf(d) != "exists/path" {
 		t.Errorf("twice: %s", errOf(d))
 	}
+	// a new file: empty, then edited; never over one that is there
+	ok("file.new", url.Values{"path": {"/www/a.uz/index.php"}})
+	if d := e.call(t, u, "file.new", url.Values{"path": {"/www/a.uz/index.php"}}); errOf(d) != "exists/path" {
+		t.Errorf("new over a file: %s", errOf(d))
+	}
+	if d := e.call(t, u, "file.new", url.Values{"path": {"/"}}); errOf(d) != "value/path" {
+		t.Errorf("new at /: %s", errOf(d))
+	}
+	if d := e.call(t, u, "file.new", url.Values{"path": {"/nowhere/x"}}); errOf(d) != "missed/path" {
+		t.Errorf("new in a missing folder: %s", errOf(d))
+	}
 	// the editor: save, open, save again
 	ok("file.save", url.Values{"path": {"/www/a.uz/index.php"}, "content": {"<?php echo 'salom';"}})
 	d := ok("file.edit", url.Values{"path": {"/www/a.uz/index.php"}})

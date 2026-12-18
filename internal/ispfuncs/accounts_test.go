@@ -997,6 +997,23 @@ func (f *fakeAgent) MakeDir(_ context.Context, account, path string) error {
 	return nil
 }
 
+func (f *fakeAgent) CreateFile(_ context.Context, account, path string) error {
+	if err := f.note("file.touch", account+" "+path); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	t := f.tree(account)
+	if t[path] != nil {
+		return fileErr("file.touch", "exists")
+	}
+	if d := t[filepath.Dir(path)]; d == nil || !d.dir {
+		return fileErr("file.touch", "not_found")
+	}
+	t[path] = &fakeFile{mode: 0o644}
+	return nil
+}
+
 func (f *fakeAgent) RenameFile(_ context.Context, account, from, to string) error {
 	if err := f.note("file.rename", account+" "+from+" "+to); err != nil {
 		return err

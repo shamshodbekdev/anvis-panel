@@ -22,6 +22,7 @@ import (
 type FileAgent interface {
 	ListFiles(ctx context.Context, account, path string) ([]agent.FileEntry, bool, error)
 	MakeDir(ctx context.Context, account, path string) error
+	CreateFile(ctx context.Context, account, path string) error
 	RenameFile(ctx context.Context, account, from, to string) error
 	CopyFile(ctx context.Context, account, from, to string) error
 	Chmod(ctx context.Context, account, path string, mode uint32) error
@@ -49,6 +50,7 @@ func (f *Funcs) fileAgent() (FileAgent, error) {
 func (f *Funcs) registerFiles(srv *ispmgr.Server) {
 	srv.Handle("file", f.fileList)
 	srv.Handle("file.mkdir", f.fileMkdir)
+	srv.Handle("file.new", f.fileNew)
 	srv.Handle("file.rename", func(ctx context.Context, c *ispmgr.Call) (*ispmgr.Doc, error) {
 		return f.fileMove(ctx, c, "file.rename")
 	})
@@ -181,6 +183,28 @@ func (f *Funcs) fileMkdir(ctx context.Context, c *ispmgr.Call) (doc *ispmgr.Doc,
 		return nil, fileError(err, "path", p)
 	}
 	return ispmgr.Done("file.mkdir"), nil
+}
+
+// fileNew makes an empty file (AnvisPanel's own function: the file manager's "new file");
+// one that is there already is refused, never emptied.
+func (f *Funcs) fileNew(ctx context.Context, c *ispmgr.Call) (*ispmgr.Doc, error) {
+	fa, account, err := f.fileAccount(c)
+	if err != nil {
+		return nil, err
+	}
+	p, err := pathParam(c, "path")
+	if err != nil {
+		return nil, err
+	}
+	if p == "/" {
+		return nil, ispmgr.ErrValueAs("path", "Path", p, "A file name")
+	}
+	err = fa.CreateFile(ctx, account, p)
+	f.audit(ctx, c, "file.new", account+" "+p, nil, err)
+	if err != nil {
+		return nil, fileError(err, "path", p)
+	}
+	return ispmgr.Done("file.new"), nil
 }
 
 func (f *Funcs) fileMove(ctx context.Context, c *ispmgr.Call, fn string) (*ispmgr.Doc, error) {

@@ -375,6 +375,7 @@ customer sees them, inside the home (`/www/site.uz`); `..` answers `value`.
 |---|---|---|
 | `file` | `path` (default `/`) | rows `name`, `type` (`dir`, `file`, `link`, `other`), `size`, `mode` (`0644`), `mtime` (UTC), `target` for a link; `path`, `truncated` (`on` past 10 000 entries) |
 | `file.mkdir` | `path` | `ok`; `exists` |
+| `file.new` | `path` | `ok` — an empty file (AnvisPanel's own function, for the file manager's "new file"); `exists` when anything is there (never emptied) |
 | `file.rename`, `file.copy` | `from`, `to` | `ok`; never replaces: `exists` (`to`). A copy takes whole directories, links as links |
 | `file.chmod` | `path`, `mode` (octal, at most `777`) | `ok`; never through a link |
 | `file.delete` | `path` (1–1000 times) | `ok`, `deleted`; a link goes, not what it points to |
