@@ -113,7 +113,16 @@ jobs:
         working-directory: .
         run: |
           CGO_ENABLED=0 go build -trimpath -o .bin/anvisd ./cmd/anvisd
-          deploy/e2e/ui-it.sh
+          mkdir -m 777 -p "$RUNNER_TEMP/ui-shots"
+          SHOTS="$RUNNER_TEMP/ui-shots" deploy/e2e/ui-it.sh
+      - name: pictures of the panel pages (also of a failed step)
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: ui-pictures
+          path: ${{ runner.temp }}/ui-shots
+          if-no-files-found: ignore
+          retention-days: 14
       - name: shadow run - the hosting service and the mobile panel against a real node (Rocky Linux 9, Pebble)
         working-directory: .
         run: deploy/shadow/shadow-it.sh

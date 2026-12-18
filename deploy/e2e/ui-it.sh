@@ -25,5 +25,9 @@ docker run --rm --network "$NET" -e STAFF_PW="$PW" -v "$PWD/deploy/e2e/ui.mjs:/e
     cp /e2e/ui.mjs . && node ui.mjs" || status=$?
 errors=$(docker exec "$NODE" grep -c '"level":"ERROR"' /var/log/anvisd.log || true)
 echo "anvisd errors: $errors"
-[ "$status" -eq 0 ] && [ "$errors" = "0" ] || { docker exec "$NODE" grep '"level":"ERROR"' /var/log/anvisd.log | head -5 || true; exit 1; }
+if [ "$status" -ne 0 ] || [ "$errors" != "0" ]; then
+  docker exec "$NODE" grep '"level":"ERROR"' /var/log/anvisd.log | head -5 || true
+  echo "-- the end of anvisd's log"; docker exec "$NODE" tail -n 40 /var/log/anvisd.log || true
+  exit 1
+fi
 echo "ui-it: all passed"
