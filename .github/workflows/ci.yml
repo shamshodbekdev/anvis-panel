@@ -134,3 +134,15 @@ jobs:
         run: |
           docker run --rm -v "$PWD":/s:ro -w /s mirror.gcr.io/koalaman/shellcheck:stable -e SC2015 deploy/cutover/anvis-cutover
           deploy/cutover/cutover-it.sh
+
+  runtime:
+    # the image every account's container runs (docs/HOSTING-CONTAINERS.md): every language
+    # as the account, with its limits, nothing reaching past the container
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: shellcheck
+        run: docker run --rm -v "$PWD":/s:ro -w /s mirror.gcr.io/koalaman/shellcheck:stable deploy/runtime/*.sh deploy/runtime/anvis-use
+      - name: build and test the runtime image
+        run: deploy/runtime/runtime-it.sh

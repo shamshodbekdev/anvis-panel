@@ -103,6 +103,13 @@ agent_job() {
   AGENT_BIN="$bin" deploy/cutover/cutover-it.sh
 }
 
+runtime_job() {
+  step "runtime: shellcheck"
+  docker run --rm -v "$PWD":/s:ro -w /s mirror.gcr.io/koalaman/shellcheck:stable deploy/runtime/*.sh deploy/runtime/anvis-use
+  step "runtime: build the image, every language as the account, the limits"
+  deploy/runtime/runtime-it.sh
+}
+
 # Actions on a Node.js version GitHub is dropping warn on every run: none allowed.
 step "workflow: actions on a supported Node.js"
 python3 deploy/tools/check-actions.py
@@ -110,7 +117,8 @@ python3 deploy/tools/check-actions.py
 case "$what" in
   go) go_job ;;
   agent) agent_job ;;
-  all) go_job; agent_job ;;
-  *) echo "usage: $0 [all|go|agent]" >&2; exit 2 ;;
+  runtime) runtime_job ;;
+  all) go_job; agent_job; runtime_job ;;
+  *) echo "usage: $0 [all|go|agent|runtime]" >&2; exit 2 ;;
 esac
 printf '\n== ci-local: all passed\n'
