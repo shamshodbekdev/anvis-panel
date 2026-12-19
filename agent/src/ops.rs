@@ -33,6 +33,7 @@ pub struct Config {
     pub db: crate::db::DbConfig,
     pub dns: crate::dns::DnsConfig,
     pub cron: crate::cron::CronConfig,
+    pub container: crate::container::ContainerConfig,
     pub files: crate::files::FileConfig,
 }
 
@@ -87,6 +88,7 @@ impl Default for Config {
             db: crate::db::DbConfig::default(),
             dns: crate::dns::DnsConfig::default(),
             cron: crate::cron::CronConfig::default(),
+            container: crate::container::ContainerConfig::default(),
             files: crate::files::FileConfig::default(),
         }
     }
@@ -168,6 +170,9 @@ impl<S: Sys> Ops<S> {
             "mail.box.set" => self.mail_box_set(args(a)?),
             "mail.box.remove" => self.mail_box_remove(args(a)?),
             "guard.usage" => self.guard_usage(args(a)?),
+            "container.ensure" => self.container_ensure(args(a)?),
+            "container.remove" => self.container_remove(args(a)?),
+            "container.status" => self.container_status(args(a)?),
             _ => Err(OpError::new(
                 Code::Unsupported,
                 format!("unknown operation {op}"),

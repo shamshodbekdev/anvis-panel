@@ -5,6 +5,7 @@
 //! talks to it over a unix socket; only the uids given with `--allow-uid` may connect.
 //! There is no "run this command" operation, and no argument ever reaches a shell.
 
+mod container;
 mod cron;
 mod db;
 mod dns;
@@ -71,6 +72,10 @@ fn main() {
             "--web-group" => cfg.web_group = val(),
             "--web-user" => cfg.web_user = val(),
             "--dns-database" => cfg.dns.database = val(),
+            "--runtime-image" => cfg.container.image = val(),
+            "--hosting-network" => cfg.container.network = val(),
+            "--io-device" => cfg.container.io_device = val(),
+            "--docker" => cfg.container.docker = val(),
             "--max-in-flight" => max_in_flight = num(&val()) as usize,
             "--version" => {
                 println!("anvis-agent {}", crate::VERSION);

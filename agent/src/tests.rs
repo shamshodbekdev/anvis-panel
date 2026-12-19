@@ -29,9 +29,63 @@ struct State {
     sql_replies: Vec<(String, String)>,
     /// processes the guard sees
     procs: Vec<crate::guard::ProcSample>,
+    /// docker: containers (name → fixed label, limits label, running) and networks
+    containers: BTreeMap<String, (String, String, bool)>,
+    networks: Vec<String>,
 }
 
 struct Fake(Mutex<State>);
+
+/// A stand-in for the docker CLI: what container.rs asks of it.
+fn docker(s: &mut State, argv: &[&str]) -> Result<String, OpError> {
+    let last = argv.last().unwrap().to_string();
+    let flag = |name: &str| {
+        argv.iter()
+            .find_map(|a| a.strip_prefix(&format!("--{name}=")))
+            .map(str::to_string)
+    };
+    let label = |k: &str| {
+        argv.iter()
+            .find_map(|a| a.strip_prefix(&format!("--label=anvis.{k}=")))
+            .unwrap_or_default()
+            .to_string()
+    };
+    match argv[1] {
+        "network" if argv[2] == "inspect" => {
+            if s.networks.contains(&last) {
+                Ok(last)
+            } else {
+                Err(failed("Error: No such network"))
+            }
+        }
+        "network" => {
+            s.networks.push(last);
+            Ok(String::new())
+        }
+        "inspect" => match s.containers.get(&last) {
+            Some((f, l, r)) => Ok(format!("{f} {l} {r}")),
+            None => Err(failed(format!("Error: No such object: {last}"))),
+        },
+        "run" | "create" => {
+            let name = flag("name").unwrap();
+            assert!(!s.containers.contains_key(&name), "{name} exists");
+            s.containers
+                .insert(name, (label("fixed"), label("limits"), argv[1] == "run"));
+            Ok("0123abcd".into())
+        }
+        "rm" => match s.containers.remove(&last) {
+            Some(_) => Ok(last),
+            None => Err(failed(format!("Error: No such container: {last}"))),
+        },
+        "start" | "stop" => {
+            s.containers.get_mut(&last).unwrap().2 = argv[1] == "start";
+            Ok(last)
+        }
+        "update" => Ok(last),
+        "stats" => Ok(r#"{"CPUPerc":"1.5%","MemUsage":"20MiB / 512MiB","MemPerc":"3.9%","PIDs":"7","BlockIO":"0B / 0B","NetIO":"0B / 0B"}"#.into()),
+        other => panic!("unexpected docker {other}"),
+    }
+}
 
 impl Fake {
     fn new() -> Self {
@@ -158,6 +212,7 @@ impl Sys for Fake {
                 "/usr/bin/rm" => std::fs::remove_dir_all(&last).unwrap(),
                 other => panic!("unexpected runuser {other}"),
             },
+            "/usr/bin/docker" => return docker(&mut s, argv),
             other => panic!("unexpected command {other}"),
         }
         Ok(String::new())
@@ -257,6 +312,11 @@ fn setup() -> T {
             ..Default::default()
         },
         cron: crate::cron::CronConfig { spool: p("cron") },
+        container: crate::container::ContainerConfig {
+            io_device: "/dev/vda".into(),
+            image: "anvis-runtime:1".into(),
+            ..Default::default()
+        },
         files: crate::files::FileConfig {
             spool: p("spool"),
             max_bytes: 1 << 20,
@@ -2882,4 +2942,145 @@ fn the_mysql_version_as_the_server_reports_it() {
     let t = mail_setup();
     t.sql_reply("SELECT VERSION()", "8.0<script>\n");
     assert!(t.call("db.version", json!({})).is_err());
+}
+
+// ---- the account's container ---------------------------------------------------------
+
+#[test]
+fn container_made_updated_and_recreated() {
+    let t = setup();
+    t.call("account.ensure", json!({"name": "u1"})).unwrap();
+    let lim = |cpu: u32, mem: u32, io: u32| json!({"cpu": cpu, "memory_mb": mem, "io_kbps": io, "nproc": 50});
+    let ensure = |l: Value| t.call("container.ensure", json!({"account": "u1", "limits": l}));
+    let r = ensure(lim(100, 512, 1024)).unwrap();
+    assert_eq!(r["action"], "created");
+    assert_eq!(r["container"], "anvis-u1");
+    let run = t
+        .ops
+        .sys
+        .st()
+        .commands
+        .iter()
+        .find(|c| c.contains("docker run"))
+        .unwrap()
+        .clone();
+    let uid = t.ops.sys.st().users["u1"].uid;
+    for want in [
+        format!("--user={uid}:{uid}").as_str(),
+        "--read-only",
+        "--cap-drop=ALL",
+        "--security-opt=no-new-privileges",
+        "--network=anvis-hosting",
+        "--cpus=1.00",
+        "--memory=512m",
+        "--memory-swap=512m",
+        "--pids-limit=50",
+        "--device-read-bps=/dev/vda:1024kb",
+        "--device-write-bps=/dev/vda:1024kb",
+        "--volume=/var/lib/mysql:/var/lib/mysql:ro",
+        "anvis-runtime:1",
+    ] {
+        assert!(run.contains(want), "{want} not in {run}");
+    }
+    let home = format!("{}", t.dir.path().join("u1/data").display());
+    assert!(run.contains(&format!("--volume={home}:{home} ")), "{run}");
+    assert!(
+        !run.contains("--privileged") && !run.contains("docker.sock"),
+        "{run}"
+    );
+    // the network is made once, without traffic between containers
+    assert!(
+        t.ops
+            .sys
+            .st()
+            .commands
+            .iter()
+            .any(|c| c.contains("network create") && c.contains("enable_icc=false"))
+    );
+
+    // the same again: nothing happens
+    assert_eq!(ensure(lim(100, 512, 1024)).unwrap()["action"], "unchanged");
+    // CPU and memory change in place
+    assert_eq!(ensure(lim(250, 1024, 1024)).unwrap()["action"], "updated");
+    let up = t.ops.sys.st().commands.last().unwrap().clone();
+    assert!(
+        up.contains(
+            "update --cpus 2.50 --memory 1024m --memory-swap 1024m --pids-limit 50 anvis-u1"
+        ),
+        "{up}"
+    );
+    // an IO limit needs a new container
+    assert_eq!(ensure(lim(250, 1024, 2048)).unwrap()["action"], "recreated");
+    assert!(
+        t.ops
+            .sys
+            .st()
+            .commands
+            .iter()
+            .any(|c| c.ends_with("rm --force anvis-u1"))
+    );
+
+    // suspended: stopped, kept; resumed: started
+    t.call(
+        "container.ensure",
+        json!({"account": "u1", "limits": lim(250, 1024, 2048), "suspended": true}),
+    )
+    .unwrap();
+    assert!(!t.ops.sys.st().containers["anvis-u1"].2);
+    ensure(lim(250, 1024, 2048)).unwrap();
+    assert!(t.ops.sys.st().containers["anvis-u1"].2);
+
+    let s = t
+        .call("container.status", json!({"account": "u1"}))
+        .unwrap();
+    assert_eq!(s["running"], true);
+    assert_eq!(s["PIDs"], "7");
+
+    assert_eq!(
+        t.call("container.remove", json!({"account": "u1"}))
+            .unwrap()["removed"],
+        true
+    );
+    assert_eq!(
+        t.call("container.remove", json!({"account": "u1"}))
+            .unwrap()["removed"],
+        false
+    );
+    assert!(t.dir.path().join("u1/data").exists(), "the home stays");
+}
+
+#[test]
+fn container_refuses_what_it_must() {
+    let t = setup();
+    t.call("account.ensure", json!({"name": "u1"})).unwrap();
+    let code = |a: Value| t.code("container.ensure", a);
+    let lim = json!({"cpu": 100, "memory_mb": 512, "nproc": 50});
+    assert_eq!(
+        code(json!({"account": "root", "limits": lim})),
+        Code::Refused
+    );
+    assert_eq!(
+        code(json!({"account": "nobody1", "limits": lim})),
+        Code::NotFound
+    );
+    for bad in [
+        json!({"cpu": 0, "memory_mb": 512, "nproc": 50}),
+        json!({"cpu": 100, "memory_mb": 8, "nproc": 50}),
+        json!({"cpu": 100, "memory_mb": 512, "nproc": 1}),
+        json!({"cpu": 100, "memory_mb": 512, "nproc": 50, "privileged": true}),
+    ] {
+        assert_eq!(
+            code(json!({"account": "u1", "limits": bad})),
+            Code::Invalid,
+            "{bad}"
+        );
+    }
+    assert!(
+        !t.ops
+            .sys
+            .st()
+            .commands
+            .iter()
+            .any(|c| c.contains("docker run"))
+    );
 }
