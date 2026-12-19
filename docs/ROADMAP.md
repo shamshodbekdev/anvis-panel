@@ -39,9 +39,10 @@ installs on any server, not only xosting.net.
 
 | When | Step |
 |---|---|
-| Dec 25–27 | PHP-FPM per account (Remi PHP 5.6–8.4) replacing alt-php + LSAPI — canary account first, then the rest |
+| Dec 19–23 | **Hosting in containers** ([HOSTING-CONTAINERS.md](HOSTING-CONTAINERS.md)): the `anvis-runtime` image (PHP 5.6–8.4 FPM, Python, Node.js, Go, Ruby …), one container per account with the plan's limits, Python/Node.js sites and apps (bots), SSH with a password and SFTP into the container, PostgreSQL and Redis per account |
+| Dec 25–27 | Accounts move into their containers one by one (canary first): PHP from LSAPI to FPM, apps, cron, SSH |
 | Dec 25–26 | The panel's own certificate (copied from the old panel at the switch) renewed by AnvisPanel's ACME client |
-| Dec 26–27 | AnvisGuard enforcement (cgroups v2 limits, PHP sandboxing, MySQL per-user limits) |
+| Dec 26–27 | Limits enforced on the containers; MySQL per-user limits and watchdog |
 | maintenance window | CloudLinux → AlmaLinux 9 conversion with a full server snapshot; reboot; verification |
 
 ## Risks and how they are handled

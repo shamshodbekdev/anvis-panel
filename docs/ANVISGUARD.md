@@ -1,5 +1,8 @@
 # AnvisGuard — account isolation without CloudLinux
 
+> Since 2026-12-19 accounts are isolated in containers ([HOSTING-CONTAINERS.md](HOSTING-CONTAINERS.md)):
+> the limits below apply to an account's container; the chroot jails of §2.2 are not built.
+
 AnvisGuard is AnvisPanel's resource-limit and isolation layer. It replaces the CloudLinux
 features the platform relies on — LVE, CageFS, MySQL Governor, alt-php with LSAPI — using only
 upstream Linux mechanisms: cgroups v2, systemd sandboxing, PHP-FPM, XFS quotas and MySQL's own
