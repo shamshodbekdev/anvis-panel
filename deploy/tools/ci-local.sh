@@ -98,6 +98,8 @@ agent_job() {
   SHADOW_REQUIRE_PLATFORM=1 AGENT_BIN="$bin" deploy/shadow/shadow-it.sh
   step "agent: anvisctl update, backup and restore"
   AGENT_BIN="$bin" deploy/tools/update-it.sh
+  step "agent: accounts' containers on a real Docker"
+  AGENT_BIN="$bin" agent/tests/container-it.sh
   step "agent: cut-over and rollback"
   docker run --rm -v "$PWD":/s:ro -w /s mirror.gcr.io/koalaman/shellcheck:stable -e SC2015 deploy/cutover/anvis-cutover
   AGENT_BIN="$bin" deploy/cutover/cutover-it.sh

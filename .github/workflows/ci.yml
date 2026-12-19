@@ -67,6 +67,9 @@ jobs:
             -v $PWD/agent/tests/integration.py:/it.py:ro mirror.gcr.io/library/rockylinux:9 sh -c '
             dnf -q -y install python3 procps-ng util-linux >/dev/null 2>&1; groupadd -r anvisweb; useradd -r apache
             mkdir -p /run/anvis /var/www; (/usr/sbin/anvis-agent --max-in-flight 64 2>/tmp/agent.log &); sleep 0.5; python3 /it.py'
+      - name: accounts' containers on a real Docker (isolation, limits)
+        working-directory: .
+        run: agent/tests/container-it.sh
       - name: rendered configuration passes real nginx -t / httpd -t (Rocky Linux 9)
         working-directory: .
         run: |
