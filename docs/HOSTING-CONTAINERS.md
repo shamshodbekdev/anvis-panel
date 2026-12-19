@@ -29,7 +29,7 @@ Goals:
  │ read-only image, private /tmp, own PID and network namespace              │
  │                                                                           │
  │ anvis-init (PID 1, the account's UID): supervises                          │
- │   php-fpm 5.6 … 8.4   (only the versions the account's sites use)        │
+ │   php-fpm 7.4 … 8.5   (only the versions the account's sites use)        │
  │   apps: gunicorn / uvicorn / node / pm2-style processes, bots            │
  │   cron (the account's crontab)                                           │
  │   redis-server (optional, unix socket in the home)                       │
@@ -49,7 +49,7 @@ AlmaLinux 9 base, with:
 
 | What | Versions |
 |---|---|
-| PHP CLI + FPM (Remi) | 5.6, 7.0–7.4, 8.0–8.4, each with the extensions the sites use today (mysqli, pdo_mysql, pdo_pgsql, gd, imagick, intl, mbstring, opcache, redis, zip, sodium, ioncube where it exists …) |
+| PHP CLI + FPM (Remi) | 7.4, 8.0–8.5 (every version the sites use today; 5.6–7.3 are not built for EL9 and no site runs them), each with the extensions the sites use today (mysqli, pdo_mysql, pdo_pgsql, gd, imagick, intl, mbstring, opcache, redis, zip, sodium, ioncube where it exists …) |
 | Python | 3.9 – 3.13 (venv, pip); gunicorn and uvicorn come from the account's venv |
 | Node.js | 18, 20, 22, 24 with npm, yarn, pnpm (corepack); pm2 works, but apps are supervised by anvis-init so they survive restarts without it |
 | Others | Go, Ruby, Perl, git, composer, wp-cli, sqlite, mysql and psql clients, redis-server, rsync, unzip, ffmpeg, ImageMagick, nano, vim |

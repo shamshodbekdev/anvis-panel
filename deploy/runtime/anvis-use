@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# anvis-use: the versions `php`, `python3` and `node` mean in this account's shell.
+#   anvis-use                 the current choice
+#   anvis-use php 8.3 | python 3.12 | node 22
+#   anvis-use --manifest      every version in the image (for the panel)
+set -euo pipefail
+ENV=${HOME:-/tmp}/.anvis/env
+phps() { for d in /opt/remi/php*/root/usr/bin/php; do v=${d#/opt/remi/php}; v=${v%%/*}; echo "${v:0:1}.${v:1}"; done; }
+pythons() { for p in /usr/bin/python3.[0-9]*; do [[ $p =~ python3\.[0-9]+$ ]] && echo "${p#/usr/bin/python}"; done | sort -uV; }
+nodes() { find /opt/node -mindepth 1 -maxdepth 1 -printf "%f\n" | sort -n; }
+if [ "${1:-}" = --manifest ]; then
+  echo "php: $(phps | xargs)"; echo "python: $(pythons | xargs)"; echo "node: $(nodes | xargs)"
+  echo "go: $(go version | awk '{print $3}')"; echo "ruby: $(ruby -e 'print RUBY_VERSION')"; echo "perl: $(perl -e 'print $^V')"
+  exit 0
+fi
+if [ $# -eq 0 ]; then [ -f "$ENV" ] && cat "$ENV" || echo "the image's defaults"; exit 0; fi
+[ $# -eq 2 ] || { echo "usage: anvis-use php|python|node <version>" >&2; exit 2; }
+case $1 in
+  php) grep -qx "$2" <<<"$(phps)" || { echo "no PHP $2 (have: $(phps | xargs))" >&2; exit 1; } ;;
+  python) grep -qx "$2" <<<"$(pythons)" || { echo "no Python $2 (have: $(pythons | xargs))" >&2; exit 1; } ;;
+  node) grep -qx "$2" <<<"$(nodes)" || { echo "no Node.js $2 (have: $(nodes | xargs))" >&2; exit 1; } ;;
+  *) echo "php, python or node" >&2; exit 2 ;;
+esac
+mkdir -p "$(dirname "$ENV")"
+touch "$ENV"; grep -v "^ANVIS_$1=" "$ENV" > "$ENV.new" || true
+echo "ANVIS_$1=$2" >> "$ENV.new"; mv "$ENV.new" "$ENV"
+echo "$1 is now $2 (a new shell picks it up: exec bash -l)"

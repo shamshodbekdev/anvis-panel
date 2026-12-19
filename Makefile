@@ -2,7 +2,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X main.version=$(VERSION)
 GO_IMAGE := mirror.gcr.io/library/golang:1.27
 
-.PHONY: release cutover-it update-it shadow e2e agent-dns-it ui-it qr-it ci-local agent-files-it agent-cron-it agent-render-check agent-web-it agent-mail-it test build run fmt docker-test clean
+.PHONY: runtime-it release cutover-it update-it shadow e2e agent-dns-it ui-it qr-it ci-local agent-files-it agent-cron-it agent-render-check agent-web-it agent-mail-it test build run fmt docker-test clean
 
 test:
 	@test -z "$$(gofmt -l .)" || { echo "gofmt needed:"; gofmt -l .; exit 1; }
@@ -78,6 +78,9 @@ agent-it: agent-build ## integration test: the agent as root in a disposable Roc
 
 ci-local: ## every CI step, locally; run before each push
 	deploy/tools/ci-local.sh
+
+runtime-it: ## the image every account's container runs: every language as the account, with its limits
+	deploy/runtime/runtime-it.sh
 
 ui-it: agent-build ## the panel's pages in Chromium (Playwright) against a disposable node
 	docker run --rm -v $(CURDIR):/src -w /src -e CGO_ENABLED=0 mirror.gcr.io/library/golang:1.27 go build -trimpath -o .bin/anvisd ./cmd/anvisd
