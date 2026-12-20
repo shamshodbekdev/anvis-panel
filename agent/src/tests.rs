@@ -233,6 +233,16 @@ impl Sys for Fake {
                 "/usr/bin/ln" => std::fs::hard_link(argv[6], argv[7]).unwrap(),
                 // runuser -u <account> -- /usr/bin/rm -rf --one-file-system -- <dir>
                 "/usr/bin/rm" => std::fs::remove_dir_all(&last).unwrap(),
+                // runuser -u postgres -- /usr/bin/psql … -d <db>: the SQL, with the database
+                "/usr/bin/psql" => {
+                    let text = String::from_utf8(stdin.unwrap().to_vec()).unwrap();
+                    s.sql.push(format!("[{last}] {text}"));
+                    let reply = s
+                        .sql_replies
+                        .iter()
+                        .find(|(k, _)| text.contains(k.as_str()));
+                    return Ok(reply.map(|(_, v)| v.clone()).unwrap_or_default());
+                }
                 other => panic!("unexpected runuser {other}"),
             },
             "/usr/bin/docker" => return docker(&mut s, argv),
@@ -3359,4 +3369,137 @@ fn ssh_access_and_the_gate_request() {
     assert!(Slot::take(424243).is_some());
     drop(held);
     assert!(Slot::take(424242).is_some());
+}
+
+#[test]
+fn postgres_databases_and_roles() {
+    let t = setup();
+    t.call("account.ensure", json!({"name": "u1"})).unwrap();
+    let scram = "SCRAM-SHA-256$4096:c2FsdHNhbHQ=$c3RvcmVkLWtleQ==:c2VydmVyLWtleQ==";
+    // the database: closed to PUBLIC
+    t.call("pg.db.create", json!({"account": "u1", "name": "u1_app"}))
+        .unwrap();
+    let sql = t.ops.sys.st().sql.join("\n");
+    assert!(
+        sql.contains("CREATE DATABASE \"u1_app\" TEMPLATE template0")
+            && sql.contains("REVOKE ALL ON DATABASE \"u1_app\" FROM PUBLIC")
+            && sql.contains("REVOKE CONNECT, TEMPORARY ON DATABASE postgres FROM PUBLIC"),
+        "{sql}"
+    );
+    // a role: created with its verifier, given the database, owning it
+    t.ops.sys.st().sql.clear();
+    t.ops.sys.st().sql_replies.push((
+        "FROM pg_database WHERE datname = 'u1_app'".into(),
+        "1\n".into(),
+    ));
+    t.call("pg.user.set", json!({"account": "u1", "name": "u1_app", "hash": scram, "grant": ["u1_app"], "conn_limit": 15})).unwrap();
+    let sql = t.ops.sys.st().sql.join("\n");
+    assert!(sql.contains(&format!("CREATE ROLE \"u1_app\" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD '{scram}' CONNECTION LIMIT 15")), "{sql}");
+    assert!(
+        sql.contains("GRANT ALL ON DATABASE \"u1_app\" TO \"u1_app\"") && sql.contains("OWNER TO"),
+        "{sql}"
+    );
+    assert!(
+        sql.contains("[u1_app] GRANT ALL ON SCHEMA public TO \"u1_app\""),
+        "{sql}"
+    );
+
+    let code = |op: &str, a: Value| t.code(op, a);
+    // not the account's names, not a verifier, a database that is not there
+    for (op, a) in [
+        ("pg.db.create", json!({"account": "u1", "name": "postgres"})),
+        ("pg.db.create", json!({"account": "u1", "name": "u2_x"})),
+        (
+            "pg.db.create",
+            json!({"account": "u1", "name": "u1_X\"; DROP"}),
+        ),
+        (
+            "pg.user.set",
+            json!({"account": "u1", "name": "u1_b", "hash": "md5abc"}),
+        ),
+        (
+            "pg.user.set",
+            json!({"account": "u1", "name": "u1_b", "hash": "SCRAM-SHA-256$4096:a'b$c:d"}),
+        ),
+        (
+            "pg.user.set",
+            json!({"account": "u1", "name": "u1_b", "hash": scram, "grant": ["u2_db"]}),
+        ),
+        (
+            "pg.user.set",
+            json!({"account": "u1", "name": "u1_b", "hash": scram, "conn_limit": 0}),
+        ),
+        ("pg.user.set", json!({"account": "u1", "name": "u1_new"})),
+    ] {
+        assert_eq!(code(op, a.clone()), Code::Invalid, "{op} {a}");
+    }
+    assert_eq!(
+        code("pg.db.create", json!({"account": "root", "name": "root_x"})),
+        Code::Refused
+    );
+    assert_eq!(
+        code(
+            "pg.user.set",
+            json!({"account": "u1", "name": "u1_b", "hash": scram, "grant": ["u1_gone"]})
+        ),
+        Code::NotFound
+    );
+    // an existing database is not made again
+    assert_eq!(
+        code("pg.db.create", json!({"account": "u1", "name": "u1_app"})),
+        Code::Exists
+    );
+
+    // suspended: its roles cannot log in; resumed: they can
+    t.ops.sys.st().sql.clear();
+    t.ops.sys.st().sql_replies.insert(
+        0,
+        (
+            "SELECT rolname FROM pg_roles WHERE rolname LIKE".into(),
+            "u1_app\nu1_two\npostgres\n".into(),
+        ),
+    );
+    let r = t
+        .call("pg.suspend", json!({"account": "u1", "suspended": true}))
+        .unwrap();
+    assert_eq!(r["roles"], 2);
+    let sql = t.ops.sys.st().sql.join("\n");
+    assert!(
+        sql.contains("ALTER ROLE \"u1_app\" NOLOGIN")
+            && sql.contains("pg_terminate_backend")
+            && !sql.contains("\"postgres\""),
+        "{sql}"
+    );
+
+    // dropped: what it owns goes to the superuser first, in each database
+    t.ops.sys.st().sql.clear();
+    t.ops.sys.st().sql_replies.insert(
+        0,
+        (
+            "FROM pg_roles WHERE rolname = 'u1_app'".into(),
+            "1\n".into(),
+        ),
+    );
+    t.call(
+        "pg.user.drop",
+        json!({"account": "u1", "name": "u1_app", "databases": ["u1_app"]}),
+    )
+    .unwrap();
+    let sql = t.ops.sys.st().sql.join("\n");
+    assert!(
+        sql.contains("[u1_app] REASSIGN OWNED BY \"u1_app\" TO CURRENT_USER")
+            && sql.contains("DROP ROLE \"u1_app\""),
+        "{sql}"
+    );
+    t.call("pg.db.drop", json!({"account": "u1", "name": "u1_app"}))
+        .unwrap();
+    assert!(
+        t.ops
+            .sys
+            .st()
+            .sql
+            .last()
+            .unwrap()
+            .contains("DROP DATABASE \"u1_app\" WITH (FORCE)")
+    );
 }

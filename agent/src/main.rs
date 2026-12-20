@@ -15,6 +15,7 @@ mod guard;
 mod mail;
 mod maps;
 mod ops;
+mod pg;
 mod proto;
 mod server;
 mod ssh;
