@@ -37,8 +37,9 @@ type Site struct {
 type Backend struct {
 	Kind    string `json:"kind"`
 	Version string `json:"version,omitempty"`
-	Handler string `json:"handler,omitempty"` // lsapi | fpm
+	Handler string `json:"handler,omitempty"` // lsapi | fpm | container
 	Socket  *int   `json:"socket,omitempty"`
+	App     string `json:"app,omitempty"` // container_app: the app's name
 }
 
 // TLS names the site's certificate files.
@@ -60,6 +61,11 @@ var ErrUnsupported = errors.New("unsupported site configuration")
 // Node is what the spec needs to know about the node.
 type Node struct {
 	HomeBase string // /var/www
+	// InContainer: the account's processes run in its own container (PHP-FPM there, on a
+	// socket in the home); App, if set, is the app of the account's container that serves
+	// this site.
+	InContainer bool
+	App         string
 }
 
 // SpecFor describes a stored site for the agent. cert is the site's certificate record,
@@ -98,6 +104,8 @@ func SpecFor(s store.Site, cert *store.Certificate, n Node) (Site, error) {
 	sp.Docroot = strings.TrimSuffix(rel, "/")
 
 	switch {
+	case n.InContainer && n.App != "":
+		sp.Backend = Backend{Kind: "container_app", App: n.App}
 	case o["python"] == "on":
 		zero := 0
 		sp.Backend = Backend{Kind: "app", Socket: &zero}
@@ -108,10 +116,13 @@ func SpecFor(s store.Site, cert *store.Certificate, n Node) (Site, error) {
 		if v == "" {
 			v = "native"
 		}
-		switch s.PHPMode {
-		case "php_mode_lsapi":
+		switch {
+		case n.InContainer:
+			// whatever the old panel's mode, PHP runs in the account's container
+			sp.Backend = Backend{Kind: "php", Version: v, Handler: "container"}
+		case s.PHPMode == "php_mode_lsapi":
 			sp.Backend = Backend{Kind: "php", Version: v, Handler: "lsapi"}
-		case "php_mode_fcgi_nginxfpm", "php_mode_fpm":
+		case s.PHPMode == "php_mode_fcgi_nginxfpm" || s.PHPMode == "php_mode_fpm":
 			sp.Backend = Backend{Kind: "php", Version: v, Handler: "fpm"}
 		default:
 			return Site{}, fmt.Errorf("%w: PHP mode %q", ErrUnsupported, s.PHPMode)

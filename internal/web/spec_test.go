@@ -119,3 +119,29 @@ func TestExpiresAndTiers(t *testing.T) {
 		}
 	}
 }
+
+// An account in its container: PHP of the site's version from the container's FPM, whatever
+// the old panel's mode; a site served by an app of the container goes to the app.
+func TestSpecForAnAccountInItsContainer(t *testing.T) {
+	s := phpSite()
+	for _, mode := range []string{"php_mode_lsapi", "php_mode_fpm", "php_mode_cgi"} {
+		s.PHPMode = mode
+		sp, err := SpecFor(s, nil, Node{InContainer: true})
+		if err != nil || sp.Backend != (Backend{Kind: "php", Version: "74", Handler: "container"}) {
+			t.Fatalf("%s: %+v %v", mode, sp.Backend, err)
+		}
+	}
+	sp, err := SpecFor(s, nil, Node{InContainer: true, App: "api"})
+	if err != nil || sp.Backend != (Backend{Kind: "container_app", App: "api"}) {
+		t.Fatalf("%+v %v", sp.Backend, err)
+	}
+	// an app named for a site of an account not moved is not used
+	s.PHPMode = "php_mode_lsapi"
+	if sp, _ := SpecFor(s, nil, Node{App: "api"}); sp.Backend.Handler != "lsapi" {
+		t.Fatalf("%+v", sp.Backend)
+	}
+	b, _ := json.Marshal(Backend{Kind: "container_app", App: "api"})
+	if string(b) != `{"kind":"container_app","app":"api"}` {
+		t.Fatal(string(b))
+	}
+}
