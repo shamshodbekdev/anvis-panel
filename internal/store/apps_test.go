@@ -57,6 +57,22 @@ func TestApps(t *testing.T) {
 		t.Fatal("Redis left on:", got)
 	}
 	_ = st.SetAccountRedis(ctx, "u1", 64)
+	if in, err := st.InContainer(ctx, "u1"); err != nil || in {
+		t.Fatal(in, err)
+	}
+	for range 2 { // again: the first move's time stays
+		if err := st.MarkInContainer(ctx, "u1", 5); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if in, _ := st.InContainer(ctx, "u1"); !in {
+		t.Fatal("not marked")
+	}
+	_ = st.UnmarkInContainer(ctx, "u1")
+	if in, _ := st.InContainer(ctx, "u1"); in {
+		t.Fatal("still marked")
+	}
+	_ = st.MarkInContainer(ctx, "u1", 5)
 	if err := st.DeleteAccountApps(ctx, "u1"); err != nil {
 		t.Fatal(err)
 	}
@@ -65,6 +81,9 @@ func TestApps(t *testing.T) {
 	}
 	if got, _ := st.AccountRedis(ctx, "u1"); got != 0 {
 		t.Error("Redis left:", got)
+	}
+	if in, _ := st.InContainer(ctx, "u1"); in {
+		t.Error("the container's mark left")
 	}
 	if n, _ := st.CountApps(ctx, "u2"); n != 1 {
 		t.Error("another account's apps went too")

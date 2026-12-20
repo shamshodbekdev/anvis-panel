@@ -16,6 +16,12 @@ CREATE TABLE apps (
 );
 CREATE INDEX apps_account ON apps(account);
 
+-- Accounts whose processes run in their own container (moved by staff: anvis.container.move).
+CREATE TABLE account_containers (
+    account  TEXT PRIMARY KEY,
+    moved_at INTEGER NOT NULL            -- unix seconds
+);
+
 -- An account's own Redis in its container (memory in MB; no row or 0: none).
 CREATE TABLE account_redis (
     account   TEXT PRIMARY KEY,

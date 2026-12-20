@@ -78,13 +78,35 @@ func (s *Store) DeleteApp(ctx context.Context, id int64) error {
 	return affected(r, err)
 }
 
-// DeleteAccountApps removes all of an account's apps and its Redis (the account goes).
+// DeleteAccountApps removes all of an account's apps, its Redis and its container's mark
+// (the account goes).
 func (s *Store) DeleteAccountApps(ctx context.Context, account string) error {
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM apps WHERE account = ?`, account); err != nil {
-		return err
+	for _, q := range []string{`DELETE FROM apps WHERE account = ?`, `DELETE FROM account_redis WHERE account = ?`,
+		`DELETE FROM account_containers WHERE account = ?`} {
+		if _, err := s.db.ExecContext(ctx, q, account); err != nil {
+			return err
+		}
 	}
-	_, err := s.db.ExecContext(ctx, `DELETE FROM account_redis WHERE account = ?`, account)
+	return nil
+}
+
+// MarkInContainer notes that the account's processes run in its container (since at).
+func (s *Store) MarkInContainer(ctx context.Context, account string, at int64) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO account_containers(account, moved_at) VALUES (?, ?)
+		ON CONFLICT(account) DO NOTHING`, account, at)
 	return err
+}
+
+// UnmarkInContainer takes the mark away (a move that failed).
+func (s *Store) UnmarkInContainer(ctx context.Context, account string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM account_containers WHERE account = ?`, account)
+	return err
+}
+
+// InContainer tells whether the account's processes run in its container.
+func (s *Store) InContainer(ctx context.Context, account string) (bool, error) {
+	n, err := s.count(ctx, `SELECT COUNT(*) FROM account_containers WHERE account = ?`, account)
+	return n > 0, err
 }
 
 // CountApps counts an account's apps.
