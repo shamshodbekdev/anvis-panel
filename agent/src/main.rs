@@ -17,6 +17,7 @@ mod maps;
 mod ops;
 mod proto;
 mod server;
+mod ssh;
 mod sys;
 mod web;
 
@@ -48,6 +49,13 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some("file-helper") {
         std::process::exit(files::helper_main());
     }
+    if std::env::args().nth(1).as_deref() == Some("ssh-enter") {
+        let socket = std::env::args()
+            .nth(2)
+            .unwrap_or_else(|| ssh::SOCKET.into());
+        ssh::enter(&socket);
+    }
+    let mut ssh_socket: Option<String> = None;
     let mut it = std::env::args().skip(1).peekable();
     let render = it.next_if(|a| a == "render").is_some();
     while let Some(flag) = it.next() {
@@ -76,6 +84,7 @@ fn main() {
             "--hosting-network" => cfg.container.network = val(),
             "--io-device" => cfg.container.io_device = val(),
             "--docker" => cfg.container.docker = val(),
+            "--ssh-socket" => ssh_socket = Some(val()),
             "--account-state" => cfg.container.state_dir = val(),
             "--max-in-flight" => max_in_flight = num(&val()) as usize,
             "--version" => {
@@ -117,6 +126,15 @@ fn main() {
         allowed,
         max_in_flight,
     ));
+    if let Some(path) = ssh_socket {
+        let _ = std::fs::remove_file(&path);
+        let l = std::os::unix::net::UnixListener::bind(&path)
+            .unwrap_or_else(|e| die(&format!("bind {path}: {e}")));
+        // every local user may knock; the peer's uid decides (only managed accounts get in)
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o666));
+        let s = Arc::clone(&srv);
+        std::thread::spawn(move || s.serve_ssh(l));
+    }
     srv.serve(listener);
 }
 

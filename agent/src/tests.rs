@@ -32,6 +32,8 @@ struct State {
     /// docker: containers (name → fixed label, limits label, running) and networks
     containers: BTreeMap<String, (String, String, bool)>,
     networks: Vec<String>,
+    /// group members (group, account)
+    members: std::collections::BTreeSet<(String, String)>,
 }
 
 struct Fake(Mutex<State>);
@@ -150,6 +152,17 @@ impl Sys for Fake {
                 };
                 s.users.insert(last.clone(), user(&last, uid, gid, home));
                 s.shadow.insert(last, "!!".into());
+            }
+            "/usr/sbin/groupadd" => {
+                s.groups.insert(last, 990);
+            }
+            "/usr/bin/gpasswd" => {
+                let m = (last, argv[2].to_string());
+                if argv[1] == "-a" {
+                    s.members.insert(m);
+                } else if !s.members.remove(&m) {
+                    return Err(failed(format!("user {} is not a member of {}", m.1, m.0)));
+                }
             }
             "/usr/sbin/usermod" => {
                 let shell = argv[2].to_string();
@@ -3215,4 +3228,117 @@ fn container_apps() {
             "{apps} {php}"
         );
     }
+}
+
+#[test]
+fn ssh_access_and_the_gate_request() {
+    let t = setup();
+    t.call("account.ensure", json!({"name": "u1"})).unwrap();
+    t.call("ssh.access", json!({"account": "u1", "enabled": true}))
+        .unwrap();
+    assert!(t.ops.sys.st().groups.contains_key("anvis-ssh"));
+    assert!(
+        t.ops
+            .sys
+            .st()
+            .members
+            .contains(&("anvis-ssh".into(), "u1".into()))
+    );
+    t.call("ssh.access", json!({"account": "u1", "enabled": false}))
+        .unwrap();
+    // removing again is done already
+    t.call("ssh.access", json!({"account": "u1", "enabled": false}))
+        .unwrap();
+    assert!(t.ops.sys.st().members.is_empty());
+    assert_eq!(
+        t.code("ssh.access", json!({"account": "root", "enabled": true})),
+        Code::Refused
+    );
+    assert_eq!(
+        t.code("ssh.access", json!({"account": "nobody9", "enabled": true})),
+        Code::NotFound
+    );
+
+    use crate::ssh::{Hello, MAX_SESSIONS, Slot, exec_argv, parse_hello};
+    let h = parse_hello(br#"{"tty": true, "term": "xterm-256color"}"#).unwrap();
+    assert_eq!(
+        h,
+        Hello {
+            tty: true,
+            command: None,
+            term: Some("xterm-256color".into())
+        }
+    );
+    for bad in [
+        &br#"{"term": "x; rm"}"#[..],
+        br#"{"command": "a\u0000b"}"#,
+        br#"{"account": "root"}"#,
+        b"not json",
+    ] {
+        assert!(
+            parse_hello(bad).is_err(),
+            "{}",
+            String::from_utf8_lossy(bad)
+        );
+    }
+    let u = user("u1", 1500, 1500, "/var/www/u1/data");
+    let sftp = parse_hello(br#"{"command": "/usr/libexec/openssh/sftp-server"}"#).unwrap();
+    let argv = exec_argv(
+        "/usr/bin/docker",
+        "anvis-u1",
+        &u,
+        "/var/www/u1/data",
+        &sftp,
+        false,
+    );
+    assert_eq!(
+        argv.join(" "),
+        "/usr/bin/docker exec -i --user=1500:1500 --workdir=/var/www/u1/data --env=HOME=/var/www/u1/data \
+--env=USER=u1 --env=LOGNAME=u1 --env=SHELL=/bin/bash --env=TERM=xterm anvis-u1 /usr/libexec/openssh/sftp-server"
+    );
+    let isftp = parse_hello(br#"{"command": "internal-sftp"}"#).unwrap();
+    let argv = exec_argv(
+        "/usr/bin/docker",
+        "anvis-u1",
+        &u,
+        "/var/www/u1/data",
+        &isftp,
+        false,
+    );
+    assert_eq!(argv.last().unwrap(), "/usr/libexec/openssh/sftp-server");
+    let rsync = parse_hello(br#"{"command": "rsync --server -e.LsfxCIvu . www"}"#).unwrap();
+    let argv = exec_argv(
+        "/usr/bin/docker",
+        "anvis-u1",
+        &u,
+        "/var/www/u1/data",
+        &rsync,
+        false,
+    );
+    assert_eq!(
+        argv[argv.len() - 3..],
+        ["-l", "-c", "rsync --server -e.LsfxCIvu . www"]
+    );
+    let argv = exec_argv(
+        "/usr/bin/docker",
+        "anvis-u1",
+        &u,
+        "/var/www/u1/data",
+        &h,
+        true,
+    );
+    assert!(
+        argv[3] == "-t"
+            && argv.last().unwrap() == "-l"
+            && argv.contains(&"--env=TERM=xterm-256color".to_string())
+    );
+
+    // sessions of one account are counted, others are not affected
+    let held: Vec<_> = (0..MAX_SESSIONS)
+        .map(|_| Slot::take(424242).unwrap())
+        .collect();
+    assert!(Slot::take(424242).is_none());
+    assert!(Slot::take(424243).is_some());
+    drop(held);
+    assert!(Slot::take(424242).is_some());
 }
