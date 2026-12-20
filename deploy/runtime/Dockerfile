@@ -27,9 +27,9 @@ RUN set -eux; ln -s /opt/remi/php83/root/usr/bin/php /usr/local/bin/php; \
     for b in node npm npx yarn pnpm; do ln -s /opt/node/22/bin/$b /usr/local/bin/$b; done
 ENV GOFIPS140=off GOTOOLCHAIN=local
 
-COPY anvis-use anvis-init /usr/local/bin/
+COPY anvis-use anvis-init anvis-python /usr/local/bin/
 COPY profile.sh /etc/profile.d/anvis.sh
-RUN chmod 755 /usr/local/bin/anvis-use /usr/local/bin/anvis-init && /usr/local/bin/anvis-use --manifest > /usr/share/anvis-runtime/manifest.txt
+RUN chmod 755 /usr/local/bin/anvis-use /usr/local/bin/anvis-init /usr/local/bin/anvis-python && /usr/local/bin/anvis-use --manifest > /usr/share/anvis-runtime/manifest.txt
 
 ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["/usr/local/bin/anvis-init"]

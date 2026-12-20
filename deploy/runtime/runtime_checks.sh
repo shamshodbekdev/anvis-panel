@@ -54,4 +54,8 @@ ok "anvis-use python 3.11" 'anvis-use python 3.11 && bash -lc "python3 --version
 ok "anvis-use node 20" 'anvis-use node 20 && bash -lc "node --version" | grep -q "^v20\."'
 ok "anvis-use refuses a missing version" '! anvis-use php 5.6'
 ok "a process limit holds" '[ "$(cat /sys/fs/cgroup/pids.max 2>/dev/null || cat /sys/fs/cgroup/pids/pids.max)" = 200 ]'
+# a site from the previous panel: its program with the venv beside it, the socket as SOCKET
+mkdir -p "$HOME/pysite" && printf 'import os, sys\nprint(sys.prefix, os.environ.get("SOCKET"), sys.argv[1:])\n' > "$HOME/pysite/server.py"
+ok "anvis-python without a venv" '(cd "$HOME/pysite" && ANVIS_SOCKET=/tmp/s.sock anvis-python server.py a1) | grep -q "^/usr.* /tmp/s.sock \[.a1.\]"'
+ok "anvis-python with its venv" '(cd "$HOME/pysite" && python3 -m venv .venv && anvis-python server.py) | grep -q "^$HOME/pysite/.venv None"'
 exit $fail

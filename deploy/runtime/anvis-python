@@ -1,0 +1,16 @@
+#!/bin/sh
+# anvis-python FILE [ARGS…]: runs a Python program with the virtual environment beside it, as
+# a site imported from the previous panel expects: venv, .venv or env in the current directory
+# (the app's), else the account's chosen Python. The site's socket is also given as SOCKET.
+set -eu
+for d in venv .venv env; do
+  if [ -x "$d/bin/python" ]; then
+    py="$d/bin/python"
+    break
+  fi
+done
+if [ -n "${ANVIS_SOCKET:-}" ] && [ -z "${SOCKET:-}" ]; then
+  SOCKET=$ANVIS_SOCKET
+  export SOCKET
+fi
+exec "${py:-python3}" "$@"
