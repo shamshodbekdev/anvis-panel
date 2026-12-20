@@ -111,7 +111,7 @@ cmd_install() {
   local ip; ip=$(old_ip || true)
   if [ ! -f "$ETC/agent.env" ]; then
     { echo "# anvis-agent's arguments (see anvis-agent --help)"
-      printf 'ANVIS_AGENT_ARGS=--allow-uid %s --socket-gid %s --default-ip %s --backend-ip 127.0.0.1' \
+      printf 'ANVIS_AGENT_ARGS=--allow-uid %s --socket-gid %s --default-ip %s --backend-ip 127.0.0.1 --ssh-socket /run/anvis/ssh.sock' \
         "$(id -u anvis)" "$(id -g anvis)" "${ip:-0.0.0.0}"
       [ -f /etc/ssl/certs/dhparam4096.pem ] && printf ' --dhparam /etc/ssl/certs/dhparam4096.pem'
       echo; } > "$ETC/agent.env"
