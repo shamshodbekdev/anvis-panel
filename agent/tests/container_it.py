@@ -25,6 +25,10 @@ def check(name, cond, detail=""):
     failed += 0 if cond else 1
 
 
+def code(r):
+    return "ok" if r.get("ok") else r["error"]["code"]
+
+
 def docker(*a, ok=True):
     r = subprocess.run(["docker", *a], capture_output=True, text=True)
     if ok and r.returncode:
@@ -41,7 +45,7 @@ subprocess.run(["groupadd", "-r", "anvisweb"])
 subprocess.run(["useradd", "-r", "apache"])
 os.makedirs(f"{WORK}/www", exist_ok=True)
 subprocess.Popen(["/usr/sbin/anvis-agent", "--home-base", f"{WORK}/www", "--runtime-image", IMAGE,
-                  "--hosting-network", NET], stderr=open("/tmp/agent.log", "w"))
+                  "--hosting-network", NET, "--account-state", f"{WORK}/state"], stderr=open("/tmp/agent.log", "w"))
 for _ in range(100):
     if os.path.exists(SOCK):
         break
@@ -102,6 +106,16 @@ call("container.ensure", account=a, limits=lim)
 check("resumed: running", inspect(f"anvis-{a}")["State"]["Running"])
 r = call("container.status", account=a)
 check("status", r.get("ok") and r["result"]["running"] and "MemUsage" in r["result"], r)
+
+# what the panel asks the account's container to run (anvis-init in the real image; the stand-in
+# image has none, so only the file the container sees is checked here: runtime-it runs anvis-init)
+r = call("container.apps", account=a, php=["8.3"], apps=[{"name": "bot", "command": "python3 bot.py", "python": "3.12"}])
+check("apps written", r.get("ok") and r["result"]["apps"] == 1, r)
+seen = ex(a, "cat /etc/anvis/account/apps.json")
+check("the container sees its apps, read-only", '"bot"' in seen.stdout and ex(a, "touch /etc/anvis/account/apps.json").returncode != 0, seen.stderr)
+check("the other account does not see them", '"bot"' not in ex(b, "cat /etc/anvis/account/apps.json 2>/dev/null").stdout)
+r = call("container.apps", account=a, apps=[{"name": "x", "command": "a", "cwd": "/etc"}])
+check("an app outside the home is refused", code(r) == "invalid", r)
 
 for n in (a, b):
     check(f"removed {n}", call("container.remove", account=n)["result"]["removed"] is True)

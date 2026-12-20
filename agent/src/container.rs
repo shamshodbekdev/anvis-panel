@@ -27,6 +27,8 @@ pub struct ContainerConfig {
     pub sockets: Vec<String>,
     /// Size of the private /tmp, MB (counts in the memory limit).
     pub tmp_mb: u32,
+    /// <state_dir>/<account>/apps.json: what anvis-init runs (root's, mounted read-only).
+    pub state_dir: String,
 }
 
 impl Default for ContainerConfig {
@@ -38,6 +40,7 @@ impl Default for ContainerConfig {
             io_device: String::new(),
             sockets: vec!["/var/lib/mysql".into(), "/run/postgresql".into()],
             tmp_mb: 256,
+            state_dir: "/var/lib/anvis/accounts".into(),
         }
     }
 }
@@ -62,6 +65,85 @@ pub struct EnsureArgs {
     /// A suspended account's container is stopped (kept, to start again on resume).
     #[serde(default)]
     pub suspended: bool,
+}
+
+const PHP: [&str; 7] = ["7.4", "8.0", "8.1", "8.2", "8.3", "8.4", "8.5"];
+const PYTHON: [&str; 4] = ["3.9", "3.11", "3.12", "3.14"];
+const NODE: [&str; 4] = ["18", "20", "22", "24"];
+pub const MAX_APPS: usize = 50;
+
+#[derive(Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct App {
+    pub name: String,
+    /// Run by bash in `cwd` (inside the home); the program must stay in the foreground.
+    pub command: String,
+    #[serde(default)]
+    pub cwd: String,
+    #[serde(default)]
+    pub python: Option<String>,
+    #[serde(default)]
+    pub node: Option<String>,
+    #[serde(default)]
+    pub env: std::collections::BTreeMap<String, String>,
+    /// Listens on ~/.anvis/run/<name>.sock (ANVIS_SOCKET) for a site.
+    #[serde(default)]
+    pub socket: bool,
+    #[serde(default = "yes")]
+    pub enabled: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+#[derive(Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct Redis {
+    pub enabled: bool,
+    #[serde(default = "redis_mb")]
+    pub maxmemory_mb: u32,
+}
+
+fn redis_mb() -> u32 {
+    64
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AppsArgs {
+    pub account: String,
+    /// PHP versions the account's sites use: an FPM master each.
+    #[serde(default)]
+    pub php: Vec<String>,
+    /// The plan's entry processes: FPM children per version.
+    #[serde(default = "children")]
+    pub php_max_children: u32,
+    #[serde(default)]
+    pub apps: Vec<App>,
+    #[serde(default)]
+    pub redis: Option<Redis>,
+}
+
+fn children() -> u32 {
+    8
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RestartArgs {
+    pub account: String,
+    pub name: String,
+}
+
+pub fn valid_app_name(n: &str) -> bool {
+    !n.is_empty()
+        && n.len() <= 40
+        && n.bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-' || c == b'_')
+        && n.as_bytes()[0].is_ascii_alphanumeric()
+        && !n.starts_with("php")
+        && n != "redis"
 }
 
 #[derive(Deserialize)]
@@ -180,6 +262,11 @@ impl<S: Sys> Ops<S> {
         for s in &c.sockets {
             fixed.push(format!("--volume={s}:{s}:ro"));
         }
+        let state = self.account_state_dir(&u.name)?;
+        fixed.push(format!(
+            "--volume={}:/etc/anvis/account:ro",
+            state.display()
+        ));
         if a.limits.io_kbps > 0 && !c.io_device.is_empty() {
             fixed.push(format!(
                 "--device-read-bps={}:{}kb",
@@ -193,8 +280,8 @@ impl<S: Sys> Ops<S> {
         let fixed_sum = digest(&[&fixed.join("\n"), &c.image]);
         let limits_sum = digest(&[&cpus, &mem, &pids]);
 
-        let state = self.container_state(&name)?;
-        let action = match &state {
+        let current = self.container_state(&name)?;
+        let action = match &current {
             Some((f, _, _)) if *f != fixed_sum => {
                 self.docker(&["rm", "--force", &name])?;
                 "recreated"
@@ -241,7 +328,7 @@ impl<S: Sys> Ops<S> {
             let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
             self.docker(&refs)?;
         } else {
-            let running = state.map(|s| s.2).unwrap_or(false);
+            let running = current.map(|s| s.2).unwrap_or(false);
             if a.suspended && running {
                 self.docker(&["stop", "--time", "10", &name])?;
             } else if !a.suspended && !running {
@@ -251,6 +338,162 @@ impl<S: Sys> Ops<S> {
         // labels cannot change on a container: after an update the old limits stay in the
         // label, and each ensure updates again (the same values: no effect)
         Ok(json!({"container": name, "action": action}))
+    }
+
+    /// <state_dir>/<account>, root's, 0755 (the account reads its apps.json, cannot change it).
+    fn account_state_dir(&self, account: &str) -> Result<std::path::PathBuf, OpError> {
+        use std::os::unix::fs::DirBuilderExt;
+        let base = std::path::PathBuf::from(&self.cfg.container.state_dir);
+        let dir = base.join(account);
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o755)
+            .create(&dir)
+            .map_err(|e| failed(format!("{}: {e}", dir.display())))?;
+        Ok(dir)
+    }
+
+    /// What anvis-init runs in the account's container: PHP-FPM versions, apps, Redis.
+    pub(crate) fn container_apps(&self, a: AppsArgs) -> OpResult {
+        let u = self.must(&a.account)?;
+        let home = self.home_of(&u.name);
+        let home_s = home.to_string_lossy().to_string();
+        let mut php = Vec::new();
+        for v in &a.php {
+            if !PHP.contains(&v.as_str()) {
+                return Err(invalid(format!(
+                    "php: no version {v} (have {})",
+                    PHP.join(", ")
+                )));
+            }
+            if !php.contains(v) {
+                php.push(v.clone());
+            }
+        }
+        if !(1..=500).contains(&a.php_max_children) {
+            return Err(invalid("php_max_children: 1-500"));
+        }
+        if a.apps.len() > MAX_APPS {
+            return Err(invalid(format!("apps: at most {MAX_APPS}")));
+        }
+        let mut apps = Vec::new();
+        let mut names = std::collections::BTreeSet::new();
+        for app in &a.apps {
+            let n = &app.name;
+            if !valid_app_name(n) {
+                return Err(invalid(format!(
+                    "app name {n:?}: a-z, 0-9, - and _, at most 40, not php… or redis"
+                )));
+            }
+            if !names.insert(n.clone()) {
+                return Err(invalid(format!("app {n}: twice")));
+            }
+            if app.command.trim().is_empty()
+                || app.command.len() > 4096
+                || app.command.contains(['\n', '\0'])
+            {
+                return Err(invalid(format!("app {n}: command: one line, at most 4096")));
+            }
+            let cwd = if app.cwd.is_empty() {
+                home_s.clone()
+            } else {
+                let p = std::path::Path::new(&app.cwd);
+                if !p.is_absolute()
+                    || p.components().any(|c| c == std::path::Component::ParentDir)
+                    || !p.starts_with(&home)
+                {
+                    return Err(invalid(format!("app {n}: cwd: a folder in the home")));
+                }
+                app.cwd.clone()
+            };
+            if let Some(v) = &app.python
+                && !PYTHON.contains(&v.as_str())
+            {
+                return Err(invalid(format!(
+                    "app {n}: no Python {v} (have {})",
+                    PYTHON.join(", ")
+                )));
+            }
+            if let Some(v) = &app.node
+                && !NODE.contains(&v.as_str())
+            {
+                return Err(invalid(format!(
+                    "app {n}: no Node.js {v} (have {})",
+                    NODE.join(", ")
+                )));
+            }
+            for (k, v) in &app.env {
+                let ok = !k.is_empty()
+                    && k.len() <= 128
+                    && k.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+                    && !k.as_bytes()[0].is_ascii_digit()
+                    && v.len() <= 8192
+                    && !v.contains('\0');
+                if !ok {
+                    return Err(invalid(format!("app {n}: env {k:?}")));
+                }
+            }
+            apps.push(
+                json!({"name": n, "command": app.command, "cwd": cwd, "python": app.python,
+                "node": app.node, "env": app.env, "socket": app.socket, "enabled": app.enabled}),
+            );
+        }
+        let redis = match &a.redis {
+            Some(r) if !(8..=4096).contains(&r.maxmemory_mb) => {
+                return Err(invalid("redis.maxmemory_mb: 8-4096"));
+            }
+            Some(r) => json!({"enabled": r.enabled, "maxmemory_mb": r.maxmemory_mb}),
+            None => json!({"enabled": false}),
+        };
+        let doc = json!({"php": php, "php_max_children": a.php_max_children, "apps": apps, "redis": redis});
+        let dir = self.account_state_dir(&u.name)?;
+        write_file(&dir.join("apps.json"), format!("{doc:#}\n").as_bytes())?;
+        // a running container reads it again now; a stopped one at its start
+        let name = name_of(&u.name);
+        let reloaded = match self.container_state(&name)? {
+            Some((_, _, true)) => self.ctl(&u, &name, &["reload"]).is_ok(),
+            _ => false,
+        };
+        Ok(json!({"apps": apps.len(), "php": php, "reloaded": reloaded}))
+    }
+
+    fn ctl(&self, u: &crate::sys::User, name: &str, words: &[&str]) -> Result<String, OpError> {
+        let user = format!("{}:{}", u.uid, u.gid);
+        let mut argv = vec![
+            "exec",
+            "--user",
+            &user,
+            name,
+            "/usr/local/bin/anvis-init",
+            "ctl",
+        ];
+        argv.extend_from_slice(words);
+        self.docker(&argv)
+    }
+
+    pub(crate) fn container_app_restart(&self, a: RestartArgs) -> OpResult {
+        let u = self.must(&a.account)?;
+        if !(valid_app_name(&a.name) || a.name.starts_with("php") || a.name == "redis")
+            || a.name.len() > 40
+        {
+            return Err(invalid("name: an app, php<ver> or redis"));
+        }
+        let name = name_of(&u.name);
+        match self.ctl(&u, &name, &["restart", &a.name]) {
+            Ok(_) => Ok(json!({"restarted": a.name})),
+            Err(e) if e.message.contains("no such program") => Err(OpError::new(
+                Code::NotFound,
+                format!("no program {} runs", a.name),
+            )),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// What runs in the container (anvis-init's status).
+    pub(crate) fn container_apps_status(&self, a: AccountArgs) -> OpResult {
+        let u = self.must(&a.account)?;
+        let out = self.ctl(&u, &name_of(&u.name), &["status"])?;
+        serde_json::from_str(&out).map_err(|e| failed(format!("anvis-init status: {e}")))
     }
 
     pub(crate) fn container_remove(&self, a: AccountArgs) -> OpResult {
@@ -296,4 +539,26 @@ fn digest(parts: &[&str]) -> String {
         }
     }
     format!("{h:016x}")
+}
+
+/// The agent's own file (root's, 0644), replaced at once.
+fn write_file(path: &std::path::Path, data: &[u8]) -> Result<(), OpError> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let tmp = path.with_extension("anvis-tmp");
+    let _ = std::fs::remove_file(&tmp);
+    let res = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o644)
+        .open(&tmp)
+        .and_then(|mut f| {
+            f.write_all(data)?;
+            f.sync_all()
+        })
+        .and_then(|_| std::fs::rename(&tmp, path));
+    res.map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        failed(format!("{}: {e}", path.display()))
+    })
 }

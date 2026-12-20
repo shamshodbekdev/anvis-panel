@@ -173,6 +173,9 @@ impl<S: Sys> Ops<S> {
             "container.ensure" => self.container_ensure(args(a)?),
             "container.remove" => self.container_remove(args(a)?),
             "container.status" => self.container_status(args(a)?),
+            "container.apps" => self.container_apps(args(a)?),
+            "container.app.restart" => self.container_app_restart(args(a)?),
+            "container.apps.status" => self.container_apps_status(args(a)?),
             _ => Err(OpError::new(
                 Code::Unsupported,
                 format!("unknown operation {op}"),

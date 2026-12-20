@@ -76,6 +76,7 @@ fn main() {
             "--hosting-network" => cfg.container.network = val(),
             "--io-device" => cfg.container.io_device = val(),
             "--docker" => cfg.container.docker = val(),
+            "--account-state" => cfg.container.state_dir = val(),
             "--max-in-flight" => max_in_flight = num(&val()) as usize,
             "--version" => {
                 println!("anvis-agent {}", crate::VERSION);

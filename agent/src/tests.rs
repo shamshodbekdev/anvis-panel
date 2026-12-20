@@ -82,6 +82,15 @@ fn docker(s: &mut State, argv: &[&str]) -> Result<String, OpError> {
             Ok(last)
         }
         "update" => Ok(last),
+        "exec" => {
+            let at = argv.iter().position(|a| *a == "ctl").unwrap();
+            match argv[at + 1] {
+                "reload" => Ok("ok".into()),
+                "status" => Ok(r#"{"ok": true, "procs": [{"name": "bot", "running": true, "pid": 9, "since": 1, "restarts": 0}]}"#.into()),
+                "restart" if argv[at + 2] == "bot" => Ok("ok".into()),
+                _ => Err(failed("no such program: x")),
+            }
+        }
         "stats" => Ok(r#"{"CPUPerc":"1.5%","MemUsage":"20MiB / 512MiB","MemPerc":"3.9%","PIDs":"7","BlockIO":"0B / 0B","NetIO":"0B / 0B"}"#.into()),
         other => panic!("unexpected docker {other}"),
     }
@@ -315,6 +324,7 @@ fn setup() -> T {
         container: crate::container::ContainerConfig {
             io_device: "/dev/vda".into(),
             image: "anvis-runtime:1".into(),
+            state_dir: p("accounts"),
             ..Default::default()
         },
         files: crate::files::FileConfig {
@@ -3083,4 +3093,126 @@ fn container_refuses_what_it_must() {
             .iter()
             .any(|c| c.contains("docker run"))
     );
+}
+
+#[test]
+fn container_apps() {
+    let t = setup();
+    t.call("account.ensure", json!({"name": "u1"})).unwrap();
+    let home = t.dir.path().join("u1/data");
+    let lim = json!({"cpu": 100, "memory_mb": 512, "nproc": 50});
+    t.call("container.ensure", json!({"account": "u1", "limits": lim}))
+        .unwrap();
+    let run = t
+        .ops
+        .sys
+        .st()
+        .commands
+        .iter()
+        .find(|c| c.contains("docker run"))
+        .unwrap()
+        .clone();
+    let state = t.dir.path().join("accounts/u1");
+    assert!(
+        run.contains(&format!(
+            "--volume={}:/etc/anvis/account:ro",
+            state.display()
+        )),
+        "{run}"
+    );
+
+    let r = t
+        .call(
+            "container.apps",
+            json!({"account": "u1", "php": ["8.3", "7.4", "8.3"], "php_max_children": 6,
+                   "redis": {"enabled": true, "maxmemory_mb": 32},
+                   "apps": [{"name": "bot", "command": "python bot.py", "cwd": format!("{}/www/bot", home.display()),
+                             "python": "3.12", "env": {"TOKEN_FILE": "t"}},
+                            {"name": "web", "command": "node app.js", "node": "22", "socket": true}]}),
+        )
+        .unwrap();
+    assert_eq!(r["reloaded"], true);
+    let doc: Value =
+        serde_json::from_str(&std::fs::read_to_string(state.join("apps.json")).unwrap()).unwrap();
+    assert_eq!(doc["php"], json!(["8.3", "7.4"]));
+    assert_eq!(doc["php_max_children"], 6);
+    assert_eq!(doc["apps"][1]["cwd"], json!(home.display().to_string()));
+    assert_eq!(doc["redis"]["maxmemory_mb"], 32);
+    assert_eq!(
+        std::fs::metadata(state.join("apps.json"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o644
+    );
+    assert!(
+        t.ops
+            .sys
+            .st()
+            .commands
+            .last()
+            .unwrap()
+            .ends_with("anvis-init ctl reload")
+    );
+
+    let s = t
+        .call("container.apps.status", json!({"account": "u1"}))
+        .unwrap();
+    assert_eq!(s["procs"][0]["name"], "bot");
+    t.call(
+        "container.app.restart",
+        json!({"account": "u1", "name": "bot"}),
+    )
+    .unwrap();
+    assert_eq!(
+        t.code(
+            "container.app.restart",
+            json!({"account": "u1", "name": "nothing"})
+        ),
+        Code::NotFound
+    );
+
+    let bad = |apps: Value, php: Value| {
+        t.code(
+            "container.apps",
+            json!({"account": "u1", "php": php, "apps": apps}),
+        )
+    };
+    for (apps, php) in [
+        (json!([]), json!(["5.6"])),
+        (json!([{"name": "../x", "command": "a"}]), json!([])),
+        (json!([{"name": "php83", "command": "a"}]), json!([])),
+        (json!([{"name": "a", "command": "x\ny"}]), json!([])),
+        (
+            json!([{"name": "a", "command": "x", "cwd": "/etc"}]),
+            json!([]),
+        ),
+        (
+            json!([{"name": "a", "command": "x", "cwd": format!("{}/../u2", home.display())}]),
+            json!([]),
+        ),
+        (
+            json!([{"name": "a", "command": "x", "python": "2.7"}]),
+            json!([]),
+        ),
+        (
+            json!([{"name": "a", "command": "x", "node": "8"}]),
+            json!([]),
+        ),
+        (
+            json!([{"name": "a", "command": "x", "env": {"A B": "1"}}]),
+            json!([]),
+        ),
+        (
+            json!([{"name": "a", "command": "x"}, {"name": "a", "command": "y"}]),
+            json!([]),
+        ),
+    ] {
+        assert_eq!(
+            bad(apps.clone(), php.clone()),
+            Code::Invalid,
+            "{apps} {php}"
+        );
+    }
 }
