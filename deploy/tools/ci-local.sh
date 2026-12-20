@@ -90,6 +90,9 @@ agent_job() {
   step "agent: file manager"
   docker run --rm -v "$bin":/usr/sbin/anvis-agent:ro -v "$PWD/agent/tests/files_it.py":/fit.py:ro "$ROCKY" sh -c '
     dnf -q -y install python3 zip unzip tar procps-ng util-linux >/dev/null 2>&1 && python3 /fit.py'
+  step "agent: PostgreSQL"
+  docker run --rm -v "$bin":/usr/sbin/anvis-agent:ro -v "$PWD/agent/tests/pg_it.py":/pit.py:ro "$ROCKY" sh -c '
+    dnf -q -y install python3 postgresql-server postgresql procps-ng util-linux >/dev/null 2>&1 && python3 /pit.py'
   step "agent: panel pages in Chromium"
   docker run --rm -v "$PWD":/src -v anvis-gomod:/go/pkg/mod -w /src -e CGO_ENABLED=0 -e GOCACHE=/tmp/gocache \
     -e GOFLAGS=-buildvcs=false "$GO_IMAGE" go build -trimpath -o .bin/anvisd ./cmd/anvisd
