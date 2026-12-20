@@ -96,6 +96,7 @@ Legend: **H** = hosting-service, **M** = mobile panel. `su` = called with `su=<a
 | `ftp.user`, `ftp.user.edit`, `ftp.user.delete` | H (usage), M (su) | list · form/submit · action |
 | `domain` | H (usage, su) | list |
 | `scheduler`, `scheduler.edit`, `scheduler.delete`, `scheduler.suspend`, `scheduler.resume` | M (su) | list · form/submit · actions ✅ |
+| `anvis.app`, `anvis.app.edit`, `anvis.app.delete`, `anvis.app.suspend`, `anvis.app.resume`, `anvis.app.restart`, `anvis.app.log`, `anvis.redis`, `anvis.container.move` | AnvisPanel only | list · form/submit · actions (§ Apps) |
 
 ### Sessions
 
@@ -492,3 +493,20 @@ domain in DNS and getting its certificate is the host's job.
 |---|---|---|
 | `branding` | anyone signed in | the caller's look: a reseller's own, a reseller's client's that reseller's, else the server's; fields `owner`, `name`, `color`, `domain`, `logo`, `editable` (what the caller may edit: `server`, its own name, or ""). Staff with `elid=<reseller>` read a reseller's |
 | `branding.edit` | staff (the server's; a reseller's with `elid`), a reseller (its own) | `name` (up to 40 characters), `color` (`#rrggbb` or ""), `domain` (resellers only; one per reseller: `exists/domain`), `logo` as a multipart file (at most 256 KiB), `logo_delete=on`. Deleting a reseller deletes its brand |
+
+### Apps and containers (AnvisPanel only)
+
+Programs an account runs in its own container (docs/HOSTING-CONTAINERS.md): Python and
+Node.js backends of sites, Telegram bots, workers; the account's Redis; the move of an
+account into its container. The node is written first (`container.apps`), the store follows.
+
+| Function | Who | Notes |
+|---|---|---|
+| `anvis.app` | the account (su) | rows `key` (id), `name`, `runtime` (`python`, `node`, `other`), `version`, `runtime_name` ("python 3.12"), `command`, `dir` (inside the home, relative), `socket`, `active` (`on`/`off`), `state` (`running`, `starting`, `stopped`; `unknown` before the account moves), `restarts` |
+| `anvis.app.edit` | the account (su) | form: the row's fields and `env`. Submit: `name` (create only; a-z 0-9 - _, up to 40, not `php…` or `redis`: `value/name`, taken: `exists/name`), `runtime`, `version` (python 3.14, 3.12, 3.11, 3.9; node 24, 22, 20, 18; `value/version`), `command` (one line), `dir` (`~/www/bot`, `www/bot` or the full path inside the home), `env` (`KEY=value` lines, up to 50; never journaled), `socket`, `active`. At most 50 apps (`limit/apps`). `ok`, `elid` |
+| `anvis.app.delete`, `.suspend`, `.resume` | the account (su) | `elid` may list several |
+| `anvis.app.restart` | the account (su) | a stopped app: `error/elid`; before the account moves: `error/container` |
+| `anvis.app.log` | the account (su) | `log`: the end of the app's log (64 KiB), read as the account in its container |
+| `anvis.redis` | the account (su) | form `enabled`, `memory_mb`, `sizes` (32,64,128,256,512), `socket` (the unix socket in the home). Submit `enabled=on` with a size, or off |
+| `anvis.container.move` | staff | `elid` = accounts: their processes move into their own containers with the plan's `limit_cl_cpu`, `limit_cl_pmem`, `limit_cl_io`, `limit_cl_nproc` (one core, 1 GB, 100 processes where unset), PHP-FPM for the versions their sites use (`limit_cl_maxentryprocs` children), their apps and Redis, SSH by `limit_shell`. A moved account's container then follows it: suspended and resumed with it, new limits from `user.edit` at once, removed with it |
+
