@@ -1,0 +1,309 @@
+#!/usr/bin/python3 -I
+"""anvis-init: what runs in an account's container (docs/HOSTING-CONTAINERS.md §2).
+
+Started by tini as the account. Reads what the panel decided — /etc/anvis/account/apps.json,
+written by the agent, mounted read-only — and keeps it running:
+
+  php      PHP-FPM masters, one per version the account's sites use; the pool listens on
+           ~/.anvis/run/php<ver>.sock for the host's web server
+  apps     programs: Python / Node.js sites (gunicorn, uvicorn, node …), Telegram bots,
+           workers; each restarted when it stops, with a growing pause if it keeps failing
+  redis    the account's own redis-server on ~/.anvis/run/redis.sock
+
+Logs go to ~/logs/apps/<name>.log (kept under 10 MB, one older file). `anvis-init ctl status |
+restart <app> | reload` talks to the running init over /tmp/anvis-init.sock; SIGHUP reloads.
+"""
+import json, os, re, signal, socket, subprocess, sys, threading, time
+
+CONFIG = os.environ.get("ANVIS_APPS", "/etc/anvis/account/apps.json")
+CTL = "/tmp/anvis-init.sock"
+HOME = os.environ.get("HOME", "/tmp")
+RUN = os.path.join(HOME, ".anvis", "run")
+LOGS = os.path.join(HOME, "logs", "apps")
+WORK = "/tmp/anvis-init"
+MAX_LOG = 10 << 20
+NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
+PHP_VERSIONS = {"7.4", "8.0", "8.1", "8.2", "8.3", "8.4", "8.5"}
+
+
+def log(msg):
+    print(f"anvis-init: {msg}", file=sys.stderr, flush=True)
+
+
+class Proc:
+    """One supervised program."""
+
+    def __init__(self, name, argv, cwd, env, log_path):
+        self.name, self.argv, self.cwd, self.env, self.log_path = name, argv, cwd, env, log_path
+        self.p = None
+        self.started = 0.0
+        self.failures = 0
+        self.next_start = 0.0
+        self.wanted = True
+        self.restarts = 0
+
+    def spec(self):
+        return (self.argv, self.cwd, sorted(self.env.items()))
+
+    def start(self):
+        rotate(self.log_path)
+        sock = self.env.get("ANVIS_SOCKET")
+        if sock:  # a socket left by the last run would stop the next from listening
+            try:
+                os.remove(sock)
+            except FileNotFoundError:
+                pass
+        out = open(self.log_path, "ab", buffering=0)
+        out.write(f"--- {time.strftime('%Y-%m-%d %H:%M:%S')} start: {' '.join(self.argv)}\n".encode())
+        try:
+            self.p = subprocess.Popen(self.argv, cwd=self.cwd, env=self.env, stdin=subprocess.DEVNULL,
+                                      stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
+        except OSError as e:
+            out.write(f"--- cannot start: {e}\n".encode())
+            self.p = None
+            self.failed()
+        finally:
+            out.close()
+        self.started = time.time()
+
+    def failed(self):
+        self.failures += 1
+        self.next_start = time.time() + min(60, 2 ** min(self.failures - 1, 6))
+
+    def poll(self):
+        if self.p is None:
+            if self.wanted and time.time() >= self.next_start:
+                self.start()
+            return
+        rc = self.p.poll()
+        if rc is None:
+            if time.time() - self.started > 60:
+                self.failures = 0  # it ran a while: start fresh next time
+            return
+        with open(self.log_path, "ab") as out:
+            out.write(f"--- {time.strftime('%Y-%m-%d %H:%M:%S')} exited with {rc}\n".encode())
+        self.p = None
+        self.restarts += 1
+        self.failed()
+
+    def stop(self, wait=10):
+        self.wanted = False
+        if self.p and self.p.poll() is None:
+            try:
+                os.killpg(self.p.pid, signal.SIGTERM)
+                self.p.wait(wait)
+            except (subprocess.TimeoutExpired, ProcessLookupError):
+                try:
+                    os.killpg(self.p.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                self.p.wait()
+        self.p = None
+
+    def restart(self):
+        self.stop()
+        self.wanted, self.failures, self.next_start = True, 0, 0.0
+
+    def status(self):
+        running = self.p is not None and self.p.poll() is None
+        return {"name": self.name, "running": running, "pid": self.p.pid if running else None,
+                "since": int(self.started) if running else None, "restarts": self.restarts}
+
+
+def rotate(path):
+    try:
+        if os.path.getsize(path) > MAX_LOG:
+            os.replace(path, path + ".1")
+    except OSError:
+        pass
+
+
+def php_conf(ver, children):
+    v = ver.replace(".", "")
+    conf = os.path.join(WORK, f"php{v}-fpm.conf")
+    with open(conf, "w") as f:
+        f.write(f"""[global]
+pid = {WORK}/php{v}-fpm.pid
+error_log = {LOGS}/php{v}-fpm.log
+daemonize = no
+[www]
+listen = {RUN}/php{v}.sock
+listen.mode = 0666
+pm = ondemand
+pm.max_children = {children}
+pm.process_idle_timeout = 30s
+pm.max_requests = 1000
+request_terminate_timeout = 300
+catch_workers_output = yes
+php_admin_value[error_log] = {LOGS}/php{v}-error.log
+php_admin_value[upload_tmp_dir] = /tmp
+php_admin_value[session.save_path] = /tmp
+""")
+    return [f"/opt/remi/php{v}/root/usr/sbin/php-fpm", "-F", "-y", conf]
+
+
+def app_env(app):
+    env = {"HOME": HOME, "USER": os.environ.get("USER", ""), "LANG": "C.UTF-8", "PYTHONUNBUFFERED": "1",
+           "TMPDIR": "/tmp"}
+    path = [os.path.join(HOME, ".local/bin"), os.path.join(HOME, ".npm-global/bin"),
+            "/usr/local/bin", "/usr/bin", "/bin"]
+    bindir = os.path.join(WORK, "bin-" + app["name"])
+    os.makedirs(bindir, exist_ok=True)
+    if app.get("python"):
+        for n in ("python3", "python"):
+            link(f"/usr/bin/python{app['python']}", os.path.join(bindir, n))
+        link(f"/usr/bin/pip{app['python']}", os.path.join(bindir, "pip3"))
+    if app.get("node"):
+        path.insert(0, f"/opt/node/{app['node']}/bin")
+    path.insert(0, bindir)
+    env["PATH"] = ":".join(path)
+    for k, v in (app.get("env") or {}).items():
+        if re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", k):
+            env[k] = str(v)
+    if app.get("socket"):
+        env["ANVIS_SOCKET"] = os.path.join(RUN, app["name"] + ".sock")
+    if app.get("port"):
+        env["PORT"] = str(app["port"])
+    return env
+
+
+def link(target, at):
+    try:
+        os.remove(at)
+    except FileNotFoundError:
+        pass
+    os.symlink(target, at)
+
+
+def wanted():
+    """What the configuration asks for: name → (argv, cwd, env, log)."""
+    try:
+        with open(CONFIG) as f:
+            cfg = json.load(f)
+    except FileNotFoundError:
+        cfg = {}
+    except (OSError, ValueError) as e:
+        log(f"{CONFIG}: {e}; keeping what runs")
+        return None
+    out = {}
+    children = int(cfg.get("php_max_children") or 8)
+    for ver in cfg.get("php") or []:
+        if ver in PHP_VERSIONS:
+            out["php" + ver.replace(".", "")] = (php_conf(ver, children), HOME, {"HOME": HOME, "PATH": "/usr/bin:/bin"},
+                                                 os.path.join(LOGS, f"php{ver.replace('.', '')}-fpm.out.log"))
+    r = cfg.get("redis") or {}
+    if r.get("enabled"):
+        mem = int(r.get("maxmemory_mb") or 64)
+        out["redis"] = (["/usr/bin/redis-server", "--port", "0", "--unixsocket", os.path.join(RUN, "redis.sock"),
+                         "--unixsocketperm", "700", "--dir", os.path.join(HOME, ".anvis"), "--maxmemory", f"{mem}mb",
+                         "--maxmemory-policy", "allkeys-lru", "--save", "300 10", "--dbfilename", "redis.rdb"],
+                        HOME, {"HOME": HOME, "PATH": "/usr/bin:/bin"}, os.path.join(LOGS, "redis.log"))
+    for app in cfg.get("apps") or []:
+        name = str(app.get("name", ""))
+        if not NAME.match(name) or name in out or not app.get("enabled", True) or not app.get("command"):
+            continue
+        cwd = app.get("cwd") or HOME
+        if not (cwd == HOME or cwd.startswith(HOME + "/")):
+            log(f"{name}: cwd outside the home, skipped")
+            continue
+        out[name] = (["/bin/bash", "-c", "exec " + app["command"]], cwd, app_env(app),
+                     os.path.join(LOGS, name + ".log"))
+    return out
+
+
+class Init:
+    def __init__(self):
+        self.procs = {}
+        self.lock = threading.Lock()
+        self.reload_asked = True
+        self.stopping = False
+
+    def reload(self):
+        w = wanted()
+        if w is None:
+            return
+        with self.lock:
+            for name in list(self.procs):
+                if name not in w or self.procs[name].spec() != (w[name][0], w[name][1], sorted(w[name][2].items())):
+                    self.procs.pop(name).stop()
+                    log(f"stopped {name}")
+            for name, (argv, cwd, env, lp) in w.items():
+                if name not in self.procs:
+                    self.procs[name] = Proc(name, argv, cwd, env, lp)
+                    log(f"started {name}")
+
+    def serve_ctl(self):
+        try:
+            os.remove(CTL)
+        except FileNotFoundError:
+            pass
+        s = socket.socket(socket.AF_UNIX)
+        s.bind(CTL)
+        os.chmod(CTL, 0o600)
+        s.listen(4)
+        while True:
+            c, _ = s.accept()
+            try:
+                words = c.makefile().readline().split()
+                c.sendall((json.dumps(self.command(words)) + "\n").encode())
+            except OSError:
+                pass
+            finally:
+                c.close()
+
+    def command(self, words):
+        if words[:1] == ["status"]:
+            with self.lock:
+                return {"ok": True, "procs": [p.status() for p in self.procs.values()]}
+        if words[:1] == ["reload"]:
+            self.reload_asked = True
+            return {"ok": True}
+        if len(words) == 2 and words[0] == "restart":
+            with self.lock:
+                p = self.procs.get(words[1])
+                if not p:
+                    return {"ok": False, "error": f"no such program: {words[1]}"}
+                p.restart()
+            return {"ok": True}
+        return {"ok": False, "error": "status | restart <name> | reload"}
+
+    def run(self):
+        os.makedirs(WORK, exist_ok=True)
+        for d in (RUN, LOGS):
+            os.makedirs(d, exist_ok=True)
+        os.chmod(RUN, 0o711)  # the web server reaches the sockets, cannot list them
+        signal.signal(signal.SIGHUP, lambda *_: setattr(self, "reload_asked", True))
+        signal.signal(signal.SIGTERM, lambda *_: setattr(self, "stopping", True))
+        signal.signal(signal.SIGINT, lambda *_: setattr(self, "stopping", True))
+        threading.Thread(target=self.serve_ctl, daemon=True).start()
+        while not self.stopping:
+            if self.reload_asked:
+                self.reload_asked = False
+                self.reload()
+            with self.lock:
+                for p in self.procs.values():
+                    p.poll()
+            time.sleep(0.5)
+        with self.lock:
+            for p in self.procs.values():
+                p.stop(wait=8)
+        log("stopped")
+
+
+def ctl(words):
+    s = socket.socket(socket.AF_UNIX)
+    try:
+        s.connect(CTL)
+    except OSError:
+        print("anvis-init is not running here", file=sys.stderr)
+        return 1
+    s.sendall((" ".join(words) + "\n").encode())
+    r = json.loads(s.makefile().readline())
+    print(json.dumps(r, indent=1) if r.get("procs") is not None else ("ok" if r["ok"] else r["error"]))
+    return 0 if r["ok"] else 1
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["ctl"]:
+        sys.exit(ctl(sys.argv[2:]))
+    Init().run()

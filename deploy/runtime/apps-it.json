@@ -1,0 +1,12 @@
+{
+  "php": ["8.3", "7.4"],
+  "php_max_children": 4,
+  "redis": {"enabled": true, "maxmemory_mb": 32},
+  "apps": [
+    {"name": "bot", "command": "python3 -c 'import sys,time; print(sys.version_info[:2], flush=True); time.sleep(3600)'", "python": "3.11"},
+    {"name": "web", "command": "node -e 'require(\"http\").createServer((q,s)=>s.end(\"node \"+process.version)).listen(process.env.ANVIS_SOCKET)'", "node": "20", "socket": true},
+    {"name": "off", "command": "sleep 3600", "enabled": false},
+    {"name": "../evil", "command": "sleep 3600"},
+    {"name": "away", "command": "sleep 3600", "cwd": "/etc"}
+  ]
+}
