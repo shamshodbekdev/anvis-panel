@@ -35,6 +35,9 @@ SITES = [
          rate_limit=25, ips=["127.0.0.1", "::1"], tls={"cert": "selfsigned", "chain": False}),
     site("native.example.uz", backend={"kind": "php", "version": "native", "handler": "lsapi"},
          aliases=["www.native.example.uz", "*.native.example.uz"]),
+    # an account in its container: PHP-FPM of the version and an app on their sockets in the home
+    site("box.example.uz", backend={"kind": "php", "version": "74", "handler": "container"}),
+    site("boxapp.example.uz", backend={"kind": "container_app", "app": "api"}),
 ]
 
 checks = 0
@@ -81,7 +84,7 @@ for r in rendered:
             os.makedirs(os.path.dirname(r[kind]["path"]), exist_ok=True)
             with open(r[kind]["path"], "w") as f:
                 f.write(r[kind]["text"])
-check(sum(1 for r in rendered if r["apache"]) == 7, "Apache files only for PHP sites")
+check(sum(1 for r in rendered if r["apache"]) == 8, "Apache files only for PHP sites")
 
 # node-level files the layout expects
 os.makedirs("/etc/nginx/vhosts-includes", exist_ok=True)
