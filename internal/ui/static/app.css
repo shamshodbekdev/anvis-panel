@@ -532,3 +532,14 @@ th.num{text-align:right}
   .fm-top .search-wrap{order:3}
   .fm-tools .btn span.hide-sm{display:none}
 }
+
+/* apps: SSH and Redis cards, code and log blocks */
+.cards-2{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;margin-bottom:16px}
+.card-row{display:flex;align-items:center;gap:14px;padding:16px 18px}
+.card-main{flex:1;min-width:0}
+.card-main code{display:inline-block;margin-top:6px;padding:4px 8px;border-radius:6px;background:var(--soft);overflow-wrap:anywhere}
+.hint{color:var(--muted);font-size:13px;margin:4px 0}
+pre.code,.log-view{font:12.5px/1.55 ui-monospace,Menlo,Consolas,monospace;background:var(--soft);border:1px solid var(--line);
+  border-radius:8px;padding:10px 12px;margin:6px 0;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+.log-view{max-height:62vh;min-height:220px}
+.row-actions{display:flex;justify-content:flex-end;margin-bottom:8px}

@@ -148,6 +148,11 @@ async function render(el, ctx) {
           act("To'xtatildi: " + val(r.name), () => api("user.suspend", { elid: val(r.name) }, ""), redraw);
         } } },
       { label: "Yoqish", needs: (r) => val(r.active) !== "on", run: (r) => act("Yoqildi: " + val(r.name), () => api("user.resume", { elid: val(r.name) }, ""), redraw) },
+      { label: "Konteynerga ko'chirish", needs: () => session.admin(), run: async (r) => {
+        if (await confirm({ title: "Konteynerga ko'chirish", ok: "Ko'chirish", danger: false,
+          text: `${val(r.name)}: ilovalari, botlari va SSH sessiyalari tarif limitlari bilan o'z izolyatsiyalangan konteynerida ishlaydi. Qayta bajarilsa, konteyner tarifga moslanadi.` })) {
+          act("Ko'chirildi: " + val(r.name), () => api("anvis.container.move", { elid: val(r.name) }, ""), redraw);
+        } } },
       { label: "2FA'ni o'chirish", needs: () => true, run: async (r) => {
         if (await confirm({ title: "Ikki bosqichli kirishni o'chirish", ok: "O'chirish", danger: false,
           text: `${val(r.name)} telefonini yo'qotgan bo'lsa: keyingi kirishda faqat parol so'raladi. Shaxsini tasdiqlaganingizdan keyin bajaring.` })) {

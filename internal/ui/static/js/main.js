@@ -14,6 +14,7 @@ import "./views/db.js";
 import "./views/dns.js";
 import "./views/ftp.js";
 import "./views/cron.js";
+import "./views/apps.js";
 import "./views/files.js";
 import "./views/resources.js";
 import "./views/resellers.js";

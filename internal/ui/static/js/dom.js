@@ -103,6 +103,8 @@ const ICONS = {
   video: "M23 7l-7 5 7 5zM1 5h15v14H1z",
   server: "M2 3h20v8H2zM2 13h20v8H2zM6 7h.01M6 17h.01",
   cloud: "M18 10h-1.3A8 8 0 109 20h9a5 5 0 000-10z",
+  cube: "M21 16V8l-9-5-9 5v8l9 5 9-5zM3.3 7L12 12l8.7-5M12 22V12",
+  terminal: "M4 17l6-6-6-6M12 19h8",
 };
 
 export function icon(name, size = 18) {

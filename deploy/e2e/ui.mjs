@@ -285,6 +285,26 @@ await step("cron: a job from a ready schedule, then a custom one", async () => {
   await row("7 */2 * * *").waitFor();
   await picture("14-cron");
 });
+await step("apps: a Telegram bot from a template, the account's Redis", async () => {
+  await nav("apps");
+  await page.locator(".card-row", { hasText: "SSH va SFTP" }).waitFor();
+  await button("Yangi").click();
+  await page.selectOption(".drawer select[name=template]", "bot-py");
+  check("  the template fills the command", await page.inputValue(".drawer [name=command]") === "python bot.py");
+  await fill("name", "mybot");
+  await fill("dir", "www/bot");
+  await fill("env", "BOT_TOKEN=12345:abc");
+  await drawerButton("Yaratish").click();
+  await toast("Ilova yaratildi");
+  // the node has no containers here: the app waits for the account's move
+  await row("mybot").locator(".tag", { hasText: "Ko'chirilishini kutmoqda" }).waitFor();
+  await page.locator(".card-row", { hasText: "Redis" }).getByRole("button", { name: "Sozlash" }).click();
+  await page.locator(".drawer [name=enabled]").check();
+  await page.selectOption(".drawer select[name=memory_mb]", "128");
+  await drawerButton("Saqlash").click();
+  await page.locator(".card-row", { hasText: "128 MB" }).waitFor();
+  await picture("15-apps");
+});
 await step("files: new file and folder, uploads, the editor, preview, choosing several", async () => {
   const tool = (name) => page.locator(".fm-tools button").filter({ hasText: new RegExp("^" + name + "$") }).first();
   const answer = async (value) => { await page.fill(".dialog input[name=v]", value); await page.locator(".dialog button[type=submit]").click(); };

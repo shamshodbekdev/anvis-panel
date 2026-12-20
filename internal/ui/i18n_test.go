@@ -71,6 +71,12 @@ func pageText(t *testing.T) []string {
 		"ns1.mening-hostingim.uz ns2.mening-hostingim.uz": true, "L{} {} L{} {} Z": true, "M{} {}h{}v1h-{}z": true,
 		"$1 daqiqadan keyin qayta urinib ko'ring.": true, // the end of a template key
 		"_» qo'shiladi.":                           true, // "Oldiga «{}» qo'shiladi." with the account's prefix
+		// the apps page: runtimes, frameworks and the commands that start them
+		"Node.js": true, "Redis": true, "Django (gunicorn)": true, "FastAPI (uvicorn)": true, "Flask (gunicorn)": true,
+		"Express / NestJS / Next.js": true, "ssh {}@{}": true, "python bot.py": true, "node bot.js": true, "npm start": true,
+		"~/venv/bin/python bot.py": true, "~/venv/bin/uvicorn main:app --uds $ANVIS_SOCKET": true,
+		"~/venv/bin/gunicorn --bind unix:$ANVIS_SOCKET app:app": true, "BOT_TOKEN=...\\nTZ=Asia/Tashkent": true,
+		"python3.12 -m venv ~/venv\\n~/venv/bin/pip install -r requirements.txt": true,
 	}
 	seen := map[string]bool{}
 	var out []string
