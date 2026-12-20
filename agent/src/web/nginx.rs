@@ -175,6 +175,10 @@ fn server(o: &mut Out, cfg: &WebConfig, site: &Site, tls: bool) {
             "http://unix:{}/{}/data/python/{socket}.sock",
             cfg.home_base, site.account
         )),
+        Backend::ContainerApp { app } => Some(format!(
+            "http://unix:{}/{}/data/.anvis/run/{app}.sock",
+            cfg.home_base, site.account
+        )),
     };
     let Some(upstream) = upstream else {
         // only files
@@ -333,6 +337,20 @@ mod tests {
             "if ($host = example.uz) {\n\t\treturn 301 http://www.example.uz$request_uri;"
         ));
         assert!(b[1].contains("return 301 https://www.example.uz$request_uri;"));
+    }
+
+    #[test]
+    fn a_site_of_an_app_in_the_container() {
+        let mut s = php_site();
+        s.backend = Backend::ContainerApp { app: "api".into() };
+        let out = render(&cfg(), &s);
+        assert!(
+            out.contains("proxy_pass http://unix:/var/www/u1/data/.anvis/run/api.sock;"),
+            "{out}"
+        );
+        assert!(!out.contains(".ph(p"));
+        s.backend = Backend::ContainerApp { app: "../x".into() };
+        assert!(s.validate().is_err());
     }
 
     #[test]

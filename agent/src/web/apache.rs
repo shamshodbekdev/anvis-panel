@@ -66,6 +66,16 @@ pub fn render(cfg: &WebConfig, site: &Site) -> Option<String> {
                 "\t\tSetHandler \"proxy:unix:{}/{acc}.sock|fcgi://localhost\"",
                 cfg.fpm_socket_dir
             )),
+            PhpHandler::Container => {
+                let v = if version == "native" {
+                    super::CONTAINER_NATIVE_PHP
+                } else {
+                    version.as_str()
+                };
+                l(format!(
+                    "\t\tSetHandler \"proxy:unix:{data}/.anvis/run/php{v}.sock|fcgi://localhost\""
+                ));
+            }
         }
         l("\t</FilesMatch>".into());
         if *handler == PhpHandler::Lsapi {
@@ -156,6 +166,32 @@ mod tests {
             "<Directory /var/www/u1/data/www/example.uz>\n\tErrorDocument 403 /disabled/index.html\n\tAllowOverride none\n\tRequire all denied\n</Directory>\n"
         ));
         assert!(!out.contains("SetHandler") && !out.contains("Include"));
+    }
+
+    #[test]
+    fn php_in_the_accounts_container() {
+        let mut s = php_site();
+        s.backend = Backend::Php {
+            version: "74".into(),
+            handler: PhpHandler::Container,
+        };
+        let out = render(&WebConfig::default(), &s).unwrap();
+        assert!(
+            out.contains(
+                "SetHandler \"proxy:unix:/var/www/u1/data/.anvis/run/php74.sock|fcgi://localhost\""
+            ),
+            "{out}"
+        );
+        assert!(!out.contains("lsphp") && !out.contains("IfModule lsapi"));
+        s.backend = Backend::Php {
+            version: "native".into(),
+            handler: PhpHandler::Container,
+        };
+        assert!(
+            render(&WebConfig::default(), &s)
+                .unwrap()
+                .contains("/var/www/u1/data/.anvis/run/php83.sock|")
+        );
     }
 
     #[test]

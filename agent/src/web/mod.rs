@@ -76,6 +76,8 @@ pub enum Backend {
     /// An application listening on a unix socket in the account's data directory
     /// (data/python/<socket>.sock), proxied by nginx.
     App { socket: u16 },
+    /// An app in the account's container (anvis-init) on <home>/.anvis/run/<app>.sock.
+    ContainerApp { app: String },
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
@@ -85,7 +87,13 @@ pub enum PhpHandler {
     Lsapi,
     /// PHP-FPM pool of the account, through mod_proxy_fcgi.
     Fpm,
+    /// PHP-FPM of the version in the account's container (anvis-init), on its socket in the
+    /// home: <home>/.anvis/run/php<version>.sock ("native" is 8.3).
+    Container,
 }
+
+/// The default PHP of a container ("native" sites): the image's /usr/local/bin/php.
+pub const CONTAINER_NATIVE_PHP: &str = "83";
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -305,6 +313,11 @@ impl Site {
             Backend::App { socket } => {
                 if *socket > 999 {
                     return Err(invalid("backend.socket: 0–999"));
+                }
+            }
+            Backend::ContainerApp { app } => {
+                if !crate::container::valid_app_name(app) {
+                    return Err(invalid("backend.app: an app's name"));
                 }
             }
         }
