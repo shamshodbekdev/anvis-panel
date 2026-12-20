@@ -2,7 +2,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X main.version=$(VERSION)
 GO_IMAGE := mirror.gcr.io/library/golang:1.27
 
-.PHONY: container-it runtime-it release cutover-it update-it shadow e2e agent-dns-it ui-it qr-it ci-local agent-files-it agent-pg-it agent-cron-it agent-render-check agent-web-it agent-mail-it test build run fmt docker-test clean
+.PHONY: container-it firewall-it runtime-it release cutover-it update-it shadow e2e agent-dns-it ui-it qr-it ci-local agent-files-it agent-pg-it agent-cron-it agent-render-check agent-web-it agent-mail-it test build run fmt docker-test clean
 
 test:
 	@test -z "$$(gofmt -l .)" || { echo "gofmt needed:"; gofmt -l .; exit 1; }
@@ -86,6 +86,9 @@ ci-local: ## every CI step, locally; run before each push
 
 container-it: agent-build ## accounts' containers on a real Docker: isolation and limits
 	AGENT_BIN=$(CURDIR)/$(AGENT_BIN) agent/tests/container-it.sh
+
+firewall-it: ## the containers' firewall in a privileged throw-away container (its own network namespace)
+	deploy/firewall/firewall-it.sh
 
 runtime-it: ## the image every account's container runs: every language as the account, with its limits
 	deploy/runtime/runtime-it.sh

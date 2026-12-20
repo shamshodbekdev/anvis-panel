@@ -110,9 +110,11 @@ agent_job() {
 
 runtime_job() {
   step "runtime: shellcheck"
-  docker run --rm -v "$PWD":/s:ro -w /s mirror.gcr.io/koalaman/shellcheck:stable deploy/runtime/*.sh deploy/runtime/anvis-use
+  docker run --rm -v "$PWD":/s:ro -w /s mirror.gcr.io/koalaman/shellcheck:stable deploy/runtime/*.sh deploy/runtime/anvis-use deploy/runtime/anvis-python deploy/firewall/anvis-firewall deploy/firewall/*.sh
   step "runtime: build the image, every language as the account, the limits"
   deploy/runtime/runtime-it.sh
+  step "runtime: the containers' firewall"
+  deploy/firewall/firewall-it.sh
 }
 
 # Actions on a Node.js version GitHub is dropping warn on every run: none allowed.

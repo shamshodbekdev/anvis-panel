@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# anvis-firewall [apply|remove|check]: what the accounts' containers may reach over the network
+# (docs/HOSTING-CONTAINERS.md §3). The containers sit on the bridge "anvis0" (the anvis-hosting
+# network). They reach the internet, but:
+#   - nothing on the host itself (its databases are reached through mounted sockets, never TCP);
+#   - no SMTP straight to the world (port 25): mail goes through a provider's 587/465;
+#   - no cloud metadata address.
+# Rules live in chains of their own (ANVIS-IN, ANVIS-FWD), filled anew on every apply, so apply
+# is idempotent and remove leaves every other rule as it was. IPv4 and IPv6.
+set -euo pipefail
+BRIDGE=${ANVIS_BRIDGE:-anvis0}
+
+fill() { # fill <iptables> <metadata address>
+  local ipt=$1 meta=$2
+  "$ipt" -w -N ANVIS-IN 2>/dev/null || true
+  "$ipt" -w -F ANVIS-IN
+  "$ipt" -w -A ANVIS-IN -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
+  "$ipt" -w -A ANVIS-IN -j DROP
+  "$ipt" -w -C INPUT -i "$BRIDGE" -j ANVIS-IN 2>/dev/null || "$ipt" -w -I INPUT 1 -i "$BRIDGE" -j ANVIS-IN
+
+  "$ipt" -w -N ANVIS-FWD 2>/dev/null || true
+  "$ipt" -w -F ANVIS-FWD
+  "$ipt" -w -A ANVIS-FWD -p tcp --dport 25 -j REJECT
+  [ -z "$meta" ] || "$ipt" -w -A ANVIS-FWD -d "$meta" -j REJECT
+  "$ipt" -w -A ANVIS-FWD -j RETURN
+  # DOCKER-USER is Docker's place for such rules (it keeps them before its own)
+  "$ipt" -w -N DOCKER-USER 2>/dev/null || true
+  "$ipt" -w -C DOCKER-USER -i "$BRIDGE" -j ANVIS-FWD 2>/dev/null || "$ipt" -w -I DOCKER-USER 1 -i "$BRIDGE" -j ANVIS-FWD
+}
+
+drop() { # drop <iptables>
+  local ipt=$1
+  while "$ipt" -w -D INPUT -i "$BRIDGE" -j ANVIS-IN 2>/dev/null; do :; done
+  while "$ipt" -w -D DOCKER-USER -i "$BRIDGE" -j ANVIS-FWD 2>/dev/null; do :; done
+  for c in ANVIS-IN ANVIS-FWD; do
+    "$ipt" -w -F "$c" 2>/dev/null || true
+    "$ipt" -w -X "$c" 2>/dev/null || true
+  done
+}
+
+has6() { command -v ip6tables >/dev/null && ip6tables -w -S INPUT >/dev/null 2>&1; }
+
+case "${1:-apply}" in
+apply)
+  fill iptables 169.254.169.254
+  if has6; then fill ip6tables ""; fi
+  echo "anvis-firewall: applied on $BRIDGE"
+  ;;
+remove)
+  drop iptables
+  if has6; then drop ip6tables; fi
+  echo "anvis-firewall: removed"
+  ;;
+check)
+  iptables -w -C INPUT -i "$BRIDGE" -j ANVIS-IN && iptables -w -C DOCKER-USER -i "$BRIDGE" -j ANVIS-FWD
+  ;;
+*)
+  echo "usage: anvis-firewall [apply|remove|check]" >&2
+  exit 2
+  ;;
+esac

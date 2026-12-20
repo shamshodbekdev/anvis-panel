@@ -152,6 +152,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: shellcheck
-        run: docker run --rm -v "$PWD":/s:ro -w /s mirror.gcr.io/koalaman/shellcheck:stable deploy/runtime/*.sh deploy/runtime/anvis-use
+        run: docker run --rm -v "$PWD":/s:ro -w /s mirror.gcr.io/koalaman/shellcheck:stable deploy/runtime/*.sh deploy/runtime/anvis-use deploy/runtime/anvis-python deploy/firewall/anvis-firewall deploy/firewall/*.sh
       - name: build and test the runtime image
         run: deploy/runtime/runtime-it.sh
+      - name: the containers' firewall (in a throw-away network namespace)
+        run: deploy/firewall/firewall-it.sh

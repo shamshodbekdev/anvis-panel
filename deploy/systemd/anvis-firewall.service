@@ -1,0 +1,13 @@
+[Unit]
+Description=AnvisPanel: what the accounts' containers may reach
+After=docker.service
+PartOf=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/anvis-firewall apply
+ExecStop=/usr/sbin/anvis-firewall remove
+
+[Install]
+WantedBy=docker.service

@@ -47,7 +47,7 @@ docker run --rm -v "$PWD":/src -v anvis-gomod:/go/pkg/mod -w /src -e GOCACHE=/tm
 # Rust agent (from agent/; image anvis-rust = rust + rustfmt, clippy, musl)
 docker run --rm -v "$PWD":/src -w /src -v anvis-cargo:/usr/local/cargo/registry anvis-rust \
   sh -c 'cargo fmt && cargo clippy --all-targets -- -D warnings && cargo test'
-make runtime-it container-it agent-it agent-web-it agent-mail-it agent-dns-it agent-cron-it agent-files-it agent-pg-it agent-render-check acme-it qr-it ui-it e2e
+make runtime-it firewall-it container-it agent-it agent-web-it agent-mail-it agent-dns-it agent-cron-it agent-files-it agent-pg-it agent-render-check acme-it qr-it ui-it e2e
 ```
 Never run the integration scripts (`agent/tests/*.py`) on a live server: they create and delete
 accounts. ACME is tested against Pebble only.
