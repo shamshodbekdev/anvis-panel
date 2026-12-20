@@ -39,7 +39,8 @@ installs on any server, not only xosting.net.
 
 | When | Step |
 |---|---|
-| Dec 19–23 | **Hosting in containers** ([HOSTING-CONTAINERS.md](HOSTING-CONTAINERS.md)): the `anvis-runtime` image (PHP 5.6–8.4 FPM, Python, Node.js, Go, Ruby …), one container per account with the plan's limits, Python/Node.js sites and apps (bots), SSH with a password and SFTP into the container, PostgreSQL and Redis per account |
+| Dec 19–20 ✅ | **Hosting in containers** ([HOSTING-CONTAINERS.md](HOSTING-CONTAINERS.md)): the `anvis-runtime` image (PHP 5.6–8.4 FPM, Python, Node.js, Go, Ruby …); one container per account with the plan's limits (`anvis.container.move`); `anvis-init` keeping PHP-FPM, apps and Redis running; apps and bots from the panel (`anvis.app*`, templates, logs, restart); sites served from the container's PHP-FPM or an app's socket; SSH with the account's password and SFTP into the container (`anvis-ssh` gate); PostgreSQL databases (`db.edit` `server=PostgreSQL`) and Redis per account; the previous panel's Python/Node.js sites imported as apps |
+| Dec 21–23 | Firewall for the containers (no host services, no direct SMTP), fail2ban on SSH, a canary account moved on the live node (on the owner's word) |
 | Dec 25–27 | Accounts move into their containers one by one (canary first): PHP from LSAPI to FPM, apps, cron, SSH |
 | Dec 25–26 | The panel's own certificate (copied from the old panel at the switch) renewed by AnvisPanel's ACME client |
 | Dec 26–27 | Limits enforced on the containers; MySQL per-user limits and watchdog |
