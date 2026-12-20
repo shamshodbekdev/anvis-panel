@@ -185,7 +185,10 @@ impl<S: Sys> Ops<S> {
     }
 
     /// The container's labels anvis.fixed and anvis.limits, or None when there is none.
-    fn container_state(&self, name: &str) -> Result<Option<(String, String, bool)>, OpError> {
+    pub(crate) fn container_state(
+        &self,
+        name: &str,
+    ) -> Result<Option<(String, String, bool)>, OpError> {
         match self.docker(&[
             "inspect",
             "--type",
@@ -267,6 +270,26 @@ impl<S: Sys> Ops<S> {
             "--volume={}:/etc/anvis/account:ro",
             state.display()
         ));
+        // the container knows the account by name (prompts, id, ls -l), and no one else
+        let home = self.home_of(&u.name);
+        write_file(
+            &state.join("passwd"),
+            format!(
+                "root:x:0:0:root:/root:/sbin/nologin\n{n}:x:{}:{}::{}:/bin/bash\n",
+                u.uid,
+                u.gid,
+                home.display(),
+                n = u.name
+            )
+            .as_bytes(),
+        )?;
+        write_file(
+            &state.join("group"),
+            format!("root:x:0:\n{}:x:{}:\n", u.name, u.gid).as_bytes(),
+        )?;
+        for f in ["passwd", "group"] {
+            fixed.push(format!("--volume={}:/etc/{f}:ro", state.join(f).display()));
+        }
         if a.limits.io_kbps > 0 && !c.io_device.is_empty() {
             fixed.push(format!(
                 "--device-read-bps={}:{}kb",
