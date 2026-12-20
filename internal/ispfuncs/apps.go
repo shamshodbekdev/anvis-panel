@@ -208,6 +208,16 @@ func (f *Funcs) changeApp(ctx context.Context, acc store.Account, a store.App, r
 	if err != nil {
 		return a, err
 	}
+	// the sites this change concerns: the app's before and after
+	touched := map[string]bool{}
+	if a.Domain != "" {
+		touched[a.Domain] = true
+	}
+	for _, x := range apps {
+		if x.ID == a.ID && a.ID != 0 && x.Domain != "" {
+			touched[x.Domain] = true
+		}
+	}
 	next := make([]store.App, 0, len(apps)+1)
 	for _, x := range apps {
 		switch {
@@ -233,8 +243,51 @@ func (f *Funcs) changeApp(ctx context.Context, acc store.Account, a store.App, r
 	}
 	if err != nil {
 		_ = f.writeApps(ctx, acc, nil)
+		return a, err
 	}
-	return a, err
+	// a moved account's sites follow: to the app now serving them, or back to PHP/files
+	return a, f.reapplySites(ctx, acc, touched)
+}
+
+// reapplySitesAll writes every site of the account as the store has it (moved or not).
+func (f *Funcs) reapplySitesAll(ctx context.Context, acc store.Account) error {
+	sites, err := f.Store.Sites(ctx, acc.Name)
+	if err != nil || len(sites) == 0 {
+		return err
+	}
+	sa, err := f.sites()
+	if err != nil {
+		return err
+	}
+	for _, st := range sites {
+		if err := f.applySite(ctx, sa, st); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// reapplySites writes the named sites of a moved account again (all its sites with nil).
+func (f *Funcs) reapplySites(ctx context.Context, acc store.Account, names map[string]bool) error {
+	if in, err := f.Store.InContainer(ctx, acc.Name); err != nil || !in || (names != nil && len(names) == 0) {
+		return err
+	}
+	sites, err := f.Store.Sites(ctx, acc.Name)
+	if err != nil || len(sites) == 0 {
+		return err
+	}
+	sa, err := f.sites()
+	if err != nil {
+		return err
+	}
+	for _, st := range sites {
+		if names == nil || names[st.Name] {
+			if err := f.applySite(ctx, sa, st); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // parseEnv reads KEY=value lines (blank lines and # comments skipped).
@@ -314,6 +367,7 @@ func appRow(a store.App, st map[string]agent.AppState, known bool) ispmgr.Elem {
 		{Key: "key", Val: s(strconv.FormatInt(a.ID, 10))}, {Key: "name", Val: s(a.Name)},
 		{Key: "runtime", Val: s(a.Runtime)}, {Key: "version", Val: s(a.Version)}, {Key: "runtime_name", Val: s(runtime)},
 		{Key: "command", Val: s(a.Command)}, {Key: "dir", Val: s(a.Dir)}, {Key: "socket", Val: onOff(a.Socket)},
+		{Key: "domain", Val: s(a.Domain)},
 		{Key: "active", Val: onOff(a.Active)}, {Key: "state", Val: s(state)}, {Key: "restarts", Val: s(restarts)},
 	}
 }
@@ -353,6 +407,7 @@ func (f *Funcs) appForm(ctx context.Context, c *ispmgr.Call) (*ispmgr.Doc, error
 		ispmgr.Field{Key: "runtime", Val: s(a.Runtime)}, ispmgr.Field{Key: "version", Val: s(a.Version)},
 		ispmgr.Field{Key: "command", Val: s(a.Command)}, ispmgr.Field{Key: "dir", Val: s(a.Dir)},
 		ispmgr.Field{Key: "env", Val: s(a.Env)}, ispmgr.Field{Key: "socket", Val: onOff(a.Socket)},
+		ispmgr.Field{Key: "domain", Val: s(a.Domain)},
 		ispmgr.Field{Key: "active", Val: onOff(a.Active)}), nil
 }
 
@@ -421,6 +476,28 @@ func (f *Funcs) appEdit(ctx context.Context, c *ispmgr.Call) (doc *ispmgr.Doc, e
 	}
 	if has("socket") {
 		a.Socket = p.Get("socket") == "on"
+	}
+	if has("domain") {
+		a.Domain = strings.ToLower(strings.TrimSpace(p.Get("domain")))
+	}
+	if !a.Socket {
+		a.Domain = "" // only an app on its socket can serve a site
+	}
+	if a.Domain != "" {
+		st, err := f.Store.Site(ctx, a.Domain)
+		if err != nil || st.Account != acc.Name {
+			return nil, ispmgr.ErrValueAs("domain", "Site", a.Domain, "One of your sites")
+		}
+		apps, err := f.Store.Apps(ctx, acc.Name)
+		if err != nil {
+			return nil, err
+		}
+		for _, x := range apps {
+			if x.Domain == a.Domain && x.ID != a.ID {
+				return nil, &ispmgr.Error{Type: ispmgr.TypeExists, Object: "domain", Value: a.Domain,
+					Msg: "The app '" + x.Name + "' serves this site already"}
+			}
+		}
 	}
 	if has("active") {
 		a.Active = p.Get("active") == "on"
@@ -608,9 +685,16 @@ func (f *Funcs) containerMove(ctx context.Context, c *ispmgr.Call) (*ispmgr.Doc,
 		}
 		var action string
 		if err == nil {
-			if action, err = f.syncContainer(ctx, acc); err != nil && !was {
-				_ = f.Store.UnmarkInContainer(ctx, acc.Name) // not marked moved when it did not move
-			}
+			action, err = f.syncContainer(ctx, acc)
+		}
+		if err == nil {
+			// PHP and app sites now go to the container
+			err = f.reapplySites(ctx, acc, nil)
+		}
+		if err != nil && !was {
+			// not marked moved when it did not move; sites back to the node's own PHP
+			_ = f.Store.UnmarkInContainer(ctx, acc.Name)
+			_ = f.reapplySitesAll(ctx, acc)
 		}
 		f.audit(ctx, c, "anvis.container.move", acc.Name, map[string]string{"action": action}, err)
 		if err != nil {

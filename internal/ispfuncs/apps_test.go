@@ -274,6 +274,36 @@ func TestRedisAndTheMoveIntoAContainer(t *testing.T) {
 	if c.limits != (agent.ContainerLimits{CPU: 150, MemoryMB: 768, NProc: 60}) || c.suspended || !e.agent.ssh["uxs1"] {
 		t.Fatalf("%+v ssh=%v", c, e.agent.ssh)
 	}
+	// its PHP site now runs on the container's FPM of its version
+	if b := e.agent.sites["a.uz"].Backend; b.Kind != "php" || b.Handler != "container" || b.Version != "74" {
+		t.Fatalf("a.uz after the move: %+v", b)
+	}
+	if spec := e.agent.apps["uxs1"]; !reflect.DeepEqual(spec.PHP, []string{"7.4"}) {
+		t.Fatalf("FPM versions: %v", spec.PHP)
+	}
+	// an app on its socket serves a site: nginx goes to it; stopped, the site is PHP again
+	d := as("anvis.app.edit", url.Values{"sok": {"ok"}, "name": {"api"}, "runtime": {"node"}, "command": {"node app.js"},
+		"socket": {"on"}, "domain": {"a.uz"}})
+	if d.Error != nil {
+		t.Fatalf("%+v", d.Error)
+	}
+	if b := e.agent.sites["a.uz"].Backend; b.Kind != "container_app" || b.App != "api" {
+		t.Fatalf("a.uz with its app: %+v", b)
+	}
+	apiID := text(t, d.raw["elid"])
+	if d := as("anvis.app.edit", url.Values{"sok": {"ok"}, "name": {"api2"}, "runtime": {"node"}, "command": {"node b.js"},
+		"socket": {"on"}, "domain": {"a.uz"}}); errOf(d) != "exists/domain" {
+		t.Fatalf("two apps for one site: %+v", d.Error)
+	}
+	if d := as("anvis.app.edit", url.Values{"sok": {"ok"}, "name": {"api3"}, "runtime": {"node"}, "command": {"node b.js"},
+		"socket": {"on"}, "domain": {"f.uz"}}); errOf(d) != "value/domain" {
+		t.Fatalf("another account's site: %+v", d.Error)
+	}
+	_ = as("anvis.app.suspend", url.Values{"elid": {apiID}})
+	if b := e.agent.sites["a.uz"].Backend; b.Handler != "container" {
+		t.Fatalf("a.uz with its app stopped: %+v", b)
+	}
+	_ = as("anvis.app.resume", url.Values{"elid": {apiID}})
 	// it follows the account: suspended, resumed, a new plan, gone
 	_ = e.call(t, admin(), "user.suspend", url.Values{"elid": {"uxs1"}})
 	if !e.agent.containers["uxs1"].suspended || e.agent.ssh["uxs1"] {

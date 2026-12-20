@@ -435,7 +435,18 @@ func (f *Funcs) applySite(ctx context.Context, sa SiteAgent, st store.Site) erro
 			}
 		}
 	}
-	spec, err := web.SpecFor(st, cert, web.Node{HomeBase: f.homeBase()})
+	node := web.Node{HomeBase: f.homeBase()}
+	in, err := f.Store.InContainer(ctx, st.Account)
+	if err != nil {
+		return err
+	}
+	if in {
+		node.InContainer = true
+		if node.App, err = f.Store.AppOfSite(ctx, st.Account, st.Name); err != nil {
+			return err
+		}
+	}
+	spec, err := web.SpecFor(st, cert, node)
 	if err != nil {
 		return &ispmgr.Error{Type: ispmgr.TypeError, Object: "webdomain", Value: st.Name, Msg: err.Error()}
 	}
