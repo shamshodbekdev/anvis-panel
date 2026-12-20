@@ -65,3 +65,23 @@ func TestMySQLNative(t *testing.T) {
 		t.Error(got)
 	}
 }
+
+// The verifier for this password and salt as agent/tests/pg_it.py computes it with Python's
+// hashlib (RFC 5802/7677) — the one a real PostgreSQL accepts there.
+func TestPostgresSCRAM(t *testing.T) {
+	got, err := PostgresSCRAMSalt("Pa-ssw0rd-a", []byte("0123456789abcdef"), 4096)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "SCRAM-SHA-256$4096:MDEyMzQ1Njc4OWFiY2RlZg==$" + scramWant
+	if got != want {
+		t.Fatalf("got  %s\nwant %s", got, want)
+	}
+	a, _ := PostgresSCRAM("x")
+	b, _ := PostgresSCRAM("x")
+	if a == b || len(a) < 60 {
+		t.Fatalf("salts: %s %s", a, b)
+	}
+}
+
+const scramWant = "Cfv9DxUAZmLaphtgrln4kZe/Njfa6OWe7TpDBtF2lyo=:zHnivl3wzXj6aNkEvudeK0vu/Vl8YyIWMw0dAZusTM0="
