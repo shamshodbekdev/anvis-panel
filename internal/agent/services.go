@@ -344,3 +344,47 @@ func (c *Client) GuardUsage(ctx context.Context, accounts []string) (GuardUsage,
 	err := c.Call(ctx, "guard.usage", map[string]any{"accounts": accounts}, &out)
 	return out, err
 }
+
+// PostgreSQL (agent/src/pg.rs): an account's databases and roles; verifiers only.
+
+// PGCreateDB makes a database closed to everyone but the roles given it.
+func (c *Client) PGCreateDB(ctx context.Context, account, name string) error {
+	return c.Call(ctx, "pg.db.create", map[string]any{"account": account, "name": name}, nil)
+}
+
+// PGDropDB drops a database, ending its sessions.
+func (c *Client) PGDropDB(ctx context.Context, account, name string) error {
+	return c.Call(ctx, "pg.db.drop", map[string]any{"account": account, "name": name}, nil)
+}
+
+// PGSetUser makes or changes a role: its SCRAM verifier ("" keeps the password), the
+// databases it gets, its connection limit (0: the agent's default).
+func (c *Client) PGSetUser(ctx context.Context, account, name, hash string, grant []string, connLimit int) error {
+	a := map[string]any{"account": account, "name": name, "grant": nonNil(grant)}
+	if hash != "" {
+		a["hash"] = hash
+	}
+	if connLimit > 0 {
+		a["conn_limit"] = connLimit
+	}
+	return c.Call(ctx, "pg.user.set", a, nil)
+}
+
+// PGDropUser drops a role; what it owns in databases goes to the server first.
+func (c *Client) PGDropUser(ctx context.Context, account, name string, databases []string) error {
+	return c.Call(ctx, "pg.user.drop", map[string]any{"account": account, "name": name, "databases": nonNil(databases)}, nil)
+}
+
+// PGSuspend lets the account's roles log in, or not.
+func (c *Client) PGSuspend(ctx context.Context, account string, suspended bool) error {
+	return c.Call(ctx, "pg.suspend", map[string]any{"account": account, "suspended": suspended}, nil)
+}
+
+// PGSizes are the sizes (bytes) of the account's databases.
+func (c *Client) PGSizes(ctx context.Context, account string) (map[string]uint64, error) {
+	var out struct {
+		Sizes map[string]uint64 `json:"sizes"`
+	}
+	err := c.Call(ctx, "pg.sizes", map[string]any{"account": account}, &out)
+	return out.Sizes, err
+}

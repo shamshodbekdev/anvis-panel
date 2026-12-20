@@ -84,3 +84,48 @@ func TestContainerCallsSendTheAgentsFields(t *testing.T) {
 		t.Errorf("%v", app)
 	}
 }
+
+// PostgreSQL: the fields agent/src/pg.rs takes.
+func TestPostgresCallsSendTheAgentsFields(t *testing.T) {
+	var got sync.Map
+	f := startFake(t, func(op string, args map[string]any) (any, *Error) {
+		got.Store(op, args)
+		if op == "pg.sizes" {
+			return map[string]any{"sizes": map[string]any{"u1_a": 8192}}, nil
+		}
+		return map[string]any{}, nil
+	})
+	c := &Client{Socket: f.path}
+	defer c.Close()
+	ctx := context.Background()
+	for _, err := range []error{c.PGCreateDB(ctx, "u1", "u1_a"), c.PGSetUser(ctx, "u1", "u1_a", "SCRAM-SHA-256$x", []string{"u1_a"}, 10),
+		c.PGDropUser(ctx, "u1", "u1_a", nil), c.PGSuspend(ctx, "u1", true), c.PGDropDB(ctx, "u1", "u1_a")} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if sz, err := c.PGSizes(ctx, "u1"); err != nil || sz["u1_a"] != 8192 {
+		t.Fatal(sz, err)
+	}
+	keys := func(op string) string {
+		a, _ := got.Load(op)
+		var k []string
+		for key := range a.(map[string]any) {
+			k = append(k, key)
+		}
+		sort.Strings(k)
+		return strings.Join(k, ",")
+	}
+	for op, want := range map[string]string{"pg.db.create": "account,name", "pg.db.drop": "account,name",
+		"pg.user.set": "account,conn_limit,grant,hash,name", "pg.user.drop": "account,databases,name",
+		"pg.suspend": "account,suspended", "pg.sizes": "account"} {
+		if k := keys(op); k != want {
+			t.Errorf("%s sent %s, want %s", op, k, want)
+		}
+	}
+	_ = c.PGSetUser(ctx, "u1", "u1_a", "", nil, 0)
+	a, _ := got.Load("pg.user.set")
+	if m := a.(map[string]any); m["grant"] == nil || m["hash"] != nil || m["conn_limit"] != nil {
+		t.Errorf("%v", m)
+	}
+}
