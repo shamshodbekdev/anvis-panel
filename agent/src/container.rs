@@ -473,8 +473,8 @@ impl<S: Sys> Ops<S> {
         write_file(&dir.join("apps.json"), format!("{doc:#}\n").as_bytes())?;
         // a running container reads it again now; a stopped one at its start
         let name = name_of(&u.name);
-        let reloaded = match self.container_state(&name)? {
-            Some((_, _, true)) => self.ctl(&u, &name, &["reload"]).is_ok(),
+        let reloaded = match self.container_state(&name) {
+            Ok(Some((_, _, true))) => self.ctl(&u, &name, &["reload"]).is_ok(),
             _ => false,
         };
         Ok(json!({"apps": apps.len(), "php": php, "reloaded": reloaded}))
@@ -510,6 +510,35 @@ impl<S: Sys> Ops<S> {
             )),
             Err(e) => Err(e),
         }
+    }
+
+    /// The end of an app's log (at most 64 KiB), read as the account inside its container:
+    /// whatever the account made of its log (a link to elsewhere), it reads only what it may.
+    pub(crate) fn container_app_log(&self, a: RestartArgs) -> OpResult {
+        let u = self.must(&a.account)?;
+        if !(valid_app_name(&a.name) || a.name.starts_with("php") || a.name == "redis")
+            || a.name.len() > 40
+        {
+            return Err(invalid("name: an app, php<ver> or redis"));
+        }
+        let name = name_of(&u.name);
+        if !matches!(self.container_state(&name)?, Some((_, _, true))) {
+            return Err(OpError::new(
+                Code::Refused,
+                "the account's container is not running",
+            ));
+        }
+        let path = self
+            .home_of(&u.name)
+            .join("logs/apps")
+            .join(format!("{}.log", a.name));
+        let path = path.to_string_lossy();
+        let user = format!("{}:{}", u.uid, u.gid);
+        let script = "[ -f \"$1\" ] || exit 0; tail -c 65536 -- \"$1\"";
+        let text = self.docker(&[
+            "exec", "--user", &user, &name, "/bin/sh", "-c", script, "sh", &path,
+        ])?;
+        Ok(json!({"name": a.name, "text": text}))
     }
 
     /// What runs in the container (anvis-init's status).

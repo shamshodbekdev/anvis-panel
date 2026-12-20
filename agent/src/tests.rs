@@ -84,6 +84,7 @@ fn docker(s: &mut State, argv: &[&str]) -> Result<String, OpError> {
             Ok(last)
         }
         "update" => Ok(last),
+        "exec" if argv.contains(&"/bin/sh") => Ok("line 1\nline 2\n".into()),
         "exec" => {
             let at = argv.iter().position(|a| *a == "ctl").unwrap();
             match argv[at + 1] {
@@ -3184,6 +3185,23 @@ fn container_apps() {
             json!({"account": "u1", "name": "nothing"})
         ),
         Code::NotFound
+    );
+    let log = t
+        .call("container.app.log", json!({"account": "u1", "name": "bot"}))
+        .unwrap();
+    assert_eq!(log["text"], "line 1\nline 2\n");
+    let last = t.ops.sys.st().commands.last().unwrap().clone();
+    assert!(
+        last.contains("exec --user")
+            && last.ends_with(&format!("{}/logs/apps/bot.log", home.display())),
+        "{last}"
+    );
+    assert_eq!(
+        t.code(
+            "container.app.log",
+            json!({"account": "u1", "name": "../x"})
+        ),
+        Code::Invalid
     );
 
     let bad = |apps: Value, php: Value| {

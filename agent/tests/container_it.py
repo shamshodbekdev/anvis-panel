@@ -117,6 +117,11 @@ check("the container sees its apps, read-only", '"bot"' in seen.stdout and ex(a,
 check("the other account does not see them", '"bot"' not in ex(b, "cat /etc/anvis/account/apps.json 2>/dev/null").stdout)
 r = call("container.apps", account=a, apps=[{"name": "x", "command": "a", "cwd": "/etc"}])
 check("an app outside the home is refused", code(r) == "invalid", r)
+ex(a, "mkdir -p ~/logs/apps && echo bot-said-hi > ~/logs/apps/bot.log && ln -sf /root/.bashrc ~/logs/apps/evil.log")
+r = call("container.app.log", account=a, name="bot")
+check("an app's log, read as the account", r.get("ok") and r["result"]["text"] == "bot-said-hi\n", r)
+r = call("container.app.log", account=a, name="evil")
+check("  a log linked to root's file shows nothing", r.get("ok") and r["result"]["text"] == "" or code(r) == "failed", r)
 
 # SSH and SFTP: the host's sshd with the panel's drop-in, the password set in the panel
 subprocess.run(["ssh-keygen", "-q", "-A"], check=True)

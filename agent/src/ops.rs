@@ -176,6 +176,7 @@ impl<S: Sys> Ops<S> {
             "ssh.access" => self.ssh_access(args(a)?),
             "container.apps" => self.container_apps(args(a)?),
             "container.app.restart" => self.container_app_restart(args(a)?),
+            "container.app.log" => self.container_app_log(args(a)?),
             "container.apps.status" => self.container_apps_status(args(a)?),
             _ => Err(OpError::new(
                 Code::Unsupported,
