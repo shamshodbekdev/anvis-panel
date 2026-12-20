@@ -28,7 +28,7 @@ Goals:
  │ user = the account's UID, no capabilities, no-new-privileges, seccomp,     │
  │ read-only image, private /tmp, own PID and network namespace              │
  │                                                                           │
- │ anvis-init (PID 1, the account's UID): supervises                          │
+ │ anvis-init (under tini, the account's UID): supervises                     │
  │   php-fpm 7.4 … 8.5   (only the versions the account's sites use)        │
  │   apps: gunicorn / uvicorn / node / pm2-style processes, bots            │
  │   cron (the account's crontab)                                           │
@@ -50,7 +50,7 @@ AlmaLinux 9 base, with:
 | What | Versions |
 |---|---|
 | PHP CLI + FPM (Remi) | 7.4, 8.0–8.5 (every version the sites use today; 5.6–7.3 are not built for EL9 and no site runs them), each with the extensions the sites use today (mysqli, pdo_mysql, pdo_pgsql, gd, imagick, intl, mbstring, opcache, redis, zip, sodium, ioncube where it exists …) |
-| Python | 3.9 – 3.13 (venv, pip); gunicorn and uvicorn come from the account's venv |
+| Python | 3.9, 3.11, 3.12, 3.14 (venv, pip); gunicorn and uvicorn come from the account's venv |
 | Node.js | 18, 20, 22, 24 with npm, yarn, pnpm (corepack); pm2 works, but apps are supervised by anvis-init so they survive restarts without it |
 | Others | Go, Ruby, Perl, git, composer, wp-cli, sqlite, mysql and psql clients, redis-server, rsync, unzip, ffmpeg, ImageMagick, nano, vim |
 
@@ -83,6 +83,29 @@ Limits (the plan's fields, as with LVE):
 
 Changed limits apply at once (`docker update`), without a restart.
 
+### What runs in the container: anvis-init
+
+`container.apps` writes `<state>/<account>/apps.json` (root's; the container sees it read-only at
+`/etc/anvis/account/`) and asks the running `anvis-init` to reload:
+
+```json
+{"php": ["8.3", "7.4"], "php_max_children": 8,
+ "redis": {"enabled": true, "maxmemory_mb": 64},
+ "apps": [{"name": "bot", "command": "python bot.py", "cwd": "/var/www/u1/data/www/bot",
+           "python": "3.12", "env": {"TZ": "Asia/Tashkent"}},
+          {"name": "web", "command": "node server.js", "node": "22", "socket": true}]}
+```
+
+- one PHP-FPM master per version, its pool on `~/.anvis/run/php<ver>.sock` (`~/.anvis/run` is
+  0711: the web server reaches the sockets, nobody lists them);
+- each app under `bash -c "exec <command>"` with its Python or Node.js first on `PATH`; a site's
+  app listens on `$ANVIS_SOCKET` (`~/.anvis/run/<name>.sock`);
+- a stopped program starts again, after 1, 2, 4 … 60 s if it keeps failing; a program that ran
+  a minute starts the count afresh;
+- logs in `~/logs/apps/<name>.log`, rotated at 10 MB;
+- `anvis-init ctl status | restart <name> | reload` inside; `container.apps.status` and
+  `container.app.restart` from the panel.
+
 ## 4. Web traffic
 
 - **PHP**: the host's Apache keeps the vhosts and `.htaccess`; a site's handler becomes
@@ -96,12 +119,34 @@ Changed limits apply at once (`docker update`), without a restart.
 
 ## 5. SSH and SFTP
 
-The host's sshd keeps root key-only. For accounts (group `anvis-ssh`):
-`Match Group anvis-ssh` → `PasswordAuthentication yes`, `ForceCommand /usr/libexec/anvis/ssh-enter`,
-no forwarding. `ssh-enter` hands its terminal to the agent over its socket (the agent checks the
-caller's UID with `SO_PEERCRED`) and the agent runs the shell — or `sftp-server`, `scp`, `rsync`,
-`git` from `SSH_ORIGINAL_COMMAND` — inside the account's container. Passwords are set in the
-panel (hashes only reach the agent, as for every other password); fail2ban guards the port.
+The host's sshd keeps its own rules for root and everyone else (root key-only). Accounts whose
+plan has shell access are in the group `anvis-ssh` (`ssh.access`), and
+[`deploy/ssh/anvis-ssh.conf`](../deploy/ssh/anvis-ssh.conf) (installed in `sshd_config.d`) lets
+them sign in with the password set in the panel, or a key, with
+`ForceCommand /usr/sbin/anvis-agent ssh-enter` and no forwarding of any kind.
+
+`ssh-enter` runs as the account. It connects to the agent's gate socket `/run/anvis/ssh.sock`
+(0666: anyone may knock) and hands over its stdin, stdout and stderr — the session's terminal
+or pipes — with `SCM_RIGHTS`, with the command asked for (`SSH_ORIGINAL_COMMAND`). The agent:
+
+- takes the account from the socket's peer credentials (`SO_PEERCRED`), never from the request;
+  a uid that is not a managed account gets nothing;
+- refuses when the account's container is not running (suspended, being moved), and past 10
+  sessions at once;
+- runs `docker exec` in the account's container, as the account, in its home: `bash -l`, or
+  `bash -l -c <command>` (scp, rsync, git …); SFTP, whatever the host calls it
+  (`internal-sftp`, `/usr/libexec/openssh/sftp-server`), is the container's `sftp-server`,
+  started directly so that nothing a login profile prints can break it;
+- passes a resized window on (`ssh-enter` sends `winch`, docker reads the size from the
+  terminal) and returns the exit status.
+
+The container has its own `/etc/passwd` and `/etc/group` (root and the account only), so the
+account is known by its name there. fail2ban guards the port. Sessions end when the agent
+restarts (an update).
+
+Tested end to end in `agent/tests/container-it.sh`: sshd with the drop-in, password sign-in,
+a terminal and its resize, exit status, SFTP, rsync, no forwarding, a host user who is no
+account, a suspended account, access taken away.
 
 ## 6. Databases and caches
 
