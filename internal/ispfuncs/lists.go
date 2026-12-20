@@ -63,6 +63,7 @@ func (f *Funcs) Register(srv *ispmgr.Server) {
 	f.registerDB(srv)
 	f.registerSessions(srv)
 	f.registerCron(srv)
+	f.registerApps(srv)
 	f.registerFiles(srv)
 	srv.Handle("journal", f.journal)
 }

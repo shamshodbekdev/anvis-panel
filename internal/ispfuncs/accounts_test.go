@@ -45,6 +45,11 @@ type fakeAgent struct {
 	calls    []string
 	nextUID  int
 	failNext string // operation that fails once with an agent error code ("op:code")
+	// accounts' containers: what runs in them, their limits, SSH access
+	apps       map[string]agent.ContainerApps
+	containers map[string]fakeContainer
+	ssh        map[string]bool
+	appStates  map[string][]agent.AppState
 }
 
 type fakeUser struct {
