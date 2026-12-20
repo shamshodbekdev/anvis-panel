@@ -13,14 +13,15 @@ type App struct {
 	Account, Name     string
 	Runtime, Version  string // python 3.12, node 22, other ""
 	Command, Dir, Env string // Dir relative to the home; Env KEY=value lines
+	Domain            string // the site it serves, or ""
 	Socket, Active    bool
 }
 
-const appCols = `id, account, name, runtime, version, command, dir, env, socket, active`
+const appCols = `id, account, name, runtime, version, command, dir, env, domain, socket, active`
 
 func scanApp(row interface{ Scan(...any) error }) (App, error) {
 	var a App
-	err := row.Scan(&a.ID, &a.Account, &a.Name, &a.Runtime, &a.Version, &a.Command, &a.Dir, &a.Env, &a.Socket, &a.Active)
+	err := row.Scan(&a.ID, &a.Account, &a.Name, &a.Runtime, &a.Version, &a.Command, &a.Dir, &a.Env, &a.Domain, &a.Socket, &a.Active)
 	return a, err
 }
 
@@ -53,8 +54,8 @@ func (s *Store) App(ctx context.Context, id int64) (App, error) {
 
 // CreateApp adds an app and returns it with its id; a name the account uses already is ErrExists.
 func (s *Store) CreateApp(ctx context.Context, a App) (App, error) {
-	r, err := s.db.ExecContext(ctx, `INSERT INTO apps(account, name, runtime, version, command, dir, env, socket, active)
-		VALUES (?,?,?,?,?,?,?,?,?)`, a.Account, a.Name, a.Runtime, a.Version, a.Command, a.Dir, a.Env, b2i(a.Socket), b2i(a.Active))
+	r, err := s.db.ExecContext(ctx, `INSERT INTO apps(account, name, runtime, version, command, dir, env, domain, socket, active)
+		VALUES (?,?,?,?,?,?,?,?,?,?)`, a.Account, a.Name, a.Runtime, a.Version, a.Command, a.Dir, a.Env, a.Domain, b2i(a.Socket), b2i(a.Active))
 	if err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed") {
 		return a, ErrExists
 	}
@@ -67,8 +68,8 @@ func (s *Store) CreateApp(ctx context.Context, a App) (App, error) {
 
 // UpdateApp stores an app's fields (its account and name stay).
 func (s *Store) UpdateApp(ctx context.Context, a App) error {
-	r, err := s.db.ExecContext(ctx, `UPDATE apps SET runtime = ?, version = ?, command = ?, dir = ?, env = ?, socket = ?,
-		active = ? WHERE id = ?`, a.Runtime, a.Version, a.Command, a.Dir, a.Env, b2i(a.Socket), b2i(a.Active), a.ID)
+	r, err := s.db.ExecContext(ctx, `UPDATE apps SET runtime = ?, version = ?, command = ?, dir = ?, env = ?, domain = ?,
+		socket = ?, active = ? WHERE id = ?`, a.Runtime, a.Version, a.Command, a.Dir, a.Env, a.Domain, b2i(a.Socket), b2i(a.Active), a.ID)
 	return affected(r, err)
 }
 
@@ -135,10 +136,22 @@ func (s *Store) SetAccountRedis(ctx context.Context, account string, mb int) err
 	return err
 }
 
-// PHPVersionsOf lists the PHP versions (x.y) the account's sites with PHP use, in order.
+// AppOfSite names the active socket app that serves a site, or "".
+func (s *Store) AppOfSite(ctx context.Context, account, site string) (string, error) {
+	var name string
+	err := s.db.QueryRowContext(ctx, `SELECT name FROM apps WHERE account = ? AND domain = ? AND socket = 1 AND active = 1
+		ORDER BY id LIMIT 1`, account, site).Scan(&name)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return name, err
+}
+
+// PHPVersionsOf lists the PHP versions (x.y) the account's sites with PHP use, in order; a
+// site on the server's default PHP ("native") counts as 8.3, the container's default.
 func (s *Store) PHPVersionsOf(ctx context.Context, account string) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT php_version FROM sites WHERE account = ? AND php = 1
-		AND php_version GLOB '[0-9].[0-9]' ORDER BY php_version`, account)
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT CASE WHEN php_version GLOB '[0-9].[0-9]' THEN php_version ELSE '8.3' END AS v
+		FROM sites WHERE account = ? AND php = 1 ORDER BY v`, account)
 	if err != nil {
 		return nil, err
 	}

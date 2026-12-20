@@ -105,4 +105,25 @@ func TestApps(t *testing.T) {
 	if v, err := st.PHPVersionsOf(ctx, "u1"); err != nil || !reflect.DeepEqual(v, []string{"7.4", "8.3"}) {
 		t.Fatal(v, err)
 	}
+	if v, _ := st.PHPVersionsOf(ctx, "u2"); !reflect.DeepEqual(v, []string{"8.4"}) {
+		t.Fatal(v)
+	}
+	_ = st.CreateSite(ctx, Site{Name: "g.uz", Account: "u3", PHP: true, PHPVersion: "native", Active: true, Options: map[string]string{}})
+	if v, _ := st.PHPVersionsOf(ctx, "u3"); !reflect.DeepEqual(v, []string{"8.3"}) {
+		t.Fatal("native is the container's 8.3:", v)
+	}
+
+	api, _ := st.CreateApp(ctx, App{Account: "u2", Name: "api", Runtime: "node", Version: "22", Command: "node a.js",
+		Domain: "f.uz", Socket: true, Active: true})
+	if n, err := st.AppOfSite(ctx, "u2", "f.uz"); err != nil || n != "api" {
+		t.Fatal(n, err)
+	}
+	if n, _ := st.AppOfSite(ctx, "u1", "f.uz"); n != "" {
+		t.Fatal("another account's app serves the site:", n)
+	}
+	api.Active = false
+	_ = st.UpdateApp(ctx, api)
+	if n, _ := st.AppOfSite(ctx, "u2", "f.uz"); n != "" {
+		t.Fatal("a stopped app serves the site:", n)
+	}
 }

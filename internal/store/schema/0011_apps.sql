@@ -11,6 +11,7 @@ CREATE TABLE apps (
     dir     TEXT NOT NULL DEFAULT '',  -- inside the home, relative; '' = the home
     env     TEXT NOT NULL DEFAULT '',  -- KEY=value lines
     socket  INTEGER NOT NULL DEFAULT 0,-- listens on $ANVIS_SOCKET for a site
+    domain  TEXT NOT NULL DEFAULT '',  -- the account's site it serves (socket apps), or ''
     active  INTEGER NOT NULL DEFAULT 1,
     UNIQUE (account, name)
 );
