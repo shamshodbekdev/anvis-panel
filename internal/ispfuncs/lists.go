@@ -495,6 +495,21 @@ func (f *Funcs) dbList(ctx context.Context, c *ispmgr.Call) (*ispmgr.Doc, error)
 	// sizes come from the server itself; without the node the list still answers
 	var sizes map[string]uint64
 	version := ""
+	pgUsers, pgGrants := false, map[string][]string{}
+	for _, d := range dbs {
+		pgUsers = pgUsers || d.Server == pgServer
+	}
+	if pgUsers {
+		if pgGrants, err = f.Store.DBGrants(ctx, pgServer, c.Acting.Name); err != nil {
+			return nil, err
+		}
+	}
+	pgSizes := map[string]uint64{}
+	if pa, ok := f.Agent.(PGAgent); ok && f.Agent != nil && pgUsers {
+		if sz, err := pa.PGSizes(ctx, c.Acting.Name); err == nil {
+			pgSizes = sz
+		}
+	}
 	if da, err := f.dbAgent(); err == nil && len(dbs) > 0 {
 		sizes, _ = da.DBSizes(ctx, c.Acting.Name)
 		// as the live panel shows it: "mysql-8.0.46" for the server's "8.0.46-cll-lve"
@@ -504,14 +519,18 @@ func (f *Funcs) dbList(ctx context.Context, c *ispmgr.Call) (*ispmgr.Doc, error)
 	}
 	rows := make([]ispmgr.Elem, 0, len(dbs))
 	for _, d := range dbs {
+		size, users, port := sizes[d.Name], len(grants[d.Name]), "127.0.0.1:3306"
+		if d.Server == pgServer {
+			size, users, port = pgSizes[d.Name], len(pgGrants[d.Name]), "127.0.0.1:5432"
+		}
 		row := ispmgr.Elem{
 			{Key: "name", Val: s(d.Name)}, {Key: "pair", Val: s(d.Name + "->" + d.Server)},
 			{Key: "server", Val: s(d.Server)}, {Key: "server_host", Val: s("localhost")},
-			{Key: "server_hostandport", Val: s("127.0.0.1:3306")},
-			{Key: "size", Val: num(float64(sizes[d.Name]) / (1 << 20))},
-			{Key: "user_count", Val: s(strconv.Itoa(len(grants[d.Name])))},
+			{Key: "server_hostandport", Val: s(port)},
+			{Key: "size", Val: num(float64(size) / (1 << 20))},
+			{Key: "user_count", Val: s(strconv.Itoa(users))},
 		}
-		if version != "" {
+		if version != "" && d.Server == mysqlServer {
 			row = append(row, ispmgr.Field{Key: "version", Val: s(version)})
 		}
 		rows = append(rows, row)

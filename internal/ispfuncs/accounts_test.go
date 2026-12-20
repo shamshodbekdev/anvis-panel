@@ -39,6 +39,7 @@ type fakeAgent struct {
 	dbs      map[string]string   // database -> account
 	dbUsers  map[string][]string // user -> granted databases
 	dbHosts  map[string]string   // user -> "localhost" | "dsbl_localhost"
+	pg       *fakePG             // PostgreSQL (pg_test.go)
 	users    map[string]*fakeUser
 	zones    map[string][]agent.DNSRecord // PowerDNS: zone -> records
 	nextRec  uint64

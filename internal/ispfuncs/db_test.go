@@ -124,7 +124,7 @@ func TestDatabaseChecks(t *testing.T) {
 		{url.Values{"name": {"b"}, "username": {"uxs1_" + strings.Repeat("u", 28)}, "password": {"x"}}, "value/username"},
 		{url.Values{"name": {"b"}, "username": {"b"}}, "value/password"},
 		{url.Values{"name": {"b"}, "password": {"x"}, "confirm": {"y"}}, "value/confirm"},
-		{url.Values{"name": {"b"}, "password": {"x"}, "server": {"PostgreSQL"}}, "value/server"},
+		{url.Values{"name": {"b"}, "password": {"x"}, "server": {"Oracle"}}, "value/server"},
 		{url.Values{"name": {"b"}, "password": {"x"}, "charset": {"utf8; DROP"}}, "value/charset"},
 		{url.Values{"name": {"a"}, "username": {"z"}, "password": {"x"}}, "exists/db"},
 	} {
