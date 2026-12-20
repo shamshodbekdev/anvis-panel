@@ -14,8 +14,11 @@ NET=anvis-hosting-it-$ID
 cleanup() {
   docker ps -aq --filter "name=^anvis-cit${ID}[ab]$" | xargs -r docker rm -f >/dev/null 2>&1 || true
   docker network rm "$NET" >/dev/null 2>&1 || true
-  docker run --rm -v "$WORK:$WORK" "$ROCKY" rm -rf "$WORK/www" >/dev/null 2>&1 || true
-  rm -rf "$WORK"
+  # what the agent (root) and the accounts made is not the runner's to remove: a container does
+  docker run --rm -v "$WORK:$WORK" "$ROCKY" find "$WORK" -mindepth 1 -delete >/dev/null 2>&1 || true
+  # nothing may be left for the runner itself (root here would hide what CI cannot remove)
+  if [ -n "$(ls -A "$WORK" 2>/dev/null)" ]; then echo "container-it: left behind in $WORK:" >&2; ls -A "$WORK" >&2; rm -rf "$WORK"; exit 1; fi
+  rmdir "$WORK"
 }
 trap cleanup EXIT
 # the agent's flags do the isolating, whatever the image: a small one with bash and python
