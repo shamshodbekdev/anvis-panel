@@ -83,6 +83,7 @@ fn main() {
             "--dns-database" => cfg.dns.database = val(),
             "--runtime-image" => cfg.container.image = val(),
             "--hosting-network" => cfg.container.network = val(),
+            "--hosting-bridge" => cfg.container.bridge = val(),
             "--io-device" => cfg.container.io_device = val(),
             "--docker" => cfg.container.docker = val(),
             "--ssh-socket" => ssh_socket = Some(val()),

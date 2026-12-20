@@ -20,6 +20,8 @@ pub struct ContainerConfig {
     pub image: String,
     /// A bridge without traffic between its containers (made when missing).
     pub network: String,
+    /// The network's bridge interface, named so deploy/firewall/anvis-firewall can match it.
+    pub bridge: String,
     /// The block device whose IO is limited (the disk holding the homes), e.g. /dev/vda.
     /// Empty: no IO limit.
     pub io_device: String,
@@ -37,6 +39,7 @@ impl Default for ContainerConfig {
             docker: "/usr/bin/docker".into(),
             image: "anvis-runtime:latest".into(),
             network: "anvis-hosting".into(),
+            bridge: "anvis0".into(),
             io_device: String::new(),
             sockets: vec!["/var/lib/mysql".into(), "/run/postgresql".into()],
             tmp_mb: 256,
@@ -211,6 +214,10 @@ impl<S: Sys> Ops<S> {
 
     fn ensure_network(&self) -> Result<(), OpError> {
         let net = self.cfg.container.network.as_str();
+        let bridge = format!(
+            "com.docker.network.bridge.name={}",
+            self.cfg.container.bridge
+        );
         if self
             .docker(&["network", "inspect", "--format", "{{.Name}}", net])
             .is_ok()
@@ -224,6 +231,8 @@ impl<S: Sys> Ops<S> {
             "bridge",
             "--opt",
             "com.docker.network.bridge.enable_icc=false",
+            "--opt",
+            &bridge,
             "--label",
             "anvis.network=hosting",
             net,

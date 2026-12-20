@@ -45,7 +45,7 @@ subprocess.run(["groupadd", "-r", "anvisweb"])
 subprocess.run(["useradd", "-r", "apache"])
 os.makedirs(f"{WORK}/www", exist_ok=True)
 subprocess.Popen(["/usr/sbin/anvis-agent", "--home-base", f"{WORK}/www", "--runtime-image", IMAGE,
-                  "--hosting-network", NET, "--account-state", f"{WORK}/state",
+                  "--hosting-network", NET, "--hosting-bridge", f"anvit{ID}"[:15], "--account-state", f"{WORK}/state",
                   "--ssh-socket", "/run/anvis/ssh.sock"], stderr=open("/tmp/agent.log", "w"))
 for _ in range(100):
     if os.path.exists(SOCK):
@@ -74,6 +74,7 @@ check("only its home is mounted", sorted(m["Destination"] for m in ca["Mounts"] 
 check("on the hosting network", list(ca["NetworkSettings"]["Networks"]) == [NET])
 net = json.loads(docker("network", "inspect", NET).stdout)[0]
 check("  without traffic between containers", net["Options"].get("com.docker.network.bridge.enable_icc") == "false", net["Options"])
+check("  on its named bridge (the firewall's)", net["Options"].get("com.docker.network.bridge.name") == f"anvit{ID}"[:15], net["Options"])
 
 ex = lambda n, cmd: docker("exec", f"anvis-{n}", "bash", "-c", cmd, ok=False)
 r = ex(a, "id -u; touch ~/made && ls -n ~/made")

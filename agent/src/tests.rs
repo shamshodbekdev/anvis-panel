@@ -3029,7 +3029,9 @@ fn container_made_updated_and_recreated() {
             .st()
             .commands
             .iter()
-            .any(|c| c.contains("network create") && c.contains("enable_icc=false"))
+            .any(|c| c.contains("network create")
+                && c.contains("enable_icc=false")
+                && c.contains("bridge.name=anvis0"))
     );
 
     // the same again: nothing happens
