@@ -333,6 +333,15 @@ it has no global privilege: it is suspended, released and resumed with the accou
 it is never created, and it is dropped with its last database (a later `db.user.drop` answers `not_found`).
 The importer gives it the account in the same way, from MySQL's grant table.
 
+**PostgreSQL** (an AnvisPanel addition; the old panel had no PostgreSQL databases here): `db.edit` with
+`server=PostgreSQL` (the form's `server` list offers it when the node can), then `db`, `db.users`,
+`db.users.edit`, `db.delete` with the pair `<db>->PostgreSQL`, as for MySQL. Names `<account>_…`, at most 63.
+The panel sends the node a SCRAM-SHA-256 verifier, never the password. The database is UTF-8, closed to
+PUBLIC (so are the server's `postgres` and `template1`); each of its users gets CONNECT and every privilege,
+the first owns it; `CONNECTION LIMIT` is the plan's `limit_mysql_maxuserconn`. Suspending the account makes
+its roles `NOLOGIN` and ends their sessions. No `charset`, no phpMyAdmin; listed at `127.0.0.1:5432`
+(accounts' containers: the socket in `/run/postgresql`).
+
 **Importing secrets.** The old panel keeps mailbox and FTP passwords encrypted with its own key, so `anvisd import`
 takes the hashes the servers check from `dovecot.passwd` and `proftpd.passwd` (a suspended mailbox has no line
 and needs a new password), and grants from `mysql -N -B -r -e "SELECT Db, User FROM mysql.db"` (raw: `-B` alone

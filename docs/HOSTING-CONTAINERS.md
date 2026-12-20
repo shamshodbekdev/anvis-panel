@@ -152,8 +152,11 @@ account, a suspended account, access taken away.
 ## 6. Databases and caches
 
 - MySQL: per-account users as today; `MAX_USER_CONNECTIONS` from the plan.
-- PostgreSQL: per-account roles and databases from the panel (`db.edit` with type PostgreSQL),
-  `CONNECTION LIMIT` from the plan, `pg_hba` allowing each role only its own databases.
+- PostgreSQL: per-account roles and databases from the panel (`db.edit` with `server=PostgreSQL`,
+  agent `pg.*`): SCRAM verifiers only, `CONNECTION LIMIT` from the plan, each database closed to
+  PUBLIC (and the server's own `postgres`/`template1` too), so a role reaches only the databases it
+  was given; `NOLOGIN` while the account is suspended. Tested against a real server
+  (`agent/tests/pg_it.py`). The containers reach it through `/run/postgresql` (read-only mount).
 - Redis: per account, `redis-server` inside the container on a unix socket in the home, memory
   capped; never shared between accounts.
 - SQLite: a file in the home.
