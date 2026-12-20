@@ -333,6 +333,15 @@ it has no global privilege: it is suspended, released and resumed with the accou
 it is never created, and it is dropped with its last database (a later `db.user.drop` answers `not_found`).
 The importer gives it the account in the same way, from MySQL's grant table.
 
+**Python and Node.js sites.** The old panel's `python` and `nodejs` tables (one row per site, run by PM2) are
+imported as apps of the site's account (`anvis.app`), named after the site (`shop.uz` → `shop-uz`), in the
+site's document root, linked to the site when it listened on a socket (`listen_type` 0), active as the site is.
+Python's own server (`work_mode` ≠ 0) runs as `anvis-python <server_path> <server_args>`: the runtime's helper
+uses `venv`, `.venv` or `env` beside the program and gives the socket as `SOCKET` too. Node.js runs its custom
+start command, else its start command, else `node <server_path>`, else `npm start`, after its before-start command
+when that was on; `app_env` (JSON or `KEY=value` lines) becomes the app's environment. Python in CGI mode stays a
+CGI site. An older panel without these tables imports no apps.
+
 **PostgreSQL** (an AnvisPanel addition; the old panel had no PostgreSQL databases here): `db.edit` with
 `server=PostgreSQL` (the form's `server` list offers it when the node can), then `db`, `db.users`,
 `db.users.edit`, `db.delete` with the pair `<db>->PostgreSQL`, as for MySQL. Names `<account>_…`, at most 63.
