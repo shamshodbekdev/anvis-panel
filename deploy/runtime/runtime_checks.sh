@@ -12,6 +12,7 @@ ok "no capabilities" 'grep -q "^CapEff:\s*0000000000000000$" /proc/self/status'
 ok "no privilege gain" 'grep -q "^NoNewPrivs:\s*1$" /proc/self/status'
 ok "no setuid programs" '[ -z "$(find / -xdev -perm /6000 -type f 2>/dev/null)" ]'
 ok "the image is read-only" '! touch /usr/local/bin/x'
+ok "SFTP and rsync for SSH sessions" '[ -x /usr/libexec/openssh/sftp-server ] && rsync --version >/dev/null'
 ok "only its own processes" '[ "$(ps -e --no-headers | wc -l)" -lt 12 ]'
 ok "the home is writable" 'touch "$HOME/w" && rm "$HOME/w"'
 

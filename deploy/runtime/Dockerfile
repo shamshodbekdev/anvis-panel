@@ -13,7 +13,7 @@ RUN set -eux; \
       python3 python3-pip python3.11 python3.11-pip python3.12 python3.12-pip python3.14 python3.14-pip \
       golang ruby ruby-devel rubygems perl perl-DBI perl-DBD-MySQL \
       git rsync unzip zip tar xz bzip2 which file procps-ng less nano vim-minimal findutils \
-      mysql postgresql redis sqlite ImageMagick openssh-clients tini \
+      mysql postgresql redis sqlite ImageMagick openssh-clients openssh-server tini \
       gcc gcc-c++ make cmake pkgconf libffi-devel openssl-devel; \
     bash /tmp/build/php.sh; bash /tmp/build/node.sh; \
     dnf -y install ffmpeg-free || true; \
