@@ -67,7 +67,7 @@ follow the account's defaults (`/var/www/<account>/.anvis/env`), changeable with
 | Kernel attack surface | Docker's seccomp profile; no `/dev` beyond the defaults; no Docker socket |
 | Using the host's CPU / memory / disk IO / processes | cgroup limits from the plan (table below), swap off, OOM inside the container only |
 | Filling the disk | XFS project quota on the home (as today, inodes too); `/tmp` a size-limited tmpfs counted in memory |
-| Reaching other accounts or host services over the network | Own network namespace on bridge `anvis-hosting` with inter-container traffic off; the host's ports blocked from it in `DOCKER-USER` except what is listed (DNS); databases only through their sockets |
+| Reaching other accounts or host services over the network | Own network namespace on the `anvis-hosting` network (bridge `anvis0`) with inter-container traffic off; `deploy/firewall/anvis-firewall` (unit `anvis-firewall.service`, after Docker): nothing on the host from the bridge (`INPUT` → `ANVIS-IN`), no SMTP to the world on port 25 and no metadata address (`DOCKER-USER` → `ANVIS-FWD`); databases only through their sockets; Docker's own DNS answers inside the namespace. Tested in a throw-away namespace (`make firewall-it`) |
 | Sending spam | Outgoing port 25 closed; mail goes through the host's exim with the account's SMTP limits |
 | A fork bomb, a stuck bot | `pids.max`; anvis-init restarts crashed apps with back-off and stops a crash loop |
 
