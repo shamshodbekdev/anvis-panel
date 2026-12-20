@@ -1,6 +1,6 @@
-// Databases: MySQL databases of the account, their users, and phpMyAdmin.
+// Databases: MySQL and PostgreSQL databases of the account, their users, and phpMyAdmin (MySQL).
 import { h, icon } from "../dom.js";
-import { api, session, val, rows } from "../api.js";
+import { api, session, val, rows, slist } from "../api.js";
 import { page } from "../shell.js";
 import { list, drawer, confirm, input, select, section, mib, act, toast, empty } from "../ui.js";
 import { passwordField } from "../common.js";
@@ -8,20 +8,43 @@ import { passwordField } from "../common.js";
 const SUFFIX = "[a-z0-9_]{1,32}";
 const me = () => session.acting || session.user;
 
+const pairOf = (r) => val(r.pair) || val(r.name) + "->MySQL";
+const serverOf = (r) => val(r.server) || "MySQL";
+
+// users: server -> the account's users there
 async function newDB(redraw, users) {
   const prefix = me() + "_";
-  const userSel = select("Foydalanuvchi", "user", [{ key: "*", label: "Yangi foydalanuvchi" },
-    ...users.map((u) => ({ key: u, label: u }))], "*");
+  let servers = ["MySQL"];
+  try {
+    const keys = slist(await api("db.edit", {}), "server").map((o) => o.key).filter(Boolean);
+    if (keys.length) servers = keys;
+  } catch { /* MySQL only */ }
+  const userSel = select("Foydalanuvchi", "user", [{ key: "*", label: "Yangi foydalanuvchi" }], "*");
+  const fillUsers = (srv) => {
+    const sel = userSel.querySelector("select");
+    sel.replaceChildren(...[{ key: "*", label: "Yangi foydalanuvchi" }, ...(users[srv] || []).map((u) => ({ key: u, label: u }))]
+      .map((o) => h("option", { value: o.key }, o.label)));
+    sel.value = "*"; newUser.hidden = false;
+  };
   const newUser = h("div", {}, input("Yangi foydalanuvchi nomi", "username", { pattern: SUFFIX, placeholder: "wp" }, "Oldiga «" + prefix + "» qo'shiladi."),
     passwordField("Foydalanuvchi paroli", "password", false));
   userSel.querySelector("select").addEventListener("change", (e) => { newUser.hidden = e.target.value !== "*"; });
-  drawer("Yangi ma'lumotlar bazasi", [
+  const charset = select("Kodlash", "charset", ["utf8mb4", "utf8mb3", "latin1", "cp1251"].map((c) => ({ key: c, label: c })), "utf8mb4");
+  const pgNote = h("p", { class: "hint", hidden: true }, "PostgreSQL bazasi UTF-8 kodlashda yaratiladi. Ulanish: host /run/postgresql (yoki 127.0.0.1), port 5432.");
+  const srvSel = select("Server", "server", servers.map((x) => ({ key: x, label: x })), servers[0]);
+  const onServer = (srv) => { charset.hidden = srv !== "MySQL"; pgNote.hidden = srv !== "PostgreSQL"; fillUsers(srv); };
+  srvSel.querySelector("select").addEventListener("change", (e) => onServer(e.target.value));
+  const fields = [
     input("Baza nomi", "name", { required: true, pattern: SUFFIX, placeholder: "shop", autocapitalize: "none", spellcheck: "false" },
       "To'liq nomi: " + prefix + "<nom>. Kichik harf, raqam va _."),
-    select("Kodlash", "charset", ["utf8mb4", "utf8mb3", "latin1", "cp1251"].map((c) => ({ key: c, label: c })), "utf8mb4"),
-    section("Kirish huquqi", userSel, newUser),
-  ], { submit: "Yaratish", onSubmit: async (fd) => {
-    const p = { sok: "ok", name: String(fd.get("name")).trim().toLowerCase(), charset: fd.get("charset"), server: "MySQL", user: fd.get("user") };
+  ];
+  if (servers.length > 1) fields.push(srvSel);
+  fields.push(charset, pgNote, section("Kirish huquqi", userSel, newUser));
+  onServer(servers[0]);
+  drawer("Yangi ma'lumotlar bazasi", fields, { submit: "Yaratish", onSubmit: async (fd) => {
+    const server = fd.get("server") || "MySQL";
+    const p = { sok: "ok", name: String(fd.get("name")).trim().toLowerCase(), server, user: fd.get("user") };
+    if (server === "MySQL") p.charset = fd.get("charset");
     if (p.user === "*") {
       if (!fd.get("username") || !fd.get("password")) throw new Error("Yangi foydalanuvchi nomi va parolini kiriting");
       Object.assign(p, { username: String(fd.get("username")).trim().toLowerCase(), password: fd.get("password"), confirm: fd.get("password") });
@@ -32,7 +55,7 @@ async function newDB(redraw, users) {
 }
 
 async function users(r, redraw) {
-  const pair = val(r.pair) || val(r.name) + "->MySQL";
+  const pair = pairOf(r);
   const d = await api("db.users", { elid: pair });
   const names = rows(d).map((u) => val(u.name));
   const box = drawer("Foydalanuvchilar: " + val(r.name), [
@@ -79,26 +102,28 @@ async function render(el, ctx) {
   const doc = await api("db");
   const redraw = ctx.redraw;
   const all = rows(doc);
-  const known = new Set();
+  const known = {};
   await Promise.all(all.map(async (r) => {
-    try { rows(await api("db.users", { elid: val(r.pair) || val(r.name) + "->MySQL" })).forEach((u) => known.add(val(u.name))); } catch (e) { /* listed without */ }
+    const set = (known[serverOf(r)] ||= new Set());
+    try { rows(await api("db.users", { elid: pairOf(r) })).forEach((u) => set.add(val(u.name))); } catch (e) { /* listed without */ }
   }));
+  const knownLists = Object.fromEntries(Object.entries(known).map(([k, v]) => [k, [...v]]));
   el.append(list({ title: "Ma'lumotlar bazalari", rows: all, onOpen: (r) => users(r, redraw),
     emptyState: "Hali baza yo'q — «Yangi baza» tugmasini bosing",
     columns: [
       { label: "Nomi", key: "name", mono: true },
       { label: "Hajmi", text: (r) => val(r.size), cell: (r) => mib(val(r.size)) },
       { label: "Foydalanuvchilar", key: "user_count" },
-      { label: "Server", text: (r) => "MySQL · localhost", hideSmall: true },
+      { label: "Server", text: (r) => `${serverOf(r)} · localhost`, hideSmall: true },
     ],
     actions: [
-      { label: "Yangi baza", icon: "plus", primary: true, run: () => newDB(redraw, [...known]) },
+      { label: "Yangi baza", icon: "plus", primary: true, run: () => newDB(redraw, knownLists) },
       { label: "Foydalanuvchilar", needs: () => true, run: (r) => users(r, redraw) },
-      { label: "phpMyAdmin", icon: "external", needs: () => true, run: phpMyAdmin },
+      { label: "phpMyAdmin", icon: "external", needs: (r) => serverOf(r) === "MySQL", run: phpMyAdmin },
       { label: "O'chirish", danger: true, needs: () => true, run: async (r) => {
         if (await confirm({ title: "Bazani o'chirish", ok: "O'chirish", typed: val(r.name),
           text: `${val(r.name)} bazasi barcha jadvallari bilan butunlay o'chiriladi.` })) {
-          act("Baza o'chirildi", () => api("db.delete", { elid: val(r.pair) || val(r.name) + "->MySQL" }), redraw);
+          act("Baza o'chirildi", () => api("db.delete", { elid: pairOf(r) }), redraw);
         } } },
     ] }));
 }

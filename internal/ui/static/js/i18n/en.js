@@ -213,6 +213,7 @@ export default {
   "Kod": "Code",
   "Kod noto'g'ri yoki allaqachon ishlatilgan": "The code is wrong or already used",
   "Kodlar nusxalandi": "Codes copied",
+  "PostgreSQL bazasi UTF-8 kodlashda yaratiladi. Ulanish: host /run/postgresql (yoki 127.0.0.1), port 5432.": "A PostgreSQL database is created in UTF-8. Connect: host /run/postgresql (or 127.0.0.1), port 5432.",
   "Kodlash": "Charset",
   "Kun": "Day",
   "Kuzatuv rejimi.": "Observe mode.",
