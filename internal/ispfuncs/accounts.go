@@ -310,6 +310,12 @@ func (f *Funcs) userUpdate(ctx context.Context, c *ispmgr.Call) (doc *ispmgr.Doc
 		if err != nil {
 			return nil, err
 		}
+		// a moved account's container takes the plan's new limits at once
+		if acc, err := f.Store.Account(ctx, name); err == nil {
+			if _, err := f.syncContainer(ctx, acc); err != nil {
+				return nil, agentError(err, "elid", name)
+			}
+		}
 	}
 	return ispmgr.Done("user.edit").Set("elid", s(name)).Set("home", s(a.Home)), nil
 }
@@ -395,6 +401,10 @@ func (f *Funcs) setAccountActive(ctx context.Context, c *ispmgr.Call, a store.Ac
 		// a suspended account's jobs stay in its crontab, commented out
 		err = f.setAccountCron(ctx, a)
 	}
+	if err == nil {
+		// a moved account's container stops with it (its apps, PHP, SSH) and starts again
+		_, err = f.syncContainer(ctx, a)
+	}
 	f.audit(ctx, c, action, a.Name, nil, err)
 	if err != nil {
 		return agentError(err, "elid", a.Name)
@@ -439,6 +449,7 @@ func (f *Funcs) deleteAccount(ctx context.Context, c *ispmgr.Call, a store.Accou
 		func() error { return f.removeAccountFTP(ctx, a) },
 		func() error { return f.removeAccountMail(ctx, a) },
 		func() error { return f.removeAccountZones(ctx, n) },
+		func() error { return f.removeAccountContainer(ctx, a) },
 	} {
 		if err := remove(); err != nil {
 			f.audit(ctx, c, "user.delete", n, nil, err)
