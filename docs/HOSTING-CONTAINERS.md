@@ -108,11 +108,12 @@ Changed limits apply at once (`docker update`), without a restart.
 
 ## 4. Web traffic
 
-- **PHP**: the host's Apache keeps the vhosts and `.htaccess`; a site's handler becomes
-  `proxy:unix:/var/www/<account>/.anvis/run/php<ver>.sock|fcgi://localhost`. nginx in front as
-  today. LSAPI goes away.
-- **Python / Node.js sites**: the app listens on a unix socket in `.anvis/run/` (or a port inside
-  the container); nginx proxies to it. WSGI through gunicorn, ASGI through uvicorn, Node directly.
+- **PHP**: the host's Apache keeps the vhosts and `.htaccess`; a moved account's sites get the
+  handler `container` — `proxy:unix:/var/www/<account>/data/.anvis/run/php<ver>.sock|fcgi://localhost`
+  (a `native` site: 8.3), whatever their old mode. nginx in front as today. LSAPI goes away.
+- **Python / Node.js sites**: the app (with `socket` and the site's `domain`) listens on
+  `$ANVIS_SOCKET` = `~/.anvis/run/<app>.sock`; the site's backend becomes `container_app` and nginx
+  proxies to that socket. Stopped or unlinked, the site is PHP or files again. WSGI through gunicorn, ASGI through uvicorn, Node directly.
   The panel offers a start command, the version, environment variables, a restart button and the
   app's log.
 - **Apps without a site** (Telegram bots, workers, queues): the same, without a vhost.
