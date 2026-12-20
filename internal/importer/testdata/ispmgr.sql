@@ -56,3 +56,14 @@ INSERT INTO db_assign VALUES (1, 'uxsaaa1_wp', 2, 1), (2, 'uxsaaa_shop', 3, 2);
 INSERT INTO db_users_password VALUES (1, 'uxsaaa1_wp', 'ENC', 1), (2, 'uxsaaa_admin', 'ENC', 1), (3, 'stray', 'ENC', 1);
 INSERT INTO ftp_users VALUES (1, 'uxsaaa1_ftp', 2, '/var/www/uxsaaa1/data', 'on', 'HASH');
 INSERT INTO domain VALUES (1, 'a.uz', 2, 'master');
+-- Python and Node.js sites (b.uz runs its own server on a socket; a.uz a Node.js app, and an
+-- old CGI-mode Python row that stays a CGI site)
+CREATE TABLE python (id INTEGER, site_id INTEGER, version TEXT, work_mode INTEGER, server_path TEXT, server_args TEXT,
+  listen_type INTEGER, listen TEXT, status INTEGER);
+INSERT INTO python VALUES (1, 11, '3.12', 1, 'server.py', '--workers 2', 0, 'unix:/var/www/uxsaaa/data/python/0.sock', 1),
+  (2, 10, '3.11', 0, 'cgi.py', '', 0, '', 1);
+CREATE TABLE nodejs (id INTEGER, site_id INTEGER, version TEXT, server_path TEXT, listen_type INTEGER, listen TEXT,
+  status INTEGER, start_command_type INTEGER, start_command TEXT, custom_start_command TEXT, run_before_start TEXT,
+  before_start_command_type INTEGER, before_start_command TEXT, app_env TEXT);
+INSERT INTO nodejs VALUES (1, 10, '20.11.1', 'app.js', 0, 'unix:/var/www/uxsaaa1/data/nodejs/0.sock', 1, 0, 'npm start', '',
+  'on', 0, 'npm run build', '{"NODE_ENV": "production", "bad key": "x", "API_URL": "https://a.uz/api"}');

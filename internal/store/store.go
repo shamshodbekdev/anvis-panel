@@ -265,6 +265,7 @@ type Snapshot struct {
 	FTPUsers     []FTPUser
 	DNSDomains   []DNSDomain
 	CronJobs     []CronJob
+	Apps         []App  // Python and Node.js sites of the previous panel, as apps
 	Source       string // where it came from, e.g. "ispmanager"
 }
 
@@ -275,14 +276,14 @@ func (sn *Snapshot) Counts() map[string]int {
 		"certificates": len(sn.Certificates), "mail_domains": len(sn.MailDomains),
 		"mailboxes": len(sn.Mailboxes), "databases": len(sn.Databases), "db_users": len(sn.DBUsers),
 		"db_grants": len(sn.DBGrants), "ftp_users": len(sn.FTPUsers), "dns_domains": len(sn.DNSDomains),
-		"cron_jobs": len(sn.CronJobs),
+		"cron_jobs": len(sn.CronJobs), "apps": len(sn.Apps),
 	}
 }
 
 // hosting tables a snapshot replaces (staff and audit log are the panel's own)
 var snapshotTables = []string{
 	"site_aliases", "sites", "certificates", "mailboxes", "mail_domains",
-	"db_grants", "databases", "db_users", "ftp_users", "dns_domains", "cron_jobs", "accounts", "presets",
+	"db_grants", "databases", "db_users", "ftp_users", "dns_domains", "cron_jobs", "apps", "accounts", "presets",
 }
 
 // ReplaceSnapshot replaces the whole hosting state in one transaction: readers see
@@ -360,6 +361,11 @@ func (s *Store) ReplaceSnapshot(ctx context.Context, sn *Snapshot) error {
 	for _, j := range sn.CronJobs {
 		exec(`INSERT INTO cron_jobs(account, schedule, command, description, active) VALUES (?,?,?,?,?)`,
 			j.Account, j.Schedule, j.Command, j.Description, b2i(j.Active))
+	}
+	for _, a := range sn.Apps {
+		exec(`INSERT INTO apps(account, name, runtime, version, command, dir, env, domain, socket, active)
+			VALUES (?,?,?,?,?,?,?,?,?,?)`, a.Account, a.Name, a.Runtime, a.Version, a.Command, a.Dir, a.Env, a.Domain,
+			b2i(a.Socket), b2i(a.Active))
 	}
 	exec(`INSERT INTO meta(key, value) VALUES ('imported_at', ?), ('imported_from', ?)
 		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, now(), sn.Source)

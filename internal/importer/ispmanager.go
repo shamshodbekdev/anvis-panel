@@ -190,6 +190,8 @@ func FromISPmanager(ctx context.Context, db *sql.DB, quotas map[int]Quota) (*sto
 		}
 	})
 
+	r.siteApps(sn, siteIdx)
+
 	// certificates: type 0 = issued by a CA, 1 = self-signed (checked against the panel's API)
 	r.each(`SELECT s.users, s.name, COALESCE(s.type, 1), COALESCE(s.info, ''), COALESCE(s.valid_after, ''),
 		COALESCE(CAST(s.letsencrypt AS CHAR), ''), COALESCE(l.processing, 'off'), COALESCE(l.verified, 'off'),

@@ -195,3 +195,77 @@ func TestParseXFSReport(t *testing.T) {
 		t.Fatal("garbage accepted")
 	}
 }
+
+// The previous panel's Python and Node.js sites become apps of their accounts.
+func TestPythonAndNodeSitesBecomeApps(t *testing.T) {
+	sn, err := FromISPmanager(context.Background(), fixtureDB(t), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sn.Apps) != 2 {
+		t.Fatalf("%+v", sn.Apps)
+	}
+	py, node := sn.Apps[0], sn.Apps[1]
+	want := store.App{Account: "uxsaaa", Name: "b-uz", Runtime: "python", Version: "3.12",
+		Command: "anvis-python server.py --workers 2", Dir: "data/www/b.uz", Domain: "b.uz", Socket: true, Active: false}
+	if py != want {
+		t.Errorf("python\n got %+v\nwant %+v", py, want)
+	}
+	want = store.App{Account: "uxsaaa1", Name: "a-uz", Runtime: "node", Version: "20",
+		Command: `sh -c 'npm run build && exec npm start'`, Dir: "data/www/a.uz", Domain: "a.uz", Socket: true, Active: true,
+		Env: "API_URL=https://a.uz/api\nNODE_ENV=production"}
+	if node != want {
+		t.Errorf("node\n got %+v\nwant %+v", node, want)
+	} // stored with the snapshot, and replaced by the next one
+	ctx := context.Background()
+	st, err := store.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	for range 2 {
+		if err := st.ReplaceSnapshot(ctx, sn); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := st.Apps(ctx, "uxsaaa")
+	if err != nil || len(got) != 1 || got[0].Command != py.Command || got[0].Domain != "b.uz" {
+		t.Fatal(got, err)
+	}
+}
+
+// An older panel has no python and nodejs tables: no apps, no error.
+func TestNoAppTablesNoApps(t *testing.T) {
+	db := fixtureDB(t)
+	for _, q := range []string{"DROP TABLE python", "DROP TABLE nodejs"} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sn, err := FromISPmanager(context.Background(), db, nil)
+	if err != nil || len(sn.Apps) != 0 {
+		t.Fatal(err, sn.Apps)
+	}
+}
+
+func TestAppNames(t *testing.T) {
+	taken := map[string]bool{}
+	for site, want := range map[string]string{"Shop.Example.uz": "shop-example-uz", "xn--80a.uz": "xn--80a-uz",
+		"a-very-long-site-name-that-goes-on-and-on.example.uz": "a-very-long-site-name-that-goes-on-a"} {
+		if got := appName(site, taken); got != want {
+			t.Errorf("%s: %s, want %s", site, got, want)
+		}
+	}
+	if got := appName("shop.example.uz", taken); got != "shop-example-uz-2" {
+		t.Error(got)
+	}
+	for _, c := range [][2]string{{"/var/www/u1", "/var/www/u1/data/www/a"}, {"/var/www/u1", "/var/www/u1"}, {"/var/www/u1", "/etc"}, {"", "/x"}} {
+		got := relDir(c[0], c[1])
+		if (c[1] == "/var/www/u1/data/www/a") != (got == "data/www/a") || (got != "" && got != "data/www/a") {
+			t.Errorf("%v: %q", c, got)
+		}
+	}
+	if envLines("A=1\nbad line\n1X=2\nB=x=y") != "A=1\nB=x=y" {
+		t.Error(envLines("A=1\nbad line\n1X=2\nB=x=y"))
+	}
+}
