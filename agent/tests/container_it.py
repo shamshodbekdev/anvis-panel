@@ -2,7 +2,7 @@
 """Accounts' containers on a real Docker (container-it.sh): made as the account with the
 plan's limits, unable to see each other's files or reach each other over the network,
 changed in place, stopped and started, removed with the home kept. Never on a live server."""
-import json, os, pwd, socket, subprocess, sys, time
+import json, os, pwd, signal, socket, subprocess, sys, time
 
 sys.stdout.reconfigure(line_buffering=True)
 SOCK = "/run/anvis/agent.sock"
@@ -45,7 +45,8 @@ subprocess.run(["groupadd", "-r", "anvisweb"])
 subprocess.run(["useradd", "-r", "apache"])
 os.makedirs(f"{WORK}/www", exist_ok=True)
 subprocess.Popen(["/usr/sbin/anvis-agent", "--home-base", f"{WORK}/www", "--runtime-image", IMAGE,
-                  "--hosting-network", NET, "--account-state", f"{WORK}/state"], stderr=open("/tmp/agent.log", "w"))
+                  "--hosting-network", NET, "--account-state", f"{WORK}/state",
+                  "--ssh-socket", "/run/anvis/ssh.sock"], stderr=open("/tmp/agent.log", "w"))
 for _ in range(100):
     if os.path.exists(SOCK):
         break
@@ -117,9 +118,120 @@ check("the other account does not see them", '"bot"' not in ex(b, "cat /etc/anvi
 r = call("container.apps", account=a, apps=[{"name": "x", "command": "a", "cwd": "/etc"}])
 check("an app outside the home is refused", code(r) == "invalid", r)
 
+# SSH and SFTP: the host's sshd with the panel's drop-in, the password set in the panel
+subprocess.run(["ssh-keygen", "-q", "-A"], check=True)
+os.makedirs("/etc/ssh/sshd_config.d", exist_ok=True)
+with open("/etc/ssh/sshd_it_config", "w") as f:
+    f.write("Port 2222\nListenAddress 127.0.0.1\nHostKey /etc/ssh/ssh_host_ed25519_key\nPasswordAuthentication no\n"
+            "KbdInteractiveAuthentication no\nUsePAM yes\nSubsystem sftp /usr/libexec/openssh/sftp-server\n"
+            "Include /anvis-ssh.conf\n")
+# no audit capability in a test container: the login uid cannot be set
+subprocess.run(["sed", "-i", "s/^session\\s*required\\s*pam_loginuid.so/session optional pam_loginuid.so/", "/etc/pam.d/sshd"])
+subprocess.run(["/usr/sbin/sshd", "-f", "/etc/ssh/sshd_it_config", "-E", "/tmp/sshd.log"], check=True)
+PW = "Ssh-it-pass-7"
+hashed = subprocess.run(["openssl", "passwd", "-6", PW], capture_output=True, text=True, check=True).stdout.strip()
+for n in (a, b):
+    call("account.set_password", name=n, password=PW)
+with open("/tmp/askpass", "w") as f:
+    f.write(f"#!/bin/sh\necho '{PW}'\n")
+os.chmod("/tmp/askpass", 0o755)
+SSH_ENV = dict(os.environ, SSH_ASKPASS="/tmp/askpass", SSH_ASKPASS_REQUIRE="force", DISPLAY=":0")
+SSH_OPTS = ["-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "-o", "LogLevel=ERROR",
+            "-o", "PreferredAuthentications=password", "-o", "NumberOfPasswordPrompts=1"]
+
+
+def ssh(user, *cmd, tty=False, inp=None):
+    argv = ["ssh", *SSH_OPTS, "-p", "2222", *(["-tt"] if tty else []), f"{user}@127.0.0.1", *cmd]
+    return subprocess.run(argv, capture_output=True, text=True, env=SSH_ENV, input=inp, timeout=60)
+
+
+r = ssh(a, "id -u")
+check("without the SSH group: no password sign-in", r.returncode == 255, (r.returncode, r.stderr))
+r = call("ssh.access", account=a, enabled=True)
+check("ssh.access", r.get("ok"), r)
+r = ssh(a, "id -u; pwd; hostname; whoami; ls /var/www 2>/dev/null; test -e /run/anvis/agent.sock && echo AGENT; true")
+out = r.stdout.split()
+check("SSH with the password: a session as the account", r.returncode == 0 and out[:2] == [str(ua.pw_uid), f"{WORK}/www/{a}/data"], (r.returncode, r.stdout, r.stderr))
+check("  in its own container", len(out) > 3 and out[2] == inspect(f"anvis-{a}")["Config"]["Hostname"], out)
+check("  known there by its name", len(out) > 3 and out[3] == a, out)
+check("  nothing of the host or the other account", f"{b}" not in r.stdout and "AGENT" not in r.stdout, r.stdout)
+r = ssh(a, "exit 7")
+check("the command's exit status comes back", r.returncode == 7, r.returncode)
+r = ssh(a, tty=True, inp="tty; stty size >/dev/null; echo TTY-$((6*7))\nexit 3\n")
+check("an interactive terminal", r.returncode == 3 and "/dev/pts/" in r.stdout and "TTY-42" in r.stdout, (r.returncode, r.stdout[-300:], r.stderr))
+
+
+def pty_session():
+    """ssh on a real terminal: the window size it starts with, and a resize, reach the shell."""
+    import fcntl, pty, select, struct, termios
+    pid, fd = pty.fork()
+    if pid == 0:
+        os.execvpe("ssh", ["ssh", *SSH_OPTS, "-p", "2222", "-t", f"{a}@127.0.0.1"], SSH_ENV)
+    size = lambda rows, cols: fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+    size(30, 90)
+    seen = b""
+
+    def until(word, secs=30):
+        nonlocal seen
+        end = time.time() + secs
+        while time.time() < end and word not in seen:
+            if select.select([fd], [], [], 0.5)[0]:
+                try:
+                    seen += os.read(fd, 4096)
+                except OSError:
+                    break
+        return word in seen
+
+    os.write(fd, b"echo SIZE-$(stty size | tr ' ' x)-END\n")
+    first = until(b"SIZE-30x90-END")
+    size(41, 123)
+    os.kill(pid, signal.SIGWINCH)
+    # the new size travels ssh → sshd → ssh-enter → agent → docker: ask until it has arrived
+    second = False
+    for _ in range(60):
+        os.write(fd, b"echo SIZE-$(stty size | tr ' ' x)-END\n")
+        if until(b"SIZE-41x123-END", 1):
+            second = True
+            break
+    os.write(fd, b"exit\n")
+    until(b"\x00", 5)
+    os.waitpid(pid, 0)
+    return first, second, seen.decode(errors="replace")[-400:]
+
+
+first, second, seen = pty_session()
+check("a terminal of the client's size", first, seen)
+check("  that follows a resized window", second, seen)
+with open("/tmp/up.txt", "w") as f:
+    f.write("over sftp\n")
+# (sftp -b would turn on BatchMode, which allows no password: commands come on stdin)
+r = subprocess.run(["sftp", *SSH_OPTS, "-P", "2222", f"{a}@127.0.0.1"], input="put /tmp/up.txt sftp.txt\nls\n",
+                   capture_output=True, text=True, env=SSH_ENV, timeout=60)
+st = os.stat(f"{WORK}/www/{a}/data/sftp.txt") if os.path.exists(f"{WORK}/www/{a}/data/sftp.txt") else None
+check("SFTP into the home, files the account's", r.returncode == 0 and st is not None and st.st_uid == ua.pw_uid, (r.returncode, r.stderr))
+r = subprocess.run(["rsync", "-a", "-e", "ssh " + " ".join(SSH_OPTS) + " -p 2222", "/tmp/up.txt", f"{a}@127.0.0.1:rsync.txt"],
+                   capture_output=True, text=True, env=SSH_ENV, timeout=60)
+check("rsync", r.returncode == 0 and os.path.exists(f"{WORK}/www/{a}/data/rsync.txt"), r.stderr)
+r = subprocess.run(["ssh", *SSH_OPTS, "-p", "2222", "-o", "ExitOnForwardFailure=yes", "-W", "127.0.0.1:22", f"{a}@127.0.0.1"],
+                   capture_output=True, text=True, env=SSH_ENV, timeout=60, input="")
+check("no port forwarding", r.returncode != 0, r.returncode)
+# a plain user of the host in the group gets no session
+subprocess.run(["useradd", "-m", "-G", "anvis-ssh", "plainuser"], check=True)
+subprocess.run(["chpasswd", "-e"], input=f"plainuser:{hashed}\n", text=True, check=True)
+r = ssh("plainuser", "id")
+check("a host user who is no hosting account is refused", r.returncode == 1 and "not a hosting account" in r.stderr, (r.returncode, r.stderr))
+call("container.ensure", account=a, limits=lim, suspended=True)
+r = ssh(a, "id")
+check("a suspended account gets no session", r.returncode == 1 and "not running" in r.stderr, (r.returncode, r.stderr))
+call("container.ensure", account=a, limits=lim)
+call("ssh.access", account=a, enabled=False)
+r = ssh(a, "id")
+check("access taken away", r.returncode == 255, r.returncode)
+
 for n in (a, b):
     check(f"removed {n}", call("container.remove", account=n)["result"]["removed"] is True)
 check("the home stays", os.path.exists(f"{WORK}/www/{a}/data/made"))
-print(open("/tmp/agent.log").read()[-2000:] if failed else "", end="")
+print(open("/tmp/agent.log").read()[-1500:] if failed else "", end="")
+print(open("/tmp/sshd.log").read()[-2500:] if failed and os.path.exists("/tmp/sshd.log") else "", end="")
 print(f"OK: {failed} failure(s)")
 sys.exit(1 if failed else 0)
