@@ -159,3 +159,16 @@ func TestDBLimitsAndWatchdogFields(t *testing.T) {
 		t.Fatal(w)
 	}
 }
+
+// web.traffic's answer as agent/src/web/traffic.rs gives it.
+func TestWebTrafficAnswer(t *testing.T) {
+	f := startFake(t, func(op string, _ map[string]any) (any, *Error) {
+		return map[string]any{"hosts": map[string]any{"a.uz": 2110}, "lines": 3, "skipped": 1, "pending": true}, nil
+	})
+	c := &Client{Socket: f.path}
+	defer c.Close()
+	tr, err := c.WebTraffic(context.Background())
+	if err != nil || tr.Hosts["a.uz"] != 2110 || tr.Lines != 3 || tr.Skipped != 1 || !tr.Pending {
+		t.Fatal(tr, err)
+	}
+}

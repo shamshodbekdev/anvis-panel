@@ -440,3 +440,19 @@ func (c *Client) InstallPanelCert(ctx context.Context, cert, chain, key []byte) 
 	err := c.Call(ctx, "panel.cert.install", map[string]any{"cert": string(cert), "chain": string(chain), "key": string(key)}, &out)
 	return out.Changed, err
 }
+
+// Traffic is web.traffic's answer: bytes (request plus response) per server name, logged
+// before the previous call.
+type Traffic struct {
+	Hosts   map[string]int64 `json:"hosts"`
+	Lines   int64            `json:"lines"`
+	Skipped int64            `json:"skipped"`
+	Pending bool             `json:"pending"`
+}
+
+// WebTraffic collects the sites' traffic from nginx's traffic log.
+func (c *Client) WebTraffic(ctx context.Context) (Traffic, error) {
+	var out Traffic
+	err := c.Call(ctx, "web.traffic", map[string]any{}, &out)
+	return out, err
+}
