@@ -417,3 +417,26 @@ func (c *Client) DBWatchdog(ctx context.Context, maxSeconds int) ([]Stopped, err
 	err := c.Call(ctx, "db.watchdog", map[string]any{"max_seconds": maxSeconds}, &out)
 	return out.Stopped, err
 }
+
+// PanelCert is the panel's own certificate as the node has it.
+type PanelCert struct {
+	Present bool     `json:"present"`
+	Due     bool     `json:"due"` // ends within the days asked about
+	Names   []string `json:"names"`
+}
+
+// PanelCertInfo: is the panel's certificate there, and does it end within withinDays?
+func (c *Client) PanelCertInfo(ctx context.Context, withinDays int) (PanelCert, error) {
+	var out PanelCert
+	err := c.Call(ctx, "panel.cert.info", map[string]any{"within_days": withinDays}, &out)
+	return out, err
+}
+
+// InstallPanelCert puts a new certificate for the panel in place (nginx reloaded).
+func (c *Client) InstallPanelCert(ctx context.Context, cert, chain, key []byte) (bool, error) {
+	var out struct {
+		Changed bool `json:"changed"`
+	}
+	err := c.Call(ctx, "panel.cert.install", map[string]any{"cert": string(cert), "chain": string(chain), "key": string(key)}, &out)
+	return out.Changed, err
+}
