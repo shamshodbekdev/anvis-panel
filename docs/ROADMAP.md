@@ -30,7 +30,7 @@ installs on any server, not only xosting.net.
 |---|---|
 | Day 3 ✅ | Platform-specific functions moved behind an extension (`internal/ext/xosting`); core has no company-specific names; servers without disk quotas supported (`ANVIS_QUOTA_MOUNT=off`) |
 | Day 4 ✅ | `deploy/install.sh`: system checks, signed release, stack (nginx, Apache, PHP-FPM, MariaDB/MySQL, fail2ban), units, panel site, first administrator; tested on a fresh Rocky Linux 9 container in CI (`install-it`). Mail/DNS/FTP servers and Ubuntu/Debian next |
-| Day 5 | Load-test tool + benchmarks; first published numbers ([SCALING.md](SCALING.md)) |
+| Day 5 ✅ | Load-test tool (`cmd/anvis-loadtest`) + benchmarks; first published numbers ([SCALING.md](SCALING.md) §4: 1 200–1 600 req/s on 2 CPUs, 1 000 clients without errors) |
 | Day 8 ✅ | Setup wizard in the UI (admin, TOTP, server name, name servers, first plan) |
 | Day 9 ✅ | `anvisctl update/backup/restore`; signed releases built by CI |
 | After cut-over | PostgreSQL driver + replicas, multi-node agent over mTLS, Ubuntu/Debian support |

@@ -211,7 +211,7 @@ Differences that remain, none read by the clients:
 | `user.edit` + `sok=ok`, no `elid` | creates the account: system user through `anvis-agent`, quota from `limit_quota` (and `limit_inodes`), record last — a failed step leaves no record and a retry converges. `exists/user` "User with 'x' already exists", `missed/preset` "Template with  'x' does not exist ", `value/name` |
 | `user.edit` + `sok=ok` + `elid` | `passwd` changes the password (`confirm` is not checked, as in the live API); `preset` takes all of the preset's limits, `limit_*` fields override them; shell and quota follow the limits |
 | `user.suspend` / `user.resume` | locks/unlocks the password (it survives a suspension) and stops the account's processes; repeated calls succeed; group `elid=a, b` is all or nothing; unknown → `missed/elid` |
-| `user.delete` | removes user, home tree and quota; a missing account answers `ok`. An account that still owns sites, mail, databases or zones is refused until those milestones remove them too |
+| `user.delete` | removes the account with everything it has: its sites (vhosts, certificates), cron jobs, MySQL and PostgreSQL databases and users, FTP users, mail domains and boxes, DNS zones and its container with apps and Redis; then the system user, home tree and quota, the record and its sessions. A missing account answers `ok`; a step that fails stops there and a retry carries on |
 | `xosting.apply_limits` (extension) | file-count limit from the plan table, the reseller per-GB rule, or the account's own `limit_inodes`; `clear=yes` removes it |
 
 ### Site write functions (milestone 4), recorded from the live panel
