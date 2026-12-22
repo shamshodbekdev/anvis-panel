@@ -139,6 +139,8 @@ EQUIVALENT = [
     ("apache", r"Deny from all", "Require all denied", "Apache 2.4 syntax, same meaning"),
     ("apache-disabled", r"\tIncludeOptional \S+/users-resources/[^/]+/\*\.conf\n", "",
      "suspended sites skip the per-account include (empty files today)"),
+    ("nginx-disabled", r"(?m)^[ \t]*index [^;\n]*;\n", "",
+     "a disabled site denies every request: its index files do not matter"),
 ]
 
 
@@ -235,7 +237,10 @@ def main():
                     problems.append(f"{kind}: has a file now, AnvisPanel renders none")
                 continue
             if not os.path.exists(path):
-                problems.append(f"{kind}: no current file")
+                # the previous panel removes a disabled site's Apache host; nginx serves the
+                # disabled page without it, and AnvisPanel's host denies every request too
+                if not (kind == "apache" and not spec["active"]):
+                    problems.append(f"{kind}: no current file")
                 continue
             cur = open(path).read()
             for k, pat, rep, _ in EQUIVALENT:
@@ -267,6 +272,7 @@ def main():
     print(f"\nsites identical in meaning: {same}, different: {differ}, skipped: {len(data.get('skipped', {}))}")
     print("deliberate differences applied:", "; ".join(w for *_, w in EQUIVALENT),
           "; users-resources include and ssl_dhparam on every block; HSTS kept on disabled sites;"
+          " a disabled site's Apache host the previous panel removed;"
           " the previous panel's per-site rate limit file becomes a node zone of the same rate")
     sys.exit(0 if differ == 0 and not data.get("skipped") else 1)
 
