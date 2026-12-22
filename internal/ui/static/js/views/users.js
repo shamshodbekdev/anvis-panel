@@ -136,6 +136,7 @@ async function render(el, ctx) {
       { label: "Tarif", text: (r) => (val(r.preset) === CUSTOM ? "Maxsus" : val(r.preset)) },
       ...(session.admin() ? [{ label: "Reseller", key: "owner", hideSmall: true }] : []),
       { label: "Disk", text: (r) => val(r.quota_used), cell: disk, hideSmall: true },
+      { label: "Trafik (oy)", text: (r) => val(r.traff_used), cell: (r) => mib(+val(r.traff_used) || 0), hideSmall: true },
     ],
     actions: [
       { label: "Yangi", icon: "plus", primary: true, run: () => createUser(presets, redraw) },

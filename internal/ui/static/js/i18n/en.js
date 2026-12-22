@@ -76,6 +76,7 @@ export default {
   "Darhol vaqtinchalik sertifikat bilan; keyin Let's Encrypt'dan bepul sertifikat oling.": "At once with a temporary certificate; then get a free one from Let's Encrypt.",
   "Davom ettirish": "Continue",
   "Disk": "Disk",
+  "Trafik (oy)": "Traffic (month)",
   "Disk (jami)": "Disk (total)",
   "Disk (MB)": "Disk (MB)",
   "Disk tezligi": "Disk speed",
