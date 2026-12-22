@@ -126,9 +126,13 @@ func (f *Funcs) changeCron(ctx context.Context, acc store.Account, j store.CronJ
 
 func cronRow(j store.CronJob) ispmgr.Elem {
 	id := strconv.FormatInt(j.ID, 10)
+	dkey := j.Description // the list's display name: the description, else the command (as the live panel)
+	if dkey == "" {
+		dkey = j.Command
+	}
 	return ispmgr.Elem{
 		{Key: "active", Val: onOff(j.Active)}, {Key: "command", Val: s(j.Command)},
-		{Key: "description", Val: s(j.Description)}, {Key: "dkey", Val: s(j.Description)},
+		{Key: "description", Val: s(j.Description)}, {Key: "dkey", Val: s(dkey)},
 		{Key: "interval", Val: s(j.Schedule)}, {Key: "key", Val: s(id)},
 		{Key: "schedule_type", Val: ispmgr.L("expert", "type_expert")},
 	}

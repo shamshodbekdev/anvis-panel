@@ -61,6 +61,9 @@ func TestCronAsTheMobilePanelCallsIt(t *testing.T) {
 		text(t, row["active"]) != "on" || text(t, row["description"]) != "site true" {
 		t.Fatalf("%v", row)
 	}
+	if text(t, row["dkey"]) != "site true" {
+		t.Fatalf("dkey %q: the description", text(t, row["dkey"]))
+	}
 	key := text(t, row["key"])
 
 	// cronUpdate: active false / true
@@ -245,5 +248,17 @@ func TestCronGoesWithTheAccount(t *testing.T) {
 	}
 	if !e.agent.called("cron.remove uxs2") {
 		t.Error("cron.remove not called")
+	}
+}
+
+// The list's dkey is the description, else the command, as the live panel shows a job.
+func TestCronRowDisplayKey(t *testing.T) {
+	for _, c := range []struct{ desc, want string }{{"nightly", "nightly"}, {"", "php -f q.php"}} {
+		r := cronRow(store.CronJob{ID: 1, Schedule: "* * * * *", Command: "php -f q.php", Description: c.desc})
+		for _, f := range r {
+			if f.Key == "dkey" && f.Val != s(c.want) {
+				t.Errorf("description %q: dkey %v, want %q", c.desc, f.Val, c.want)
+			}
+		}
 	}
 }
