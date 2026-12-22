@@ -5,6 +5,9 @@
 set -uo pipefail
 fail=0
 ok() { if eval "$2" >/tmp/out 2>&1; then echo "PASS $1"; else echo "FAIL $1: $(head -c 300 /tmp/out)"; fail=1; fi; }
+# waits for a condition instead of a fixed time (a loaded machine is slower, not wrong)
+# shellcheck disable=SC2329 # called from the strings ok() runs
+up() { for _ in $(seq 120); do eval "$1" >/dev/null 2>&1 && return 0; sleep 0.5; done; return 1; }
 cd "$HOME" || exit 1
 
 ok "runs as the account" '[ "$(id -u)" = 4242 ]'
@@ -20,7 +23,7 @@ for v in 7.4 8.0 8.1 8.2 8.3 8.4 8.5; do
   ok "PHP $v" '[ "$(/opt/remi/php${v/./}/root/usr/bin/php -r "echo PHP_MAJOR_VERSION.\".\".PHP_MINOR_VERSION;")" = "'$v'" ]'
 done
 ok "PHP has mysqli, pdo_pgsql, gd, intl, redis, imagick, zip, opcache" \
-  'for m in mysqli pdo_pgsql gd intl redis imagick zip "Zend OPcache"; do /opt/remi/php83/root/usr/bin/php -m | grep -qx "$m" || exit 1; done'
+  'mods=$(/opt/remi/php83/root/usr/bin/php -m) && for m in mysqli pdo_pgsql gd intl redis imagick zip "Zend OPcache"; do grep -qx "$m" <<< "$mods" || exit 1; done'
 
 # PHP-FPM as the account, its socket in the home, answering a FastCGI request
 mkdir -p "$HOME/.anvis/run" "$HOME/www"
@@ -35,7 +38,7 @@ listen = $HOME/.anvis/run/php83.sock
 pm = ondemand
 pm.max_children = 4
 CONF
-ok "PHP-FPM starts as the account" '/opt/remi/php83/root/usr/sbin/php-fpm -y "$HOME/.anvis/php83-fpm.conf" && sleep 1 && [ -S "$HOME/.anvis/run/php83.sock" ]'
+ok "PHP-FPM starts as the account" '/opt/remi/php83/root/usr/sbin/php-fpm -y "$HOME/.anvis/php83-fpm.conf" && up "[ -S \"\$HOME/.anvis/run/php83.sock\" ]"'
 ok "PHP-FPM answers" 'python3 /tmp/fcgi_probe.py "$HOME/.anvis/run/php83.sock" "$HOME/www/index.php" | grep -q "fpm 8.3"'
 
 for v in 3.9 3.11 3.12 3.14; do ok "Python $v with venv" 'python'$v' -m venv /tmp/venv'$v' && /tmp/venv'$v'/bin/python -c "import ssl, sqlite3, ctypes"'; done
@@ -47,7 +50,7 @@ ok "Go builds a program" 'mkdir -p /tmp/g && printf "package main\nimport \"fmt\
 ok "Ruby, Perl" 'ruby -e "exit 0" && perl -e "exit 0"'
 ok "composer, wp-cli, git" 'composer --version && /opt/remi/php83/root/usr/bin/php /usr/local/bin/wp --version && git --version'
 ok "a C extension builds (gcc)" 'echo "int main(){return 0;}" > /tmp/c.c && gcc -o /tmp/c /tmp/c.c && /tmp/c'
-ok "Redis on a socket in the home" 'redis-server --port 0 --unixsocket "$HOME/.anvis/run/redis.sock" --daemonize yes --dir /tmp --maxmemory 32mb && sleep 1 && redis-cli -s "$HOME/.anvis/run/redis.sock" ping | grep -q PONG'
+ok "Redis on a socket in the home" 'redis-server --port 0 --unixsocket "$HOME/.anvis/run/redis.sock" --daemonize yes --dir /tmp --maxmemory 32mb && up "[ \"\$(redis-cli -s \"\$HOME/.anvis/run/redis.sock\" ping)\" = PONG ]"'
 ok "SQLite" 'sqlite3 /tmp/t.db "create table t(x); insert into t values(1); select x from t;" | grep -qx 1'
 ok "anvis-use php 8.1 in a login shell" 'anvis-use php 8.1 && bash -lc "php -r \"echo PHP_VERSION;\"" | grep -q "^8\.1\."'
 ok "anvis-use python 3.11" 'anvis-use python 3.11 && bash -lc "python3 --version" | grep -q "3\.11"'
