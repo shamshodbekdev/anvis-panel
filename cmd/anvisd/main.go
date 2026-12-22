@@ -61,6 +61,8 @@ type config struct {
 	nameServers []string
 	// AnvisGuard's usage sampler (observe mode); ANVIS_GUARD=off stops it
 	guard bool
+	// the sites' traffic, from nginx's traffic log every 5 minutes; ANVIS_TRAFFIC=off stops it
+	traffic bool
 	// the MySQL watchdog: accounts' statements running longer are stopped (0: off)
 	mysqlQueryLimit int
 	// xosting.net extension: enabled when plansFile is set
@@ -97,6 +99,7 @@ func loadConfig() (config, error) {
 		acmeEmail:   os.Getenv("ANVIS_ACME_EMAIL"), acmeInsecure: os.Getenv("ANVIS_ACME_INSECURE") == "1",
 		acmeNoProbe: os.Getenv("ANVIS_ACME_PROBE") == "off", pmaURL: os.Getenv("ANVIS_PHPMYADMIN_URL"),
 		spool: env("ANVIS_SPOOL", "/var/lib/anvis/spool"), guard: os.Getenv("ANVIS_GUARD") != "off",
+		traffic:      os.Getenv("ANVIS_TRAFFIC") != "off",
 		xostingPlans: os.Getenv("ANVIS_XOSTING_PLANS"), xostingResellers: os.Getenv("ANVIS_XOSTING_RESELLERS")}
 	if v := os.Getenv("ANVIS_MYSQL_QUERY_LIMIT"); v != "" && v != "off" && v != "0" {
 		n, err := strconv.Atoi(v)
@@ -351,6 +354,32 @@ func mysqlWatchdog(f *ispfuncs.Funcs, limit int, log *slog.Logger) func(context.
 	}
 }
 
+// trafficCollector adds the sites' traffic to their accounts every 5 minutes.
+func trafficCollector(f *ispfuncs.Funcs, log *slog.Logger) func(context.Context) {
+	return func(ctx context.Context) {
+		t := time.NewTicker(5 * time.Minute)
+		defer t.Stop()
+		warned := map[string]bool{}
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+			}
+			unknown, err := f.CollectTraffic(ctx)
+			if err != nil {
+				log.Warn("traffic", "err", err)
+			}
+			for _, n := range unknown {
+				if !warned[n] && len(warned) < 1000 {
+					warned[n] = true
+					log.Info("traffic of a name that is no site", "name", n)
+				}
+			}
+		}
+	}
+}
+
 // options turns the configuration into mux options (the agent client, extensions) and
 // the background work to run with the server.
 func (c config) options(st *store.Store) ([]muxOption, []func(context.Context), func(), error) {
@@ -365,6 +394,10 @@ func (c config) options(st *store.Store) ([]muxOption, []func(context.Context), 
 		if c.mysqlQueryLimit > 0 {
 			f := &ispfuncs.Funcs{Store: st, Agent: cl}
 			background = append(background, mysqlWatchdog(f, c.mysqlQueryLimit, slog.Default().With("component", "mysql-watchdog")))
+		}
+		if c.traffic {
+			f := &ispfuncs.Funcs{Store: st, Agent: cl}
+			background = append(background, trafficCollector(f, slog.Default().With("component", "traffic")))
 		}
 		if c.guard {
 			// AnvisGuard, observe mode: a sample of every account a minute
