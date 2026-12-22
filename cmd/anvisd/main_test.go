@@ -49,6 +49,23 @@ func TestBadLogLevel(t *testing.T) {
 	}
 }
 
+func TestMySQLQueryLimit(t *testing.T) {
+	t.Setenv("ANVIS_LISTEN", "127.0.0.1:1600")
+	for v, want := range map[string]int{"": 0, "off": 0, "0": 0, "300": 300, "10": 10} {
+		t.Setenv("ANVIS_MYSQL_QUERY_LIMIT", v)
+		c, err := loadConfig()
+		if err != nil || c.mysqlQueryLimit != want {
+			t.Errorf("%q: %d %v", v, c.mysqlQueryLimit, err)
+		}
+	}
+	for _, v := range []string{"5", "99999", "5m", "-1"} {
+		t.Setenv("ANVIS_MYSQL_QUERY_LIMIT", v)
+		if _, err := loadConfig(); err == nil {
+			t.Errorf("%q accepted", v)
+		}
+	}
+}
+
 func testMux() http.Handler {
 	st, err := store.Open(context.Background(), ":memory:")
 	if err != nil {

@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -60,6 +61,8 @@ type config struct {
 	nameServers []string
 	// AnvisGuard's usage sampler (observe mode); ANVIS_GUARD=off stops it
 	guard bool
+	// the MySQL watchdog: accounts' statements running longer are stopped (0: off)
+	mysqlQueryLimit int
 	// xosting.net extension: enabled when plansFile is set
 	xostingPlans, xostingResellers string
 }
@@ -95,6 +98,13 @@ func loadConfig() (config, error) {
 		acmeNoProbe: os.Getenv("ANVIS_ACME_PROBE") == "off", pmaURL: os.Getenv("ANVIS_PHPMYADMIN_URL"),
 		spool: env("ANVIS_SPOOL", "/var/lib/anvis/spool"), guard: os.Getenv("ANVIS_GUARD") != "off",
 		xostingPlans: os.Getenv("ANVIS_XOSTING_PLANS"), xostingResellers: os.Getenv("ANVIS_XOSTING_RESELLERS")}
+	if v := os.Getenv("ANVIS_MYSQL_QUERY_LIMIT"); v != "" && v != "off" && v != "0" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 10 || n > 86400 {
+			return c, fmt.Errorf("ANVIS_MYSQL_QUERY_LIMIT: %q must be seconds, 10-86400 (or off)", v)
+		}
+		c.mysqlQueryLimit = n
+	}
 	if c.siteIP != "" && net.ParseIP(c.siteIP) == nil {
 		return c, fmt.Errorf("ANVIS_SITE_IP: %q is not an IP address", c.siteIP)
 	}
@@ -318,6 +328,29 @@ func sweepDBSessions(cl *agent.Client, log *slog.Logger) func(context.Context) {
 	}
 }
 
+// mysqlWatchdog stops the accounts' MySQL statements that run longer than limit seconds,
+// checking every 15 seconds (so a statement is stopped at most 15 s late).
+func mysqlWatchdog(f *ispfuncs.Funcs, limit int, log *slog.Logger) func(context.Context) {
+	return func(ctx context.Context) {
+		t := time.NewTicker(15 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+			}
+			stopped, err := f.MySQLWatchdog(ctx, limit)
+			if err != nil {
+				log.Warn("MySQL watchdog", "err", err)
+			}
+			for _, s := range stopped {
+				log.Info("long MySQL statement stopped", "account", s.Account, "user", s.User, "seconds", s.Seconds)
+			}
+		}
+	}
+}
+
 // options turns the configuration into mux options (the agent client, extensions) and
 // the background work to run with the server.
 func (c config) options(st *store.Store) ([]muxOption, []func(context.Context), func(), error) {
@@ -329,6 +362,10 @@ func (c config) options(st *store.Store) ([]muxOption, []func(context.Context), 
 		opts = append(opts, withAgent(cl, c.quotaMount, c.rehash))
 		cleanup = cl.Close
 		background = append(background, sweepDBSessions(cl, slog.Default().With("component", "dbadmin")))
+		if c.mysqlQueryLimit > 0 {
+			f := &ispfuncs.Funcs{Store: st, Agent: cl}
+			background = append(background, mysqlWatchdog(f, c.mysqlQueryLimit, slog.Default().With("component", "mysql-watchdog")))
+		}
 		if c.guard {
 			// AnvisGuard, observe mode: a sample of every account a minute
 			s := &guard.Sampler{Store: st, Agent: cl, Log: slog.Default().With("component", "anvisguard")}
