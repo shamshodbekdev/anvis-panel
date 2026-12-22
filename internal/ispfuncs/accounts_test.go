@@ -35,11 +35,12 @@ type fakeAgent struct {
 	ftp      map[string]agent.FTPUser
 	crontabs map[string]fakeCrontab // account -> its crontab
 	files    map[string]map[string]*fakeFile
-	spool    string              // the panel's spool directory
-	dbs      map[string]string   // database -> account
-	dbUsers  map[string][]string // user -> granted databases
-	dbHosts  map[string]string   // user -> "localhost" | "dsbl_localhost"
-	pg       *fakePG             // PostgreSQL (pg_test.go)
+	spool    string                    // the panel's spool directory
+	dbs      map[string]string         // database -> account
+	dbUsers  map[string][]string       // user -> granted databases
+	dbHosts  map[string]string         // user -> "localhost" | "dsbl_localhost"
+	pg       *fakePG                   // PostgreSQL (pg_test.go)
+	dbLimits map[string]agent.DBLimits // MySQL limits per account (dblimits_test.go)
 	users    map[string]*fakeUser
 	zones    map[string][]agent.DNSRecord // PowerDNS: zone -> records
 	nextRec  uint64

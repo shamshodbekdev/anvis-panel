@@ -310,9 +310,12 @@ func (f *Funcs) userUpdate(ctx context.Context, c *ispmgr.Call) (doc *ispmgr.Doc
 		if err != nil {
 			return nil, err
 		}
-		// a moved account's container takes the plan's new limits at once
+		// a moved account's container and its MySQL users take the plan's new limits at once
 		if acc, err := f.Store.Account(ctx, name); err == nil {
 			if _, err := f.syncContainer(ctx, acc); err != nil {
+				return nil, agentError(err, "elid", name)
+			}
+			if err := f.applyDBLimits(ctx, acc, true); err != nil {
 				return nil, agentError(err, "elid", name)
 			}
 		}

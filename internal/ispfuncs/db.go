@@ -54,6 +54,48 @@ type dbServerOps interface {
 	maxUser() int
 }
 
+// DBLimitsAgent puts the plan's limits on an account's MySQL users (agent db.limits).
+type DBLimitsAgent interface {
+	SetDBLimits(ctx context.Context, account string, l agent.DBLimits) error
+}
+
+// dbLimitsOf: the plan's MySQL limits (an empty or invalid value: none).
+func dbLimitsOf(acc store.Account) agent.DBLimits {
+	n := func(k string) int {
+		v, err := strconv.Atoi(acc.Limits[k])
+		if err != nil || v < 0 {
+			return 0
+		}
+		return v
+	}
+	return agent.DBLimits{MaxUserConnections: min(n("limit_mysql_maxuserconn"), 10000),
+		MaxQueriesPerHour: min(n("limit_mysql_query"), 100_000_000), MaxUpdatesPerHour: min(n("limit_mysql_update"), 100_000_000),
+		MaxConnectionsPerHour: min(n("limit_mysql_maxconn"), 100_000_000)}
+}
+
+// applyDBLimits puts the account's plan limits on its MySQL users; with force also when the
+// plan has none (so limits a previous plan had are lifted).
+func (f *Funcs) applyDBLimits(ctx context.Context, acc store.Account, force bool) error {
+	la, ok := f.Agent.(DBLimitsAgent)
+	if !ok || f.Agent == nil {
+		return nil
+	}
+	l := dbLimitsOf(acc)
+	if !force && l == (agent.DBLimits{}) {
+		return nil
+	}
+	users, err := f.Store.DBUsers(ctx, acc.Name)
+	if err != nil {
+		return err
+	}
+	for _, u := range users {
+		if u.Server == mysqlServer {
+			return la.SetDBLimits(ctx, acc.Name, l)
+		}
+	}
+	return nil
+}
+
 type mysqlOps struct{ a DBAgent }
 
 func (m mysqlOps) createDB(ctx context.Context, account, name, charset string) error {
@@ -63,7 +105,16 @@ func (m mysqlOps) dropDB(ctx context.Context, account, name string) error {
 	return m.a.DropDB(ctx, account, name)
 }
 func (m mysqlOps) setUser(ctx context.Context, acc store.Account, name, hash string, grant []string) error {
-	return m.a.SetDBUser(ctx, acc.Name, name, hash, grant)
+	if err := m.a.SetDBUser(ctx, acc.Name, name, hash, grant); err != nil {
+		return err
+	}
+	// a new user takes the plan's limits too
+	if la, ok := m.a.(DBLimitsAgent); ok {
+		if l := dbLimitsOf(acc); l != (agent.DBLimits{}) {
+			return la.SetDBLimits(ctx, acc.Name, l)
+		}
+	}
+	return nil
 }
 func (m mysqlOps) dropUser(ctx context.Context, account, name string, _ []string) error {
 	return dropDBUser(ctx, m.a, account, name)
@@ -548,4 +599,24 @@ func (f *Funcs) removeAccountDBs(ctx context.Context, acc store.Account) error {
 		}
 	}
 	return nil
+}
+
+// DBWatchdogAgent stops long statements of the accounts (agent db.watchdog).
+type DBWatchdogAgent interface {
+	DBWatchdog(ctx context.Context, maxSeconds int) ([]agent.Stopped, error)
+}
+
+// MySQLWatchdog stops the accounts' MySQL statements running longer than maxSeconds and
+// writes each into the audit log (as the system), so the owner sees what was stopped.
+func (f *Funcs) MySQLWatchdog(ctx context.Context, maxSeconds int) ([]agent.Stopped, error) {
+	wa, ok := f.Agent.(DBWatchdogAgent)
+	if !ok || f.Agent == nil || maxSeconds <= 0 {
+		return nil, nil
+	}
+	stopped, err := wa.DBWatchdog(ctx, maxSeconds)
+	for _, st := range stopped {
+		_ = f.Store.Audit(ctx, store.AuditEntry{Actor: "system", Action: "db.watchdog", Target: st.Account + "/" + st.User,
+			Params: map[string]string{"seconds": strconv.Itoa(st.Seconds)}})
+	}
+	return stopped, err
 }
