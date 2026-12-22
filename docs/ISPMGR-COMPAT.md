@@ -192,16 +192,24 @@ result — no errors, the same rows, only the differences in the table below and
 list's `version`, which needs the agent and the rehearsal runs without one; 34 of 35 sites
 render the same.
 
+**Rehearsal from v0.11.0, 2026-12-22.** The same result over 44 accounts and 45 sites: no
+errors, the same rows and only the differences below, with three found and closed: the jobs
+the previous panel switched off (it moves them out of the crontab into
+`/usr/local/mgr5/var/disabledcron/<account>`) were not imported; a disabled site was rendered
+with its www redirect, which the previous panel drops; and a preset without a Node.js version
+(below). 42 of 45 sites render the same before those fixes; the rest are disabled sites.
+
 Differences that remain, none read by the clients:
 
 | Where | Difference | Why it stays |
 |---|---|---|
-| `user.traff_used`, `userstat` Traffic | AnvisPanel counts no traffic yet (0) | traffic accounting from the access logs comes after the cut-over; neither client acts on it |
+| `user.traff_used`, `userstat` Traffic | counted from the switch on (agent `web.traffic`); the month before the switch is not carried over, and a rehearsal counts nothing | the previous panel's count lives in its own files |
 | `userstat` Cron jobs | the live panel reports a used count on accounts that have no jobs; AnvisPanel counts the jobs | AnvisPanel's number is the true one |
 | `scheduler` `key` | the live panel's key is the encoded schedule and command, AnvisPanel's a number | the clients pass back the key they were given; nothing stores it |
 | `db` `id`, `item`, `has_feature`, `allow_mysqlcheck`, `mysql_check_*` | not sent | the previous panel's own table checker; no client reads them |
 | `webdomain` of an application site (Python under PM2) | `handler`, `python*` not sent | display only; the site itself is rendered and served the same |
 | `user.letsencrypt_logs_view` | not sent | a page flag of the previous panel |
+| `preset.edit` `limit_nodejs_version` of a preset that stores none | the previous panel names the newest release on nodejs.org (fetched daily); AnvisPanel a fixed recent one | a form default sent back unchanged; no Node.js build is picked by it |
 | `db.size`, `quota_used`, mailbox use | measured at another moment, or not at all without the node's agent in this run | live numbers |
 
 ### Write functions (milestone 3)

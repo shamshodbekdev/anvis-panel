@@ -44,7 +44,9 @@ anvis-cutover status
    `ANVIS_REHEARSE_HOOK=deploy/cutover/rehearse-diff.sh` compares it with the old panel field
    by field (`deploy/tools/shadow-diff.py`, through `mgrctl`, read-only) and the web server
    configuration AnvisPanel would write with the files the node runs
-   (`deploy/tools/vhost-diff.py`). Both print masked shapes, never names or values.
+   (`deploy/tools/vhost-diff.py`). The field comparison prints masked shapes, never names or
+   values; the web server comparison names the sites that differ (no secrets): keep its output
+   on the server.
 
 3. `anvis-cutover preflight` until it says `all good`.
 
