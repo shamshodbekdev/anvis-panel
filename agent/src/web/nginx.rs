@@ -137,7 +137,14 @@ fn server(o: &mut Out, cfg: &WebConfig, site: &Site, tls: bool) {
         ));
     }
     let scheme = if tls { "https" } else { "http" };
-    match site.www_redirect {
+    // a disabled site answers every name with the disabled page (the previous panel drops
+    // the www redirect then, and keeps the one to HTTPS)
+    let www = if site.active {
+        &site.www_redirect
+    } else {
+        &WwwRedirect::None
+    };
+    match www {
         WwwRedirect::None => {}
         WwwRedirect::FromWww if tls || !site.https_redirect => {
             o.open(&format!("if ($host = www.{name})"));
@@ -295,6 +302,11 @@ mod tests {
         }
         // still served over TLS, still redirected
         assert!(out.contains("ssl_certificate ") && out.contains("return 301 https://"));
+        // but not between www and the bare name
+        for w in [WwwRedirect::FromWww, WwwRedirect::ToWww] {
+            s.www_redirect = w;
+            assert!(!render(&cfg(), &s).contains("if ($host = "));
+        }
     }
 
     #[test]
