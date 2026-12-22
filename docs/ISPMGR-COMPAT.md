@@ -206,6 +206,7 @@ Differences that remain, none read by the clients:
 | `user.traff_used`, `userstat` Traffic | counted from the switch on (agent `web.traffic`); the month before the switch is not carried over, and a rehearsal counts nothing | the previous panel's count lives in its own files |
 | `userstat` Cron jobs | the live panel reports a used count on accounts that have no jobs; AnvisPanel counts the jobs | AnvisPanel's number is the true one |
 | `scheduler` `key` | the live panel's key is the encoded schedule and command, AnvisPanel's a number | the clients pass back the key they were given; nothing stores it |
+| `scheduler` `schedule_type` | the live panel names a simple schedule (`every_min` "every minute", `every_week` "weekly", …) from the interval; AnvisPanel says `type_expert` for every job | a label only: `interval` is the same, and no client reads the type |
 | `db` `id`, `item`, `has_feature`, `allow_mysqlcheck`, `mysql_check_*` | not sent | the previous panel's own table checker; no client reads them |
 | `webdomain` of an application site (Python under PM2) | `handler`, `python*` not sent | display only; the site itself is rendered and served the same |
 | `user.letsencrypt_logs_view` | not sent | a page flag of the previous panel |
