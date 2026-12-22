@@ -82,6 +82,18 @@ fetch_release() { # SRC DEST: a directory, or a URL of one (…/releases/downloa
   printf '%s\n' "$f"
 }
 
+# the sites' traffic log the previous panel's nginx include writes (or nothing)
+traffic_log() {
+  awk '$1 == "access_log" && $3 ~ /^ispmgr_trafstat;?$/ {print $2; exit}' /etc/nginx/vhosts-includes/nginx-trafstat-log.conf 2>/dev/null || true
+}
+
+# agent_flag FLAG VALUE: appends the flag to ANVIS_AGENT_ARGS unless it is there
+agent_flag() {
+  grep -Eq "^ANVIS_AGENT_ARGS=(.* )?$1( |\$)" "$ETC/agent.env" && return 0
+  sed -i "s#^ANVIS_AGENT_ARGS=.*#& $1 $2#" "$ETC/agent.env"
+  say "agent.env: $1 $2 added"
+}
+
 cmd_install() {
   need_root
   local src="" key=$RELEASE_KEY
@@ -115,10 +127,15 @@ cmd_install() {
         "$(id -u anvis)" "$(id -g anvis)" "${ip:-0.0.0.0}"
       [ -f /etc/ssl/certs/dhparam4096.pem ] && printf ' --dhparam /etc/ssl/certs/dhparam4096.pem'
       # the sites' traffic log the previous panel's nginx include already writes
-      local tl; tl=$(awk '$1 == "access_log" && $3 ~ /^ispmgr_trafstat;?$/ {print $2; exit}' /etc/nginx/vhosts-includes/nginx-trafstat-log.conf 2>/dev/null || true)
+      local tl; tl=$(traffic_log)
       [ -n "$tl" ] && printf ' --traffic-log %s' "$tl"
       echo; } > "$ETC/agent.env"
     chmod 0640 "$ETC/agent.env"; chgrp anvis "$ETC/agent.env"
+  else
+    # an earlier install's file: flags added since then are appended, nothing else changes
+    local tl; tl=$(traffic_log)
+    agent_flag --ssh-socket /run/anvis/ssh.sock
+    [ -z "$tl" ] || agent_flag --traffic-log "$tl"
   fi
   if [ ! -f "$ETC/anvisd.env" ]; then
     { echo "# anvisd's settings (docs/INSTALL.md)"
