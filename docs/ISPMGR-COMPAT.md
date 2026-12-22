@@ -327,6 +327,16 @@ which proftpd checks through the system's crypt(3). Suspending removes the line.
 Suspending the account renames every database user's host to `dsbl_localhost`; resuming renames it back.
 Deleting the account drops its databases and users.
 
+**MySQL limits** (an AnvisPanel addition: the old panel left them to CloudLinux's MySQL Governor). The plan's
+`limit_mysql_maxuserconn`, `limit_mysql_query`, `limit_mysql_update` and `limit_mysql_maxconn` become MySQL's own
+`MAX_USER_CONNECTIONS`, `MAX_QUERIES_PER_HOUR`, `MAX_UPDATES_PER_HOUR` and `MAX_CONNECTIONS_PER_HOUR` on every
+user of the account (agent `db.limits`): set with a new user, and again on every `user.edit` that changes the
+plan or limits (an emptied limit goes back to 0, none). Empty values, as every live plan has today, set nothing.
+`ANVIS_MYSQL_QUERY_LIMIT=<seconds>` (10–86400; default off) starts a watchdog in anvisd: every 15 s it stops
+(`KILL QUERY`) statements of hosting accounts' users running longer, never the server's own users nor names that
+are no account's; each stop goes into the audit log as `db.watchdog` by `system`. Legacy users without the prefix
+are not watched.
+
 Some users were made by the old panel **without the account's prefix**. The node agent treats such a user as
 the account's while every privilege it has (at `localhost`/`dsbl_localhost`) is on the account's databases and
 it has no global privilege: it is suspended, released and resumed with the account and its password can change;

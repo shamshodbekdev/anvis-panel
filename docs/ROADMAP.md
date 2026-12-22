@@ -43,7 +43,7 @@ installs on any server, not only xosting.net.
 | Dec 21–23 | Firewall for the containers (no host services, no direct SMTP), fail2ban on SSH, a canary account moved on the live node (on the owner's word) |
 | Dec 25–27 | Accounts move into their containers one by one (canary first): PHP from LSAPI to FPM, apps, cron, SSH |
 | Dec 25–26 | The panel's own certificate (copied from the old panel at the switch) renewed by AnvisPanel's ACME client |
-| Dec 26–27 | Limits enforced on the containers; MySQL per-user limits and watchdog |
+| Dec 26–27 | Limits enforced on the containers. *Built 2026-12-22:* MySQL per-user limits from the plan and the long-statement watchdog (`ANVIS_MYSQL_QUERY_LIMIT`, off until the owner picks a value) |
 | maintenance window | CloudLinux → AlmaLinux 9 conversion with a full server snapshot; reboot; verification |
 
 ## Risks and how they are handled

@@ -151,7 +151,9 @@ account, a suspended account, access taken away.
 
 ## 6. Databases and caches
 
-- MySQL: per-account users as today; `MAX_USER_CONNECTIONS` from the plan.
+- MySQL: per-account users as today; the plan's limits as MySQL's own `MAX_USER_CONNECTIONS`,
+  `MAX_QUERIES_PER_HOUR` … (`db.limits`), and a watchdog for long statements (`ANVIS_MYSQL_QUERY_LIMIT`), in
+  place of CloudLinux's MySQL Governor.
 - PostgreSQL: per-account roles and databases from the panel (`db.edit` with `server=PostgreSQL`,
   agent `pg.*`): SCRAM verifiers only, `CONNECTION LIMIT` from the plan, each database closed to
   PUBLIC (and the server's own `postgres`/`template1` too), so a role reaches only the databases it
