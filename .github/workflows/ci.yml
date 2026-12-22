@@ -143,6 +143,11 @@ jobs:
         run: |
           docker run --rm -v "$PWD":/s:ro -w /s mirror.gcr.io/koalaman/shellcheck:stable -e SC2015 deploy/cutover/anvis-cutover
           deploy/cutover/cutover-it.sh
+      - name: the installer on a fresh Rocky Linux 9
+        working-directory: .
+        run: |
+          docker run --rm -v "$PWD":/s:ro -w /s mirror.gcr.io/koalaman/shellcheck:stable deploy/install.sh deploy/tools/install-it.sh
+          deploy/tools/install-it.sh
 
   runtime:
     # the image every account's container runs (docs/HOSTING-CONTAINERS.md): every language

@@ -2,7 +2,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X main.version=$(VERSION)
 GO_IMAGE := mirror.gcr.io/library/golang:1.27
 
-.PHONY: container-it firewall-it runtime-it release cutover-it update-it shadow e2e agent-dns-it ui-it qr-it ci-local agent-files-it agent-pg-it agent-cron-it agent-render-check agent-web-it agent-mail-it test build run fmt docker-test clean
+.PHONY: install-it container-it firewall-it runtime-it release cutover-it update-it shadow e2e agent-dns-it ui-it qr-it ci-local agent-files-it agent-pg-it agent-cron-it agent-render-check agent-web-it agent-mail-it test build run fmt docker-test clean
 
 test:
 	@test -z "$$(gofmt -l .)" || { echo "gofmt needed:"; gofmt -l .; exit 1; }
@@ -106,6 +106,9 @@ acme-it: ## ACME client against Pebble (Let's Encrypt's test CA), real HTTP-01 v
 release: agent-build ## a release in dist/ (VERSION=X.Y.Z; signed when ANVIS_RELEASE_KEY is set)
 	docker run --rm -v $(CURDIR):/src -w /src -e ANVIS_RELEASE_KEY -e GOFLAGS=-buildvcs=false $(GO_IMAGE) \
 	  deploy/tools/release.sh $(VERSION) dist agent/target/x86_64-unknown-linux-musl/release/anvis-agent
+
+install-it: agent-build ## deploy/install.sh on a fresh Rocky Linux 9 container, with a release signed by a throw-away key
+	deploy/tools/install-it.sh
 
 cutover-it: agent-build ## anvis-cutover: install, rehearse, switch and rollback on a stand-in of a server with the previous panel
 	deploy/cutover/cutover-it.sh

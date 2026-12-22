@@ -106,6 +106,9 @@ agent_job() {
   step "agent: cut-over and rollback"
   docker run --rm -v "$PWD":/s:ro -w /s mirror.gcr.io/koalaman/shellcheck:stable -e SC2015 deploy/cutover/anvis-cutover
   AGENT_BIN="$bin" deploy/cutover/cutover-it.sh
+  step "agent: the installer on a fresh Rocky Linux 9"
+  docker run --rm -v "$PWD":/s:ro -w /s mirror.gcr.io/koalaman/shellcheck:stable deploy/install.sh deploy/tools/install-it.sh
+  AGENT_BIN="$bin" deploy/tools/install-it.sh
 }
 
 runtime_job() {

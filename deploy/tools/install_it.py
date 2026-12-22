@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+"""deploy/install.sh in a fresh Rocky Linux 9 container (install-it.sh). Never on a live server."""
+import json, os, re, shutil, ssl, subprocess, sys, urllib.parse, urllib.request
+
+sys.stdout.reconfigure(line_buffering=True)
+failed = 0
+HOST = "panel.example.test"
+KEY = open("/work/pubkey").read().strip()
+
+
+def check(name, cond, detail=""):
+    global failed
+    print(("PASS " if cond else "FAIL ") + name + ("" if cond else f"  [{str(detail)[-1500:]}]"))
+    failed += 0 if cond else 1
+
+
+def sh(*a, **kw):
+    return subprocess.run(a, capture_output=True, text=True, **kw)
+
+
+def install(*extra):
+    return sh("bash", "/deploy/install.sh", "--yes", "--hostname", HOST, "--release", "/work/rel", *extra)
+
+
+# systemd's stand-in, before anything asks for it
+open("/usr/local/bin/systemctl", "w").write(open("/deploy/tools/fake_systemctl.py").read())
+os.chmod("/usr/local/bin/systemctl", 0o755)
+
+os.makedirs("/usr/local/mgr5")
+r = install("--pubkey", KEY)
+check("another panel: refused before anything is changed", r.returncode != 0 and "ISPmanager is installed" in r.stderr
+      and not os.path.exists("/usr/sbin/anvisd"), r.stderr)
+os.rmdir("/usr/local/mgr5")
+r = sh("bash", "/deploy/install.sh", "--yes", "--hostname", "not-a-domain", "--release", "/work/rel", "--pubkey", KEY)
+check("a host name that is no domain: refused", r.returncode != 0 and "full domain name" in r.stderr, (r.returncode, r.stdout, r.stderr))
+
+r = install()  # the project's own key: the test release is not signed by it
+check("a release the key did not sign: refused", r.returncode != 0 and "does not verify" in r.stderr
+      and not os.path.exists("/usr/sbin/anvisd"), r.stdout + r.stderr)
+
+r = install("--pubkey", KEY)
+check("install", r.returncode == 0 and f"AnvisPanel is ready: https://{HOST}:1500/" in r.stdout, (r.returncode, r.stdout, r.stderr))
+check("  the administrator's password kept for root", "/root/anvis-admin-password" in r.stdout and
+      oct(os.stat("/root/anvis-admin-password").st_mode & 0o777) == "0o600")
+
+ctx = ssl.create_default_context()
+ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE
+
+
+def get(path, data=None):
+    req = urllib.request.Request("https://127.0.0.1:1500" + path, data=urllib.parse.urlencode(data).encode() if data else None)
+    with urllib.request.urlopen(req, context=ctx, timeout=10) as resp:
+        return resp.read().decode()
+
+
+check("the panel answers on port 1500 through nginx", "ok" in get("/healthz").lower())
+cert = sh("sh", "-c", "openssl s_client -connect 127.0.0.1:1500 </dev/null 2>/dev/null | openssl x509 -noout -ext subjectAltName -enddate")
+check("  its certificate names the host, self-signed for a week (so the panel orders a real one)",
+      f"DNS:{HOST}" in cert.stdout, cert.stdout + cert.stderr)
+pw = re.search(r"^password (\S+)$", open("/root/anvis-admin-password").read(), re.M).group(1)
+auth = json.loads(get("/ispmgr", {"func": "auth", "username": "admin", "password": pw, "out": "json"}))
+key = auth.get("doc", {}).get("auth", {}).get("$id") or auth.get("doc", {}).get("auth", {}).get("$")
+check("the administrator signs in", bool(key), auth)
+r = json.loads(get("/ispmgr", {"func": "user.edit", "sok": "ok", "name": "itacc", "passwd": "It-acc-pw-1", "confirm": "It-acc-pw-1",
+                               "auth": key, "out": "json"}))
+check("an account made through the agent", "error" not in r.get("doc", {}) and sh("id", "itacc").returncode == 0, r)
+
+check("nginx -t", sh("nginx", "-t").returncode == 0)
+listen = sh("ss", "-ltnH").stdout
+check("Apache behind nginx on loopback only", "127.0.0.1:8080" in listen and "*:8080" not in listen and "0.0.0.0:8080" not in listen, listen)
+check("MySQL/MariaDB running", os.path.exists("/var/lib/mysql/mysql.sock"))
+check("panel files: key 0600, settings 0640 root:anvis",
+      oct(os.stat("/etc/anvis/tls/panel.key").st_mode & 0o777) == "0o600"
+      and oct(os.stat("/etc/anvis/anvisd.env").st_mode & 0o777) == "0o640"
+      and shutil.os.stat("/etc/anvis/anvisd.env").st_gid == int(sh("id", "-g", "anvis").stdout))
+for u in ("anvisd.service", "anvis-agent.service"):
+    check(f"unit {u} as in deploy/systemd", open(f"/etc/systemd/system/{u}").read() == open(f"/deploy/systemd/{u}").read())
+
+before = open("/root/anvis-admin-password").read()
+r = install("--pubkey", KEY)
+check("a second run: fine, the administrator kept", r.returncode == 0 and "Administrator:" not in r.stdout
+      and open("/root/anvis-admin-password").read() == before, r.stdout + r.stderr)
+check("  nginx.conf includes the sites once", open("/etc/nginx/nginx.conf").read().count("include /etc/nginx/vhosts/*/*.conf;") == 1)
+check("  still answering", "ok" in get("/healthz").lower())
+
+print(f"install-it: {failed} failure(s)")
+sys.exit(1 if failed else 0)
