@@ -21,6 +21,14 @@ def call(op, **a):
     return r
 
 
+def wait_for(cond, secs=30):
+    for _ in range(secs * 10):
+        if cond():
+            return True
+        time.sleep(0.1)
+    return False
+
+
 def check(name, cond, detail=""):
     global failed
     print(("PASS " if cond else "FAIL ") + name + ("" if cond else f"  [{detail}]"))
@@ -156,6 +164,42 @@ check("site on the issued certificate", r.get("ok"), r)
 v = sh("curl", "-s", "-m", "5", "--cacert", f"{ca}/root.crt", "--resolve", "a.example.uz:443:127.0.0.1",
        "-o", "/dev/null", "-w", "%{http_code}", "https://a.example.uz/index.html")
 check("served with its chain: verifies against the root alone", v.stdout == "200", v.stdout + v.stderr)
+
+# ---- the panel's own certificate: renewed in place (what anvisd's ACME client does) ----
+r = call("panel.cert.info")
+check("panel: no certificate before cut-over", r.get("ok") and r["result"]["present"] is False, r)
+os.makedirs("/etc/anvis/tls", mode=0o700, exist_ok=True)
+ossl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "5", "-subj", "/CN=panel.example.uz",
+     "-addext", "subjectAltName=DNS:panel.example.uz", "-keyout", "/etc/anvis/tls/panel.key", "-out", "/etc/anvis/tls/panel.crt")
+open("/etc/nginx/conf.d/anvis-panel-it.conf", "w").write(
+    "server {\n  listen 127.0.0.1:1500 ssl;\n  server_name panel.example.uz;\n"
+    "  ssl_certificate /etc/anvis/tls/panel.crt;\n  ssl_certificate_key /etc/anvis/tls/panel.key;\n"
+    "  location / { return 200 \"panel\\n\"; }\n}\n")
+sh("nginx", "-s", "reload")
+r = call("panel.cert.info", within_days=30)
+check("panel: ending in 5 days is due, with its names", r.get("ok") and r["result"] == {"present": True, "due": True, "names": ["panel.example.uz"]}, r)
+r = call("panel.cert.info", within_days=3)
+check("  not due 3 days ahead", r.get("ok") and r["result"]["due"] is False, r)
+ossl("req", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=panel.example.uz", "-keyout", f"{ca}/panel.key", "-out", f"{ca}/panel.csr")
+open(f"{ca}/ext-panel", "w").write("subjectAltName=DNS:panel.example.uz\n")
+ossl("x509", "-req", "-in", f"{ca}/panel.csr", "-CA", f"{ca}/int.crt", "-CAkey", f"{ca}/int.key", "-CAcreateserial",
+     "-days", "60", "-extfile", f"{ca}/ext-panel", "-out", f"{ca}/panel.crt")
+pcrt, pkey = open(f"{ca}/panel.crt").read(), open(f"{ca}/panel.key").read()
+r = call("panel.cert.install", cert=pcrt, chain=inter, key=lkey)
+check("panel: a key of another certificate refused", r["error"]["code"] == "invalid", r)
+r = call("panel.cert.install", cert=pcrt, chain=inter, key=pkey)
+check("panel: the new certificate installed", r.get("ok") and r["result"]["changed"], r)
+check("  files 0600, the chain beside it", oct(os.stat("/etc/anvis/tls/panel.key").st_mode & 0o777) == "0o600"
+      and open("/etc/anvis/tls/panel.crt").read().count("BEGIN CERTIFICATE") == 2)
+def panel_served():
+    v = sh("curl", "-s", "-m", "5", "--cacert", f"{ca}/root.crt", "--resolve", "panel.example.uz:1500:127.0.0.1",
+           "https://panel.example.uz:1500/")
+    return v.stdout == "panel\n"
+check("  nginx serves it: verifies against the root", wait_for(panel_served, 10))
+r = call("panel.cert.info", within_days=30)
+check("  no longer due", r.get("ok") and r["result"]["due"] is False, r)
+os.remove("/etc/nginx/conf.d/anvis-panel-it.conf")
+sh("nginx", "-s", "reload")
 
 # ---- a configuration the servers refuse is rolled back ----
 os.makedirs("/etc/nginx/vhosts-resources/a.example.uz", exist_ok=True)
