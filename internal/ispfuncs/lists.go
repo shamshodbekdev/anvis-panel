@@ -109,6 +109,10 @@ func (f *Funcs) userList(ctx context.Context, c *ispmgr.Call) (*ispmgr.Doc, erro
 	if err != nil {
 		return nil, err
 	}
+	traffic, err := f.Store.Traffic(ctx, f.trafficMonth())
+	if err != nil {
+		return nil, err
+	}
 	presetQuota := map[string]string{}
 	for _, p := range presets {
 		presetQuota[p.Name] = p.Limits["limit_quota"]
@@ -152,7 +156,7 @@ func (f *Funcs) userList(ctx context.Context, c *ispmgr.Call) (*ispmgr.Doc, erro
 		}
 		row = append(row,
 			ispmgr.Field{Key: "traff_total", Val: s("0")},
-			ispmgr.Field{Key: "traff_used", Val: s("0")},
+			ispmgr.Field{Key: "traff_used", Val: num(float64(traffic[a.Name] >> 20))}, // MiB this month
 		)
 		rows = append(rows, row)
 	}

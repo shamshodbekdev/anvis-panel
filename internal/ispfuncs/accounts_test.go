@@ -28,6 +28,7 @@ import (
 // fakeAgent keeps the "system" in memory and records every call.
 type fakeAgent struct {
 	mu       sync.Mutex
+	traffic  map[string]int64    // web.traffic's next answer
 	sites    map[string]web.Site // applied site configurations
 	certs    map[string][]string // account/name -> names
 	mail     map[string]agent.MailDomain
