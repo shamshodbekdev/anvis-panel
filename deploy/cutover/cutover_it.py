@@ -105,6 +105,9 @@ def setup():
     # the previous panel's traffic log, written by every site
     open("/etc/nginx/conf.d/nginx-trafstat-format.conf", "w").write("log_format ispmgr_trafstat '$server_name $request_length $bytes_sent';\n")
     open("/etc/nginx/vhosts-includes/nginx-trafstat-log.conf", "w").write(f"access_log {MGR}/var/nginx.log ispmgr_trafstat;\n")
+    # a job the account switched off: the previous panel keeps it out of the crontab, in a file of its own
+    os.makedirs(f"{MGR}/var/disabledcron", mode=0o700, exist_ok=True)
+    open(f"{MGR}/var/disabledcron/uxsaaa1", "w").write('MAILTO=""\n*/10 * * * *\t/usr/bin/php -f queue.php\n')
     os.makedirs("/var/www", exist_ok=True)
     sh("systemctl", "enable", "ihttpd"); sh("systemctl", "start", "ihttpd")
     check("nginx starts", sh("nginx").returncode == 0)
@@ -191,6 +194,14 @@ try:
 except (ValueError, KeyError) as e:
     names = [repr(e), doc[:300]]
 check("  the platform's account signs in and sees the imported accounts", "uxsaaa1" in names and "uxsaaa" in names, names)
+doc = panel("/ispmgr", {"func": "scheduler", "su": "uxsaaa1", "out": "json", "authinfo": f"billing:{STAFF_PW}"})
+try:
+    jobs = json.loads(doc)["doc"].get("elem", [])
+    jobs = [{k: (v.get("$", "") if isinstance(v, dict) else v) for k, v in j.items()} for j in (jobs if isinstance(jobs, list) else [jobs])]
+except (ValueError, KeyError) as e:
+    jobs = [repr(e), doc[:300]]
+check("  the job the account had switched off came along, still off",
+      any(isinstance(j, dict) and j.get("command") == "/usr/bin/php -f queue.php" and j.get("active") == "off" for j in jobs), jobs)
 cron = sh("crontab", "-l").stdout
 check("  the old panel's cron jobs are off", all(l.startswith("#") for l in cron.splitlines() if MGR in l), cron)
 check("  other cron lines untouched", "\n15 4 * * *\t/usr/local/bin/someone-elses-job\n" in cron and "MAILTO" in cron, cron)
