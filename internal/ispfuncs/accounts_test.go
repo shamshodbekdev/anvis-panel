@@ -27,27 +27,28 @@ import (
 
 // fakeAgent keeps the "system" in memory and records every call.
 type fakeAgent struct {
-	mu       sync.Mutex
-	traffic  map[string]int64    // web.traffic's next answer
-	sites    map[string]web.Site // applied site configurations
-	certs    map[string][]string // account/name -> names
-	mail     map[string]agent.MailDomain
-	boxes    map[string]agent.Mailbox
-	ftp      map[string]agent.FTPUser
-	crontabs map[string]fakeCrontab // account -> its crontab
-	files    map[string]map[string]*fakeFile
-	spool    string                    // the panel's spool directory
-	dbs      map[string]string         // database -> account
-	dbUsers  map[string][]string       // user -> granted databases
-	dbHosts  map[string]string         // user -> "localhost" | "dsbl_localhost"
-	pg       *fakePG                   // PostgreSQL (pg_test.go)
-	dbLimits map[string]agent.DBLimits // MySQL limits per account (dblimits_test.go)
-	users    map[string]*fakeUser
-	zones    map[string][]agent.DNSRecord // PowerDNS: zone -> records
-	nextRec  uint64
-	calls    []string
-	nextUID  int
-	failNext string // operation that fails once with an agent error code ("op:code")
+	mu         sync.Mutex
+	traffic    map[string]int64 // web.traffic's next answer
+	trafficErr string
+	sites      map[string]web.Site // applied site configurations
+	certs      map[string][]string // account/name -> names
+	mail       map[string]agent.MailDomain
+	boxes      map[string]agent.Mailbox
+	ftp        map[string]agent.FTPUser
+	crontabs   map[string]fakeCrontab // account -> its crontab
+	files      map[string]map[string]*fakeFile
+	spool      string                    // the panel's spool directory
+	dbs        map[string]string         // database -> account
+	dbUsers    map[string][]string       // user -> granted databases
+	dbHosts    map[string]string         // user -> "localhost" | "dsbl_localhost"
+	pg         *fakePG                   // PostgreSQL (pg_test.go)
+	dbLimits   map[string]agent.DBLimits // MySQL limits per account (dblimits_test.go)
+	users      map[string]*fakeUser
+	zones      map[string][]agent.DNSRecord // PowerDNS: zone -> records
+	nextRec    uint64
+	calls      []string
+	nextUID    int
+	failNext   string // operation that fails once with an agent error code ("op:code")
 	// accounts' containers: what runs in them, their limits, SSH access
 	apps       map[string]agent.ContainerApps
 	containers map[string]fakeContainer

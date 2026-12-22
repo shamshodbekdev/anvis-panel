@@ -2,6 +2,7 @@ package ispfuncs
 
 import (
 	"context"
+	"errors"
 
 	"github.com/shamshodbekdev/anvis-panel/internal/agent"
 )
@@ -22,8 +23,18 @@ func (f *Funcs) CollectTraffic(ctx context.Context) ([]string, error) {
 		return nil, nil
 	}
 	tr, err := ta.WebTraffic(ctx)
-	if err != nil || len(tr.Hosts) == 0 {
+	if err != nil {
 		return nil, err
 	}
-	return f.Store.AddTraffic(ctx, f.trafficMonth(), tr.Hosts)
+	var unknown []string
+	if len(tr.Hosts) > 0 {
+		if unknown, err = f.Store.AddTraffic(ctx, f.trafficMonth(), tr.Hosts); err != nil {
+			return nil, err
+		}
+	}
+	if tr.RotateError != "" {
+		// counted and kept; the node could not start a new log (the next call tries again)
+		return unknown, errors.New("traffic log: " + tr.RotateError)
+	}
+	return unknown, nil
 }

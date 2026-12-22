@@ -16,8 +16,8 @@ func (f *fakeAgent) WebTraffic(_ context.Context) (agent.Traffic, error) {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	t := agent.Traffic{Hosts: f.traffic}
-	f.traffic = nil
+	t := agent.Traffic{Hosts: f.traffic, RotateError: f.trafficErr}
+	f.traffic, f.trafficErr = nil, ""
 	return t, nil
 }
 
@@ -50,6 +50,14 @@ func TestTrafficInTheUserList(t *testing.T) {
 	// nothing new: nothing added
 	if _, err := e.funcs.CollectTraffic(ctx); err != nil {
 		t.Fatal(err)
+	}
+	// the node could not start a new log: what it counted is kept, the error reported
+	e.agent.traffic, e.agent.trafficErr = map[string]int64{"traffic.example.uz": 1 << 20}, "permission denied"
+	if _, err := e.funcs.CollectTraffic(ctx); err == nil {
+		t.Fatal("the rotation error is not reported")
+	}
+	if got := used(); got != "5" {
+		t.Fatalf("counted traffic lost with the rotation error: %q", got)
 	}
 	// a new month starts from nothing
 	now = now.Add(2 * time.Hour)

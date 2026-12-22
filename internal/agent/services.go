@@ -448,6 +448,8 @@ type Traffic struct {
 	Lines   int64            `json:"lines"`
 	Skipped int64            `json:"skipped"`
 	Pending bool             `json:"pending"`
+	// the log could not be set aside (what was counted is still here)
+	RotateError string `json:"rotate_error,omitempty"`
 }
 
 // WebTraffic collects the sites' traffic from nginx's traffic log.
