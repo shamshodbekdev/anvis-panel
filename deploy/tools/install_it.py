@@ -65,6 +65,14 @@ r = json.loads(get("/ispmgr", {"func": "user.edit", "sok": "ok", "name": "itacc"
                                "auth": key, "out": "json"}))
 check("an account made through the agent", "error" not in r.get("doc", {}) and sh("id", "itacc").returncode == 0, r)
 
+r = json.loads(get("/ispmgr", {"func": "webdomain.edit", "sok": "ok", "name": "site.example.test", "owner": "itacc",
+                               "email": "webmaster@site.example.test", "auth": key, "out": "json"}))
+check("a site made", "error" not in r.get("doc", {}) and os.path.exists("/etc/nginx/vhosts/itacc/site.example.test.conf"), r)
+site_ip = (re.search(r"^ANVIS_SITE_IP=(\S+)$", open("/etc/anvis/anvisd.env").read(), re.M) or [None, "127.0.0.1"])[1]
+sh("curl", "-s", "-o", "/dev/null", "--resolve", f"site.example.test:80:{site_ip}", "http://site.example.test/")
+tl = "/var/log/nginx/anvis-traffic.log"
+check("  its requests reach the traffic log the panel counts",
+      os.path.exists(tl) and any(l.startswith("site.example.test ") for l in open(tl)), open(tl).read() if os.path.exists(tl) else "no log")
 check("nginx -t", sh("nginx", "-t").returncode == 0)
 listen = sh("ss", "-ltnH").stdout
 check("Apache behind nginx on loopback only", "127.0.0.1:8080" in listen and "*:8080" not in listen and "0.0.0.0:8080" not in listen, listen)

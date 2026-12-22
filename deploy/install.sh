@@ -106,6 +106,9 @@ stack() {
   [ -f /etc/httpd/conf.d/zz-anvis.conf ] || echo 'IncludeOptional conf/vhosts/*/*.conf' > /etc/httpd/conf.d/zz-anvis.conf
   [ -f /usr/share/anvis/disabled/index.html ] || echo 'This site is disabled.' > /usr/share/anvis/disabled/index.html
   printf 'location /disabled/ {\n\talias /usr/share/anvis/disabled/;\n}\n' > /etc/nginx/vhosts-includes/disabled.conf
+  # every site's traffic, one line a request (counted by the panel: agent web.traffic)
+  echo "log_format anvis_traffic '\$server_name \$request_length \$bytes_sent';" > /etc/nginx/conf.d/anvis-traffic-format.conf
+  echo 'access_log /var/log/nginx/anvis-traffic.log anvis_traffic;' > /etc/nginx/vhosts-includes/anvis-traffic.conf
   # Let's Encrypt challenges of every site and of the panel come from anvisd's webroot
   printf 'location ^~ /.well-known/acme-challenge/ {\n\talias %s/acme-challenge/;\n}\n' "$LIB" > /etc/nginx/vhosts-includes/letsencrypt.conf
   cat > /etc/nginx/conf.d/anvis-acme.conf <<EOF
