@@ -129,3 +129,33 @@ func TestPostgresCallsSendTheAgentsFields(t *testing.T) {
 		t.Errorf("%v", m)
 	}
 }
+
+// MySQL limits and the watchdog: the fields agent/src/db.rs takes.
+func TestDBLimitsAndWatchdogFields(t *testing.T) {
+	var got sync.Map
+	f := startFake(t, func(op string, args map[string]any) (any, *Error) {
+		got.Store(op, args)
+		if op == "db.watchdog" {
+			return map[string]any{"stopped": []any{map[string]any{"account": "u1", "user": "u1_a", "seconds": 400}}}, nil
+		}
+		return map[string]any{"users": 1}, nil
+	})
+	c := &Client{Socket: f.path}
+	defer c.Close()
+	ctx := context.Background()
+	if err := c.SetDBLimits(ctx, "u1", DBLimits{MaxUserConnections: 20}); err != nil {
+		t.Fatal(err)
+	}
+	a, _ := got.Load("db.limits")
+	l := a.(map[string]any)["limits"].(map[string]any)
+	if l["max_user_connections"] != float64(20) || len(l) != 4 {
+		t.Fatalf("%v", l)
+	}
+	st, err := c.DBWatchdog(ctx, 300)
+	if err != nil || len(st) != 1 || st[0].Seconds != 400 || st[0].Account != "u1" {
+		t.Fatal(st, err)
+	}
+	if w, _ := got.Load("db.watchdog"); w.(map[string]any)["max_seconds"] != float64(300) {
+		t.Fatal(w)
+	}
+}

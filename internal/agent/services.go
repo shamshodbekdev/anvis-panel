@@ -388,3 +388,32 @@ func (c *Client) PGSizes(ctx context.Context, account string) (map[string]uint64
 	err := c.Call(ctx, "pg.sizes", map[string]any{"account": account}, &out)
 	return out.Sizes, err
 }
+
+// DBLimits are MySQL's own per-user limits (0: none).
+type DBLimits struct {
+	MaxUserConnections    int `json:"max_user_connections"`
+	MaxQueriesPerHour     int `json:"max_queries_per_hour"`
+	MaxUpdatesPerHour     int `json:"max_updates_per_hour"`
+	MaxConnectionsPerHour int `json:"max_connections_per_hour"`
+}
+
+// SetDBLimits puts the limits on every MySQL user of the account.
+func (c *Client) SetDBLimits(ctx context.Context, account string, l DBLimits) error {
+	return c.Call(ctx, "db.limits", map[string]any{"account": account, "limits": l}, nil)
+}
+
+// Stopped is a statement the MySQL watchdog stopped.
+type Stopped struct {
+	Account string `json:"account"`
+	User    string `json:"user"`
+	Seconds int    `json:"seconds"`
+}
+
+// DBWatchdog stops the accounts' statements that run longer than maxSeconds.
+func (c *Client) DBWatchdog(ctx context.Context, maxSeconds int) ([]Stopped, error) {
+	var out struct {
+		Stopped []Stopped `json:"stopped"`
+	}
+	err := c.Call(ctx, "db.watchdog", map[string]any{"max_seconds": maxSeconds}, &out)
+	return out.Stopped, err
+}
