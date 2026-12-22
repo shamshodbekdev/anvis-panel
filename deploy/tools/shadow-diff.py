@@ -55,6 +55,10 @@ def rows(doc):
 
 
 def key_of(func, r):
+    # a cron job's key is the panel's own handle (the live one encodes the job, AnvisPanel's
+    # is a number): the same job is the same schedule and command
+    if func == "scheduler":
+        return r.get("interval", "") + "\t" + r.get("command", "")
     for k in ("name#orig", "key", "name", "id"):
         if r.get(k):
             return r[k]
@@ -181,6 +185,8 @@ def main():
             fields = form_fields if func == "webdomain.edit" else [k for k in ld if k.startswith("limit_")
                                                                  and not k.endswith(("_enabled", "_inaccess"))]
             for f in fields:
+                if f"{func}.{f}" in ignore:
+                    continue
                 lv, av = flatten(ld.get(f))[0], flatten(ad.get(f))[0]
                 if f not in ld and f not in ad:
                     continue
