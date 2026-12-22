@@ -79,8 +79,11 @@ lasts as long as the old panel's licence.
 ## Afterwards
 
 - The panel's own certificate is the copy of the old panel's (`/etc/anvis/tls`); `preflight`
-  prints its end date and refuses one that ends within 30 days. Renewing it through AnvisPanel's
-  ACME client is a step after the cut-over (ROADMAP.md).
+  prints its end date and refuses one that ends within 30 days. anvisd renews it itself: every
+  12 hours it asks the agent (`panel.cert.info`) whether it ends within 30 days, and then orders a
+  new one for the same names through its ACME client (each name probed first) and installs it
+  (`panel.cert.install`: nginx -t, the old files back if refused, nginx reloaded). A failure is
+  retried in 3 hours (12 after a refusal of the CA). `ANVIS_PANEL_CERT_RENEW=off` stops it.
 - `anvisctl update` installs later releases; `anvisctl backup` keeps the panel's state.
 - PHP-FPM per account, AnvisGuard enforcement and the CloudLinux conversion follow as their own
   steps (ROADMAP.md).
