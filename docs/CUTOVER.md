@@ -30,6 +30,8 @@ anvis-cutover status
    user `anvis`, `/var/lib/anvis`, `/etc/anvis/{anvisd,agent}.env` (only when missing: the
    server's address and the previous panel's phpMyAdmin address are taken from its files) and
    the units `anvisd.service`, `anvis-agent.service` — neither enabled nor started.
+   Installing a later release over an earlier one keeps both files; flags the agent gained
+   since (`--ssh-socket`, `--traffic-log`) are appended to `ANVIS_AGENT_ARGS` when missing.
 
    Review `/etc/anvis/anvisd.env` (docs/INSTALL.md lists the settings): name servers
    (`ANVIS_DNS_NS`), the ACME contact (`ANVIS_ACME_EMAIL`), extensions.
