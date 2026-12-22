@@ -385,6 +385,12 @@ func (c config) options(st *store.Store) ([]muxOption, []func(context.Context), 
 			}
 			opts = append(opts, withCerts(w))
 			background = append(background, w.Run)
+			// the panel's own certificate, ordered the same way (ANVIS_PANEL_CERT_RENEW=off: not)
+			if os.Getenv("ANVIS_PANEL_CERT_RENEW") != "off" {
+				pr := &certs.PanelRenewer{Node: cl, Issuer: w.Issuer, Probe: w.Probe,
+					Log: slog.Default().With("component", "panel-cert")}
+				background = append(background, pr.Run)
+			}
 		}
 	}
 	if c.xostingPlans != "" {
