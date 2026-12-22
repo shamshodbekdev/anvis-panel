@@ -47,6 +47,17 @@ func TestTrafficInTheUserList(t *testing.T) {
 	if got := used(); got != "4" {
 		t.Fatalf("traff_used %q, want 4 (MiB, whole)", got)
 	}
+	// the account's own usage page says the same
+	d := e.call(t, admin(), "userstat", url.Values{"su": {"uxs1"}})
+	var traffic string
+	for _, r := range d.Elem {
+		if _, k, _ := field(r, "name"); k == "limit_traff" {
+			traffic, _, _ = field(r, "usages_used")
+		}
+	}
+	if traffic != "4" {
+		t.Fatalf("userstat Traffic %q, want 4", traffic)
+	}
 	// nothing new: nothing added
 	if _, err := e.funcs.CollectTraffic(ctx); err != nil {
 		t.Fatal(err)

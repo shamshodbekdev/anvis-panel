@@ -624,6 +624,9 @@ func (f *Funcs) userstat(ctx context.Context, c *ispmgr.Call) (*ispmgr.Doc, erro
 		"limit_ftp_users":    count(len(ftp), e7),
 		"limit_scheduler":    count(cron, e8),
 	}
+	if tr, err := f.Store.Traffic(ctx, f.trafficMonth()); err == nil {
+		used["limit_traff"] = float64(tr[name] >> 20) // MiB this month, as the user list
+	}
 	f.guardUsed(ctx, name, used)
 	rows := make([]ispmgr.Elem, 0, len(usageRows))
 	for _, u := range usageRows {
