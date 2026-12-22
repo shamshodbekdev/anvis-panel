@@ -168,40 +168,52 @@ impl<S: Sys> Ops<S> {
         if !valid_file_name(&a.name) {
             return Err(invalid("name: invalid certificate name"));
         }
-        if a.cert.len() + a.chain.len() + a.key.len() > 64 * 1024 {
+        self.check_cert_and_key(&a.cert, &a.chain, &a.key)?;
+        self.check_owner(&a.account)?;
+        self.install_files(&a)
+    }
+
+    /// The certificate is one PEM certificate, the chain PEM certificates, the key one
+    /// private key that belongs to the certificate.
+    pub(crate) fn check_cert_and_key(
+        &self,
+        cert: &str,
+        chain: &str,
+        key: &str,
+    ) -> Result<(), crate::proto::OpError> {
+        if cert.len() + chain.len() + key.len() > 64 * 1024 {
             return Err(invalid("certificate too large"));
         }
         let ok = |t: &str, labels: &[&str], max: usize| {
             pem_blocks(t).is_some_and(|b| b.len() <= max && b.iter().all(|l| labels.contains(l)))
         };
-        if !ok(&a.cert, &["CERTIFICATE"], 1) || pem_blocks(&a.cert).is_none_or(|b| b.is_empty()) {
+        if !ok(cert, &["CERTIFICATE"], 1) || pem_blocks(cert).is_none_or(|b| b.is_empty()) {
             return Err(invalid("cert: one PEM certificate"));
         }
-        if !ok(&a.chain, &["CERTIFICATE"], 8) {
+        if !ok(chain, &["CERTIFICATE"], 8) {
             return Err(invalid("chain: PEM certificates only"));
         }
         let keys = ["RSA PRIVATE KEY", "PRIVATE KEY", "EC PRIVATE KEY"];
-        if !ok(&a.key, &keys, 1) || pem_blocks(&a.key).is_none_or(|b| b.is_empty()) {
+        if !ok(key, &keys, 1) || pem_blocks(key).is_none_or(|b| b.is_empty()) {
             return Err(invalid("key: one PEM private key"));
         }
-        self.check_owner(&a.account)?;
         // the key travels on stdin, never in argv
         let ossl = &self.cfg.web.openssl;
         let from_cert = self
             .sys
-            .run(
-                &[ossl, "x509", "-noout", "-pubkey"],
-                Some(a.cert.as_bytes()),
-            )
+            .run(&[ossl, "x509", "-noout", "-pubkey"], Some(cert.as_bytes()))
             .map_err(|_| invalid("cert: not a readable certificate"))?;
         let from_key = self
             .sys
-            .run(&[ossl, "pkey", "-pubout"], Some(a.key.as_bytes()))
+            .run(&[ossl, "pkey", "-pubout"], Some(key.as_bytes()))
             .map_err(|_| invalid("key: not a readable private key"))?;
         if from_cert.trim().is_empty() || from_cert.trim() != from_key.trim() {
             return Err(invalid("key: does not belong to the certificate"));
         }
+        Ok(())
+    }
 
+    fn install_files(&self, a: &InstallArgs) -> OpResult {
         let dir = Path::new(&self.cfg.web.cert_dir).join(&a.account);
         fs::DirBuilder::new()
             .recursive(true)
@@ -249,7 +261,7 @@ impl<S: Sys> Ops<S> {
 }
 
 /// Writes a file 0600 through a temporary name, so readers see the old or the new file.
-fn write_private(path: &Path, data: &[u8]) -> Result<(), crate::proto::OpError> {
+pub(crate) fn write_private(path: &Path, data: &[u8]) -> Result<(), crate::proto::OpError> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
     let name = path.file_name().unwrap_or_default().to_string_lossy();

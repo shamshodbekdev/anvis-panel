@@ -209,6 +209,18 @@ impl Sys for Fake {
             "/usr/sbin/nginx" | "/usr/sbin/httpd" => {}
             // x509 -pubkey / pkey -pubout: the fake PEM carries its public key in a
             // "pub:" body line
+            // the panel's certificate: its names, and whether it ends soon ("pubSoon")
+            "/usr/bin/openssl" if argv.contains(&"-checkend") => {
+                let text = String::from_utf8_lossy(stdin.unwrap_or_default()).to_string();
+                return if text.contains("pubSoon") {
+                    Err(failed("Certificate will expire"))
+                } else {
+                    Ok("Certificate will not expire".into())
+                };
+            }
+            "/usr/bin/openssl" if argv.contains(&"subjectAltName") => {
+                return Ok("X509v3 Subject Alternative Name: \n    DNS:panel.example.uz".into());
+            }
             "/usr/bin/openssl" if argv[1] == "x509" || argv[1] == "pkey" => {
                 let text = String::from_utf8_lossy(stdin.unwrap_or_default()).to_string();
                 return match text.lines().find(|l| l.starts_with("pub")) {
@@ -340,6 +352,7 @@ fn setup() -> T {
             nginx_etc: p("nginx"),
             apache_etc: p("httpd"),
             cert_dir: p("httpd-cert"),
+            panel_tls: p("tls"),
             log_dir: p("logs"),
             reload_delay_ms: 0,
             ..Default::default()
@@ -3577,4 +3590,73 @@ fn mysql_limits_and_the_watchdog() {
         t.code("db.watchdog", json!({"max_seconds": 1})),
         Code::Invalid
     );
+}
+
+#[test]
+fn the_panels_own_certificate() {
+    let t = web_setup();
+    // before cut-over there is none: nothing to renew, nothing to replace
+    let r = t.call("panel.cert.info", json!({})).unwrap();
+    assert_eq!(r["present"], false);
+    let (cert, key) = (pem("CERTIFICATE", "pubN"), pem("PRIVATE KEY", "pubN"));
+    assert_eq!(
+        t.code("panel.cert.install", json!({"cert": cert, "key": key})),
+        Code::Invalid
+    );
+
+    let base = t.dir.path().join("tls");
+    std::fs::create_dir_all(&base).unwrap();
+    let old = pem("CERTIFICATE", "pubSoon");
+    std::fs::write(base.join("panel.crt"), &old).unwrap();
+    std::fs::write(base.join("panel.key"), pem("PRIVATE KEY", "pubSoon")).unwrap();
+    let r = t
+        .call("panel.cert.info", json!({"within_days": 30}))
+        .unwrap();
+    assert_eq!(
+        r,
+        json!({"present": true, "due": true, "names": ["panel.example.uz"]})
+    );
+    assert_eq!(
+        t.code("panel.cert.info", json!({"within_days": 0})),
+        Code::Invalid
+    );
+
+    // a key of another certificate is refused, the old files stay
+    let other = pem("PRIVATE KEY", "pubX");
+    assert_eq!(
+        t.code("panel.cert.install", json!({"cert": cert, "key": other})),
+        Code::Invalid
+    );
+    assert_eq!(t.read("tls/panel.crt").unwrap(), old);
+    // nginx refuses: the old files come back
+    t.ops.sys.st().fail_next = Some("nginx".into());
+    assert_eq!(
+        t.code("panel.cert.install", json!({"cert": cert, "key": key})),
+        Code::Failed
+    );
+    assert_eq!(t.read("tls/panel.crt").unwrap(), old);
+    // installed with its chain, 0600, nginx reloaded
+    let chain = pem("CERTIFICATE", "pubI");
+    let r = t
+        .call(
+            "panel.cert.install",
+            json!({"cert": cert, "chain": chain, "key": key}),
+        )
+        .unwrap();
+    assert_eq!(r["changed"], true);
+    assert_eq!(t.read("tls/panel.crt").unwrap(), format!("{cert}{chain}"));
+    assert_eq!(t.read("tls/panel.key").unwrap(), key);
+    assert_eq!(t.mode("tls/panel.key"), 0o600);
+    assert!(t.commands().iter().any(|c| c == "/usr/sbin/nginx -t"));
+    assert_eq!(t.count("/usr/sbin/nginx -s reload"), 1);
+    let r = t.call("panel.cert.info", json!({})).unwrap();
+    assert_eq!(r["due"], false);
+    // the same again changes nothing
+    let r = t
+        .call(
+            "panel.cert.install",
+            json!({"cert": cert, "chain": chain, "key": key}),
+        )
+        .unwrap();
+    assert_eq!(r["changed"], false);
 }

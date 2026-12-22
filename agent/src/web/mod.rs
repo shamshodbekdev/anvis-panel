@@ -10,6 +10,7 @@ pub mod apache;
 pub mod apply;
 pub mod cert;
 pub mod nginx;
+pub mod panelcert;
 
 use crate::ops::valid_name;
 use crate::proto::{OpError, invalid};
@@ -132,6 +133,8 @@ pub struct WebConfig {
     pub https_port: u16,
     pub log_dir: String,
     pub cert_dir: String,
+    /// The panel's own certificate and key (panel.crt, panel.key), set up at cut-over.
+    pub panel_tls: String,
     /// Written into TLS servers when the file exists on the node.
     pub dhparam: Option<String>,
     pub nginx_vhosts: String,
@@ -165,6 +168,7 @@ impl Default for WebConfig {
             https_port: 443,
             log_dir: "/var/www/httpd-logs".into(),
             cert_dir: "/var/www/httpd-cert".into(),
+            panel_tls: "/etc/anvis/tls".into(),
             dhparam: None,
             nginx_vhosts: "/etc/nginx/vhosts".into(),
             apache_vhosts: "/etc/httpd/conf/vhosts".into(),

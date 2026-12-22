@@ -146,6 +146,8 @@ impl<S: Sys> Ops<S> {
             "cert.selfsigned" => self.cert_selfsigned(args(a)?),
             "cert.install" => self.cert_install(args(a)?),
             "cert.delete" => self.cert_delete(args(a)?),
+            "panel.cert.info" => self.panel_cert_info(args(a)?),
+            "panel.cert.install" => self.panel_cert_install(args(a)?),
             "mail.domain.set" => self.mail_domain_set(args(a)?),
             "mail.domain.remove" => self.mail_domain_remove(args(a)?),
             "db.create" => self.db_create(args(a)?),

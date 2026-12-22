@@ -84,6 +84,7 @@ fn main() {
             "--runtime-image" => cfg.container.image = val(),
             "--hosting-network" => cfg.container.network = val(),
             "--hosting-bridge" => cfg.container.bridge = val(),
+            "--panel-tls" => cfg.web.panel_tls = val(),
             "--io-device" => cfg.container.io_device = val(),
             "--docker" => cfg.container.docker = val(),
             "--ssh-socket" => ssh_socket = Some(val()),
