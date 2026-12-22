@@ -183,6 +183,35 @@ check("suspended user is at dsbl_localhost", r.stdout.strip() == "dsbl_localhost
 check("db.resume", ok(call("db.suspend", account="u1", suspended=False)))
 check("resumed user signs in", mysql_as("u1_shop", "u1_shop", "SELECT * FROM t").returncode == 0)
 
+# the plan's limits, by MySQL itself
+r = call("db.limits", account="u1", limits={"max_user_connections": 2, "max_queries_per_hour": 1000})
+check("db.limits", ok(r) and r["result"]["users"] == 1, r)
+r = sh("mysql", "-NBe", "SELECT max_user_connections, max_questions, max_updates FROM mysql.user WHERE user='u1_shop'")
+check("  set on the user", r.stdout.split() == ["2", "1000", "0"], r.stdout)
+held = [subprocess.Popen(["mysql", "--no-defaults", "-S", "/var/lib/mysql/mysql.sock", "-u", "u1_shop", f"-p{PW}", "u1_shop",
+                          "-e", "SELECT SLEEP(30)"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) for _ in range(2)]
+busy = lambda: sh("mysql", "-NBe", "SELECT COUNT(*) FROM information_schema.processlist WHERE user='u1_shop' AND info LIKE 'SELECT SLEEP%'").stdout.strip() == "2"
+check("  two connections held", wait_for(busy))
+r = mysql_as("u1_shop", "u1_shop", "SELECT 1")
+check("  a third one refused", r.returncode != 0 and "max_user_connections" in r.stderr, r.stderr)
+# the watchdog stops the account's long statements, never the server's own
+root_sleep = subprocess.Popen(["mysql", "-NBe", "SELECT SLEEP(30)"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+long_enough = lambda: sh("mysql", "-NBe", "SELECT COUNT(*) FROM information_schema.processlist WHERE info LIKE 'SELECT SLEEP%' AND time >= 10").stdout.strip() == "3"
+check("  statements running 10 s", wait_for(long_enough, 25))
+r = call("db.watchdog", max_seconds=10)
+stopped = r.get("result", {}).get("stopped", [])
+check("db.watchdog stops the account's two", ok(r) and len(stopped) == 2 and {x["account"] for x in stopped} == {"u1"}, r)
+gone = lambda: sh("mysql", "-NBe", "SELECT COUNT(*) FROM information_schema.processlist WHERE user='u1_shop' AND info LIKE 'SELECT SLEEP%'").stdout.strip() == "0"
+check("  they end at once (long before their 30 s)", wait_for(gone, 5))
+r = sh("mysql", "-NBe", "SELECT COUNT(*) FROM information_schema.processlist WHERE user='root' AND info LIKE 'SELECT SLEEP%'")
+check("  the server's own statement runs on", r.stdout.strip() == "1", r.stdout)
+root_sleep.kill()
+for p in held:
+    p.wait(30)
+call("db.limits", account="u1", limits={})
+r = sh("mysql", "-NBe", "SELECT max_user_connections, max_questions FROM mysql.user WHERE user='u1_shop'")
+check("limits lifted", r.stdout.split() == ["0", "0"], r.stdout)
+
 r = call("db.drop", account="u1", name="u1_shop")
 check("db.drop", ok(r), r)
 r = sh("mysql", "-NBe", "SHOW GRANTS FOR 'u1_shop'@'localhost'")

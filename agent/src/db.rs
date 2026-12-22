@@ -75,6 +75,65 @@ pub struct UserArgs {
     /// Databases the user gets every privilege on.
     #[serde(default)]
     pub grant: Vec<String>,
+    /// The plan's limits; given, they are set with the user (else the user's stay).
+    #[serde(default)]
+    pub limits: Option<Limits>,
+}
+
+/// MySQL's own per-user resource limits (0: none), from the account's plan.
+#[derive(Deserialize, Default, Clone, Copy, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Limits {
+    #[serde(default)]
+    pub max_user_connections: u32,
+    #[serde(default)]
+    pub max_queries_per_hour: u32,
+    #[serde(default)]
+    pub max_updates_per_hour: u32,
+    #[serde(default)]
+    pub max_connections_per_hour: u32,
+}
+
+impl Limits {
+    fn check(&self) -> Result<(), OpError> {
+        if self.max_user_connections > 10_000
+            || [
+                self.max_queries_per_hour,
+                self.max_updates_per_hour,
+                self.max_connections_per_hour,
+            ]
+            .iter()
+            .any(|n| *n > 100_000_000)
+        {
+            return Err(invalid("limits: out of range"));
+        }
+        Ok(())
+    }
+
+    /// The `WITH …` clause of CREATE/ALTER USER (all four, so a lifted limit goes back to 0).
+    fn clause(&self) -> String {
+        format!(
+            "WITH MAX_USER_CONNECTIONS {} MAX_QUERIES_PER_HOUR {} MAX_UPDATES_PER_HOUR {} MAX_CONNECTIONS_PER_HOUR {}",
+            self.max_user_connections,
+            self.max_queries_per_hour,
+            self.max_updates_per_hour,
+            self.max_connections_per_hour
+        )
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LimitsArgs {
+    pub account: String,
+    pub limits: Limits,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WatchdogArgs {
+    /// Statements of hosting accounts running longer than this are stopped (KILL QUERY).
+    pub max_seconds: u32,
 }
 
 #[derive(Deserialize)]
@@ -349,6 +408,9 @@ impl<S: Sys> Ops<S> {
         for db in &a.grant {
             self.check_db(&a.account, db, 64)?;
         }
+        if let Some(l) = &a.limits {
+            l.check()?;
+        }
         let mut sql = String::new();
         let host = match self.user_host(&a.name)? {
             Some(host) => {
@@ -372,6 +434,9 @@ impl<S: Sys> Ops<S> {
                 ACTIVE_HOST.to_string()
             }
         };
+        if let Some(l) = &a.limits {
+            sql += &format!("ALTER USER '{}'@'{host}' {};\n", a.name, l.clause());
+        }
         for db in &a.grant {
             sql += &format!(
                 "GRANT ALL PRIVILEGES ON `{}`.* TO '{}'@'{host}' WITH GRANT OPTION;\n",
@@ -383,6 +448,69 @@ impl<S: Sys> Ops<S> {
             self.sql(&sql)?;
         }
         Ok(json!({"host": host}))
+    }
+
+    /// The plan's limits on every database user of the account (its legacy users too).
+    pub(crate) fn db_limits(&self, a: LimitsArgs) -> OpResult {
+        self.must(&a.account)?;
+        a.limits.check()?;
+        let mut users = self.account_db_users(&a.account)?;
+        users.extend(self.legacy_users(&a.account)?);
+        let sql: String = users
+            .iter()
+            .map(|(u, h)| format!("ALTER USER '{u}'@'{h}' {};\n", a.limits.clause()))
+            .collect();
+        if !sql.is_empty() {
+            self.sql(&sql)?;
+        }
+        Ok(json!({"users": users.len()}))
+    }
+
+    /// Stops statements of hosting accounts' users that run longer than max_seconds; the
+    /// server's own users and anyone not an account's are never touched.
+    pub(crate) fn db_watchdog(&self, a: WatchdogArgs) -> OpResult {
+        if !(10..=86_400).contains(&a.max_seconds) {
+            return Err(invalid("max_seconds: 10-86400"));
+        }
+        let rows = self.sql(&format!(
+            "SELECT id, user, time FROM information_schema.processlist WHERE command = 'Query' AND time >= {} ORDER BY id;",
+            a.max_seconds
+        ))?;
+        let mut stopped = Vec::new();
+        for r in rows {
+            if r.len() != 3 {
+                continue;
+            }
+            let (Ok(id), Ok(secs)) = (r[0].parse::<u64>(), r[2].parse::<u64>()) else {
+                continue;
+            };
+            let Some(account) = self.db_user_account(&r[1]) else {
+                continue;
+            };
+            // one by one: a statement that finished meanwhile fails alone, the rest still go
+            if self.sql(&format!("KILL QUERY {id};")).is_ok() {
+                stopped.push(json!({"account": account, "user": r[1], "seconds": secs}));
+            }
+        }
+        Ok(json!({"stopped": stopped}))
+    }
+
+    /// The hosting account a prefixed user name belongs to (`<account>_…`, session users too).
+    fn db_user_account(&self, user: &str) -> Option<String> {
+        user.match_indices('_')
+            .find_map(|(i, _)| {
+                let account = &user[..i];
+                (!account.is_empty()
+                    && valid_db_name(account, user, 32)
+                    && self.managed(account).ok().flatten().is_some())
+                .then(|| account.to_string())
+            })
+            .or_else(|| {
+                // session users: <account>_S + 12 upper-case hex
+                any_session(user)
+                    .filter(|(acc, _)| self.managed(acc).ok().flatten().is_some())
+                    .map(|(acc, _)| acc.to_string())
+            })
     }
 
     pub(crate) fn db_user_drop(&self, a: NameArgs) -> OpResult {

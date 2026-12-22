@@ -153,6 +153,8 @@ impl<S: Sys> Ops<S> {
             "db.user.set" => self.db_user_set(args(a)?),
             "db.user.drop" => self.db_user_drop(args(a)?),
             "db.suspend" => self.db_suspend(args(a)?),
+            "db.limits" => self.db_limits(args(a)?),
+            "db.watchdog" => self.db_watchdog(args(a)?),
             "db.release" => self.db_release(args(a)?),
             "db.sizes" => self.db_sizes(args(a)?),
             "db.version" => self.db_version(),

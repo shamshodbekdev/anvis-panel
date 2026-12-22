@@ -3505,3 +3505,76 @@ fn postgres_databases_and_roles() {
             .contains("DROP DATABASE \"u1_app\" WITH (FORCE)")
     );
 }
+
+#[test]
+fn mysql_limits_and_the_watchdog() {
+    let t = setup();
+    t.call("account.ensure", json!({"name": "u1"})).unwrap();
+    // the plan's limits with a new user
+    t.call(
+        "db.user.set",
+        json!({"account": "u1", "name": "u1_a", "hash": format!("*{}", "A".repeat(40)),
+        "limits": {"max_user_connections": 20, "max_queries_per_hour": 50000}}),
+    )
+    .unwrap();
+    let sql = t.ops.sys.st().sql.join("\n");
+    assert!(sql.contains("ALTER USER 'u1_a'@'localhost' WITH MAX_USER_CONNECTIONS 20 MAX_QUERIES_PER_HOUR 50000 MAX_UPDATES_PER_HOUR 0 MAX_CONNECTIONS_PER_HOUR 0"), "{sql}");
+    // and on every user of the account
+    t.ops.sys.st().sql.clear();
+    t.ops.sys.st().sql_replies.insert(
+        0,
+        (
+            "SELECT user, host FROM mysql.user WHERE user LIKE 'u1\\_%'".into(),
+            "u1_a\tlocalhost\nu1_b\tdsbl_localhost\nu2_x\tlocalhost\n".into(),
+        ),
+    );
+    let r = t
+        .call(
+            "db.limits",
+            json!({"account": "u1", "limits": {"max_user_connections": 5}}),
+        )
+        .unwrap();
+    assert_eq!(r["users"], 2);
+    let sql = t.ops.sys.st().sql.join("\n");
+    assert!(
+        sql.contains("ALTER USER 'u1_b'@'dsbl_localhost' WITH MAX_USER_CONNECTIONS 5")
+            && !sql.contains("u2_x'@"),
+        "{sql}"
+    );
+    assert_eq!(
+        t.code(
+            "db.limits",
+            json!({"account": "u1", "limits": {"max_user_connections": 20000}})
+        ),
+        Code::Invalid
+    );
+    assert_eq!(
+        t.code("db.limits", json!({"account": "root", "limits": {}})),
+        Code::Refused
+    );
+
+    // the watchdog: only the accounts' users, one KILL each
+    t.ops.sys.st().sql.clear();
+    t.ops.sys.st().sql_replies.insert(0, ("FROM information_schema.processlist".into(),
+        "11\tu1_a\t400\n12\troot\t9000\n13\tpowerdns\t700\n14\tu1_S69A1B2C30001\t301\n15\tnobody_x\t500\n".into()));
+    let r = t.call("db.watchdog", json!({"max_seconds": 300})).unwrap();
+    let stopped = r["stopped"].as_array().unwrap();
+    assert_eq!(stopped.len(), 2, "{r}");
+    let sql = t.ops.sys.st().sql.join("\n");
+    assert!(
+        sql.contains("time >= 300")
+            && sql.contains("KILL QUERY 11;")
+            && sql.contains("KILL QUERY 14;"),
+        "{sql}"
+    );
+    assert!(
+        !sql.contains("KILL QUERY 12")
+            && !sql.contains("KILL QUERY 13")
+            && !sql.contains("KILL QUERY 15"),
+        "{sql}"
+    );
+    assert_eq!(
+        t.code("db.watchdog", json!({"max_seconds": 1})),
+        Code::Invalid
+    );
+}
