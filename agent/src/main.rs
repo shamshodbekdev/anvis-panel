@@ -85,6 +85,7 @@ fn main() {
             "--hosting-network" => cfg.container.network = val(),
             "--hosting-bridge" => cfg.container.bridge = val(),
             "--panel-tls" => cfg.web.panel_tls = val(),
+            "--traffic-log" => cfg.web.traffic_log = val(),
             "--io-device" => cfg.container.io_device = val(),
             "--docker" => cfg.container.docker = val(),
             "--ssh-socket" => ssh_socket = Some(val()),

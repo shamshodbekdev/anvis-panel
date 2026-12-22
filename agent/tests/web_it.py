@@ -64,6 +64,11 @@ os.makedirs("/usr/share/anvis/disabled", exist_ok=True)
 open("/usr/share/anvis/disabled/index.html", "w").write("site disabled")
 open("/etc/nginx/vhosts-includes/disabled.conf", "w").write(
     "location /disabled/ {\n\talias /usr/share/anvis/disabled/;\n}\n")
+# every site logs its traffic (the installer's files)
+open("/etc/nginx/conf.d/anvis-traffic-format.conf", "w").write(
+    "log_format anvis_traffic '$server_name $request_length $bytes_sent';\n")
+open("/etc/nginx/vhosts-includes/anvis-traffic.conf", "w").write(
+    "access_log /var/log/nginx/anvis-traffic.log anvis_traffic;\n")
 conf = open("/etc/nginx/nginx.conf").read()
 conf = conf.replace("include /etc/nginx/conf.d/*.conf;",
                     "include /etc/nginx/conf.d/*.conf;\n    include /etc/nginx/vhosts/*/*.conf;")
@@ -234,6 +239,23 @@ check("all of them served", all(curl(f"m{i}.example.uz")[0][:3] in ("200", "403"
 # ---- refusals ----
 check("system account refused", call("web.apply", site=site("r.example.uz", account="root"))["error"]["code"] == "refused")
 check("injection refused", call("web.apply", site=site("x.example.uz; deny all"))["error"]["code"] == "invalid")
+
+# ---- traffic ----
+call("web.traffic")  # what the requests above logged is set aside: start afresh
+call("web.traffic")
+for _ in range(3):
+    curl("a.example.uz", "/index.html")
+r = call("web.traffic")
+check("traffic: the log is set aside, nginx writes a new one", r.get("ok") and r["result"]["pending"]
+      and r["result"]["hosts"] == {}, r)
+check("  nginx reopened it", wait_for(lambda: os.path.exists("/var/log/nginx/anvis-traffic.log")))
+curl("a.example.uz", "/index.html")
+r = call("web.traffic")
+got = r.get("result", {}).get("hosts", {}).get("a.example.uz", 0)
+body = len(curl("a.example.uz", "/index.html")[1])
+check(f"  three requests counted on the next call ({got} bytes)", got > 3 * body, r)
+r = call("web.traffic")
+check("  then the fourth", 0 < r["result"]["hosts"].get("a.example.uz", 0) < got, r)
 
 # ---- removal ----
 r = call("web.remove", account="u1", name="a.example.uz")

@@ -353,6 +353,7 @@ fn setup() -> T {
             apache_etc: p("httpd"),
             cert_dir: p("httpd-cert"),
             panel_tls: p("tls"),
+            traffic_log: p("traffic.log"),
             log_dir: p("logs"),
             reload_delay_ms: 0,
             ..Default::default()
@@ -3659,4 +3660,62 @@ fn the_panels_own_certificate() {
         )
         .unwrap();
     assert_eq!(r["changed"], false);
+}
+
+#[test]
+fn sites_traffic_from_the_nginx_log() {
+    let t = web_setup();
+    let log = t.dir.path().join("traffic.log");
+    let aside = t.dir.path().join("traffic.log.work");
+    let reopens = |t: &T| {
+        t.commands()
+            .iter()
+            .filter(|c| c.ends_with("nginx -s reopen"))
+            .count()
+    };
+    // nothing logged yet: nothing to set aside, nginx left alone
+    let r = t.call("web.traffic", json!({})).unwrap();
+    assert_eq!(
+        r,
+        json!({"hosts": {}, "lines": 0, "skipped": 0, "pending": false})
+    );
+    assert_eq!(reopens(&t), 0);
+
+    // the first call sets the log aside (nginx reopens it) and counts it on the next one
+    std::fs::write(&log, "a.uz 100 900\n_ 1 1\n").unwrap();
+    let r = t.call("web.traffic", json!({})).unwrap();
+    assert_eq!(r["hosts"], json!({}));
+    assert_eq!(r["pending"], true);
+    assert!(!log.exists() && aside.exists());
+    assert_eq!(reopens(&t), 1);
+    // a worker still writing to the old file: those lines count too
+    use std::io::Write;
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(&aside)
+        .unwrap()
+        .write_all(b"a.uz 0 1000\nb.uz 5 5\n")
+        .unwrap();
+    std::fs::write(&log, "b.uz 10 10\n").unwrap();
+    let r = t.call("web.traffic", json!({})).unwrap();
+    assert_eq!(r["hosts"], json!({"a.uz": 2000, "b.uz": 10}));
+    assert_eq!(
+        (r["lines"].clone(), r["skipped"].clone()),
+        (json!(4), json!(1))
+    );
+    assert_eq!(reopens(&t), 2);
+    let r = t.call("web.traffic", json!({})).unwrap();
+    assert_eq!(r["hosts"], json!({"b.uz": 20}));
+    assert!(!aside.exists(), "a counted file is removed");
+
+    // a stopped nginx is not asked to reopen: it writes nothing meanwhile
+    std::fs::write(&log, "c.uz 1 1\n").unwrap();
+    t.ops.sys.st().stopped.push("nginx".into());
+    t.call("web.traffic", json!({})).unwrap();
+    assert_eq!(reopens(&t), 2);
+    t.ops.sys.st().stopped.clear();
+    assert_eq!(
+        t.call("web.traffic", json!({})).unwrap()["hosts"],
+        json!({"c.uz": 2})
+    );
 }
