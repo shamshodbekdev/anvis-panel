@@ -85,5 +85,9 @@ lasts as long as the old panel's licence.
   (`panel.cert.install`: nginx -t, the old files back if refused, nginx reloaded). A failure is
   retried in 3 hours (12 after a refusal of the CA). `ANVIS_PANEL_CERT_RENEW=off` stops it.
 - `anvisctl update` installs later releases; `anvisctl backup` keeps the panel's state.
+- The sites' traffic (`traff_used`) is counted from the log the previous panel's nginx include
+  already writes (`/usr/local/mgr5/var/nginx.log`, `--traffic-log` in agent.env); its daemon no
+  longer empties that file, the agent does. Before `/usr/local/mgr5` is removed, point the include
+  and `--traffic-log` at `/var/log/nginx/anvis-traffic.log`.
 - PHP-FPM per account, AnvisGuard enforcement and the CloudLinux conversion follow as their own
   steps (ROADMAP.md).

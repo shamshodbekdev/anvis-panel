@@ -289,7 +289,7 @@ Known differences, closed by later milestones:
 
 | Field | Why | Milestone |
 |---|---|---|
-| `user.traff_used` | needs a traffic counter | later |
+| `user.traff_used` | ✅ this calendar month's (UTC) traffic of the account's sites in whole MiB, request plus response, from nginx's traffic log (agent `web.traffic`, collected every 5 minutes; `ANVIS_TRAFFIC=off` stops it). After the switch the month starts again from the switch: the previous panel's count is not carried over | — |
 | `userstat` CPU/memory/process usage | ✅ filled by AnvisGuard's sampler (milestone 8): `limit_cl_cpu` (% of one core), `limit_cl_pmem` and `limit_memory` (MiB), `limit_cl_nproc` and `limit_process`, `limit_cl_io` (KB/s), from a sample of the last five minutes | — |
 | `user.quota_used` | the old panel caches quota; AnvisPanel reads it live | — (expected) |
 | `webdomain.handler`/`python*` for Python sites | Python apps are handled with the runtime work | 4 |
