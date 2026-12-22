@@ -67,17 +67,31 @@ impl<S: Sys> Ops<S> {
             (lines, skipped) = sum_traffic(BufReader::new(f), &mut hosts);
             fs::remove_file(&aside).map_err(|e| failed(format!("{}: {e}", aside.display())))?;
         }
-        let pending = fs::metadata(&log).map(|m| m.len() > 0).unwrap_or(false);
+        // what was counted is handed over even when setting the log aside fails (the next
+        // call tries again): the counted file is gone, its numbers must not be
+        let mut pending = fs::metadata(&log).map(|m| m.len() > 0).unwrap_or(false);
+        let mut rotate_error = None;
         if pending {
-            fs::rename(&log, &aside).map_err(|e| failed(format!("{}: {e}", log.display())))?;
-            let w = &self.cfg.web;
-            // nginx creates the log again on reopen; a stopped nginx writes nothing meanwhile
-            if self.sys.children(&w.nginx_pid).is_some() {
-                self.sys.run(&[&w.nginx, "-s", "reopen"], None)?;
+            if let Err(e) = fs::rename(&log, &aside) {
+                rotate_error = Some(format!("{}: {e}", log.display()));
+                pending = false;
+            } else {
+                let w = &self.cfg.web;
+                // nginx creates the log again on reopen; a stopped nginx writes nothing meanwhile
+                if self.sys.children(&w.nginx_pid).is_some()
+                    && let Err(e) = self.sys.run(&[&w.nginx, "-s", "reopen"], None)
+                {
+                    rotate_error = Some(format!("nginx -s reopen: {}", e.message));
+                }
             }
         }
         let hosts: Map<String, Value> = hosts.into_iter().map(|(k, v)| (k, json!(v))).collect();
-        Ok(json!({"hosts": hosts, "lines": lines, "skipped": skipped, "pending": pending}))
+        let mut out =
+            json!({"hosts": hosts, "lines": lines, "skipped": skipped, "pending": pending});
+        if let Some(e) = rotate_error {
+            out["rotate_error"] = json!(e);
+        }
+        Ok(out)
     }
 }
 
