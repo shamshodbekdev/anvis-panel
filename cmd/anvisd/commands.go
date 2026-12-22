@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"sort"
@@ -38,6 +39,7 @@ func runImport(args []string, out io.Writer) error {
 	ftp := fs.String("ftp-passwd", "/etc/proftpd.passwd", "FTP password hashes (empty: skip)")
 	mysqlDefaults := fs.String("mysql-defaults", "/root/.my.cnf", "mysql client options to read the grant table (empty: skip)")
 	cronSpool := fs.String("cron-spool", "/var/spool/cron", "the accounts' crontabs (empty: skip)")
+	cronOff := fs.String("cron-disabled", "/usr/local/mgr5/var/disabledcron", "the jobs the previous panel switched off (empty: skip)")
 	dry := fs.Bool("dry-run", false, "read and report, write nothing")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -72,7 +74,7 @@ func runImport(args []string, out io.Writer) error {
 	if err := nodeSecrets(ctx, sn, *dovecot, *ftp, *mysqlDefaults, out); err != nil {
 		return err
 	}
-	if err := cronJobs(sn, *cronSpool, out); err != nil {
+	if err := cronJobs(sn, *cronSpool, *cronOff, out); err != nil {
 		return err
 	}
 	printCounts(out, sn.Counts())
@@ -133,21 +135,28 @@ func nodeSecrets(ctx context.Context, sn *store.Snapshot, dovecot, ftp, defaults
 	return err
 }
 
-// cronJobs adds the accounts' cron jobs from cronie's spool; only counts are printed.
-func cronJobs(sn *store.Snapshot, spool string, out io.Writer) error {
-	if spool == "" {
-		return nil
-	}
-	if _, err := os.Stat(spool); errors.Is(err, os.ErrNotExist) {
-		fmt.Fprintf(out, "cron jobs: %s not found, skipped\n", spool)
-		return nil
-	}
-	_, skipped, err := importer.ApplyCrontabs(sn, os.DirFS(spool))
-	if err != nil {
-		return fmt.Errorf("cron jobs: %w", err)
-	}
-	if skipped > 0 {
-		fmt.Fprintf(out, "cron jobs: %d line(s) the node would refuse were not imported\n", skipped)
+// cronJobs adds the accounts' cron jobs from cronie's spool, and those the previous panel
+// switched off from its own directory (imported off); only counts are printed.
+func cronJobs(sn *store.Snapshot, spool, disabled string, out io.Writer) error {
+	for _, src := range []struct {
+		dir   string
+		apply func(*store.Snapshot, fs.FS) (int, int, error)
+		what  string
+	}{{spool, importer.ApplyCrontabs, "cron jobs"}, {disabled, importer.ApplyDisabledCrontabs, "switched-off cron jobs"}} {
+		if src.dir == "" {
+			continue
+		}
+		if _, err := os.Stat(src.dir); errors.Is(err, os.ErrNotExist) {
+			fmt.Fprintf(out, "%s: %s not found, skipped\n", src.what, src.dir)
+			continue
+		}
+		_, skipped, err := src.apply(sn, os.DirFS(src.dir))
+		if err != nil {
+			return fmt.Errorf("%s: %w", src.what, err)
+		}
+		if skipped > 0 {
+			fmt.Fprintf(out, "%s: %d line(s) the node would refuse were not imported\n", src.what, skipped)
+		}
 	}
 	return nil
 }
