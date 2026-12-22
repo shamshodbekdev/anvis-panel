@@ -102,6 +102,9 @@ def setup():
     sh("crontab", "-", input=CRONTAB)
     os.makedirs("/etc/nginx/vhosts-includes", exist_ok=True)
     open("/etc/nginx/vhosts-includes/letsencrypt.conf", "w").write(LE_INCLUDE)
+    # the previous panel's traffic log, written by every site
+    open("/etc/nginx/conf.d/nginx-trafstat-format.conf", "w").write("log_format ispmgr_trafstat '$server_name $request_length $bytes_sent';\n")
+    open("/etc/nginx/vhosts-includes/nginx-trafstat-log.conf", "w").write(f"access_log {MGR}/var/nginx.log ispmgr_trafstat;\n")
     os.makedirs("/var/www", exist_ok=True)
     sh("systemctl", "enable", "ihttpd"); sh("systemctl", "start", "ihttpd")
     check("nginx starts", sh("nginx").returncode == 0)
@@ -122,6 +125,8 @@ r = cut("install", "/tmp/tampered", "-pubkey", key)
 check("install refuses an archive changed after signing", r.returncode != 0 and not os.path.exists("/usr/sbin/anvisd"), r.stdout + r.stderr)
 r = cut("install", "/work/rel", "-pubkey", key)
 check("install", r.returncode == 0, r.stdout + r.stderr)
+check("  the agent counts the traffic log the old panel's nginx writes",
+      f"--traffic-log {MGR}/var/nginx.log" in open("/etc/anvis/agent.env").read(), open("/etc/anvis/agent.env").read())
 check("  the programs", sh("/usr/sbin/anvisd", "-version").stdout.strip() == "anvisd 0.0.1")
 env = open("/etc/anvis/anvisd.env").read()
 check("  anvisd's configuration names the server's address", f"ANVIS_SITE_IP={IP}\n" in env, env)

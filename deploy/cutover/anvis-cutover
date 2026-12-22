@@ -114,6 +114,9 @@ cmd_install() {
       printf 'ANVIS_AGENT_ARGS=--allow-uid %s --socket-gid %s --default-ip %s --backend-ip 127.0.0.1 --ssh-socket /run/anvis/ssh.sock' \
         "$(id -u anvis)" "$(id -g anvis)" "${ip:-0.0.0.0}"
       [ -f /etc/ssl/certs/dhparam4096.pem ] && printf ' --dhparam /etc/ssl/certs/dhparam4096.pem'
+      # the sites' traffic log the previous panel's nginx include already writes
+      local tl; tl=$(awk '$1 == "access_log" && $3 ~ /^ispmgr_trafstat;?$/ {print $2; exit}' /etc/nginx/vhosts-includes/nginx-trafstat-log.conf 2>/dev/null || true)
+      [ -n "$tl" ] && printf ' --traffic-log %s' "$tl"
       echo; } > "$ETC/agent.env"
     chmod 0640 "$ETC/agent.env"; chgrp anvis "$ETC/agent.env"
   fi
