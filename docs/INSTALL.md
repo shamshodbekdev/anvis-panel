@@ -4,7 +4,7 @@ AnvisPanel installs on a fresh server with one command and is free to use on any
 servers. Nothing to register, no licence key.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/shamshodbekdev/anvis-panel/main/deploy/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/shamshodbekdev/anvis-panel/main/deploy/install.sh | bash
 ```
 
 ## Supported systems
@@ -21,31 +21,43 @@ with quotas enabled is used for disk limits; the installer enables them when it 
 
 ## What the installer does
 
-1. **Checks** the system: OS and version, architecture, memory, free ports (80, 443, 25, 53, …),
-   that no other control panel is installed. It stops with a clear message instead of guessing.
-2. **Installs the stack** from the distribution's and well-known upstream repositories: nginx,
-   Apache httpd, PHP-FPM builds (several versions), MariaDB or MySQL, exim + dovecot, PowerDNS,
-   proftpd, certbot-free ACME (built in), fail2ban. Each component can be skipped
-   (`--without mail,dns`).
-3. **Installs AnvisPanel**: the `anvisd` and `anvis-agent` binaries (checksummed, signed
-   release), the `anvis` system user, systemd units, the panel's nginx site.
-4. **Configures** the services in AnvisPanel's layout and AnvisGuard (cgroups v2 slices).
-5. **Starts** everything and prints the panel URL and a one-time setup link.
+1. **Checks** the system: AlmaLinux or Rocky Linux 9 on x86_64, at least 1 GB of memory, ports
+   80, 443 and 1500 free, no other control panel installed, a host name that is a full domain
+   name. It stops with a clear message instead of guessing, before it changes anything.
+2. **Fetches the release** (the latest from GitHub, or `--release`) and checks the signature of
+   its checksum list with the project's Ed25519 key carried in the script, then each file
+   against its checksum. A release the key did not sign changes nothing on the server.
+3. **Installs the stack** from the distribution's repositories: nginx in front, Apache httpd
+   behind it on 127.0.0.1:8080, PHP-FPM, MariaDB (or MySQL with `--db mysql`), fail2ban (EPEL),
+   in the layout the agent manages (`/etc/nginx/vhosts`, `/etc/httpd/conf/vhosts`, …). With
+   SELinux enforcing it lets nginx reach the panel and Apache on loopback.
+4. **Installs AnvisPanel**: `anvisd`, `anvis-agent` and `anvisctl` into `/usr/sbin`, the
+   `anvis` system user, the systemd units, `/etc/anvis/{anvisd,agent}.env`, and the panel's
+   nginx site on port 1500. Its certificate is self-signed for a week: as soon as the host name
+   points to the server, the panel orders one from Let's Encrypt and renews it by itself.
+5. **Makes the first administrator**, `admin`, with a random password kept in
+   `/root/anvis-admin-password` (0600), starts everything and prints the panel's address.
 
-The first visit to the setup link opens the **setup wizard**: administrator account (+ TOTP),
-server name and IP addresses, name servers, default PHP version, the first hosting plan, and the
-acceptance of the licence terms. Everything can be changed later in the panel.
+Run again, it changes nothing that is already in place (the settings, the certificate and the
+administrator are kept). The first sign-in opens the **setup wizard**: the server's name, name
+servers and the first hosting plan. Everything can be changed later in the panel.
 
 ## Options
 
 ```
-install.sh [--hostname panel.example.com] [--without mail,dns,ftp] [--db mariadb|mysql]
-           [--php 8.1,8.2,8.3,8.4] [--adopt ispmanager] [--unattended --admin-email …]
+install.sh [--hostname panel.example.com] [--db mariadb|mysql] [--yes]
+           [--release DIR|URL] [--pubkey KEY]
 ```
 
-`--adopt ispmanager` installs next to an existing ISPmanager 6 server, imports its state
-(accounts, sites, certificates, mail, databases, DNS) and keeps the existing file layout, so
-sites keep serving. The old panel can then be stopped.
+`--yes` (or `--unattended`) skips the question. `--release` installs a given release (a
+directory, or a `…/releases/download/vX.Y.Z/` address); `--pubkey` is for tests with their own
+key. An existing ISPmanager server moves with `anvis-cutover` instead ([CUTOVER.md](CUTOVER.md)).
+Mail, DNS and FTP servers, several PHP versions and Ubuntu/Debian are not installed by the
+script yet.
+
+The installer is tested on every change (`deploy/tools/install-it.sh`): a fresh Rocky Linux 9
+container, a release signed with a throw-away key; it checks the refusals, the install, that the
+administrator signs in and makes an account through the agent, and that a second run is harmless.
 
 ## Updates and removal
 

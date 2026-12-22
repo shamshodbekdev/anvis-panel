@@ -20,7 +20,7 @@ production deployment is [xosting.net](https://xosting.net) (anvis.xosting.net).
 
 ```sh
 # on a fresh AlmaLinux / Rocky Linux 9 server, as root   (installer: see docs/INSTALL.md)
-curl -fsSL https://raw.githubusercontent.com/shamshodbekdev/anvis-panel/main/deploy/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/shamshodbekdev/anvis-panel/main/deploy/install.sh | bash
 ```
 
 | | |
