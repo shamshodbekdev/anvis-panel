@@ -80,4 +80,13 @@ func TestApplyCrontabs(t *testing.T) {
 	if len(sn.CronJobs) != 2 || sn.CronJobs[0] != want[0] || sn.CronJobs[1] != want[1] {
 		t.Fatalf("%+v", sn.CronJobs)
 	}
+	// the previous panel's switched-off jobs: the same format, every job off
+	off := fstest.MapFS{"u2": {Data: []byte("MAILTO=\"\"\n## queue\n* * * * *\tqueue run\n")}, "root": {Data: []byte("* * * * *\tx\n")}}
+	jobs, skipped, err = ApplyDisabledCrontabs(sn, off)
+	if err != nil || jobs != 1 || skipped != 0 {
+		t.Fatal(jobs, skipped, err)
+	}
+	if got := sn.CronJobs[2]; got != (store.CronJob{Account: "u2", Schedule: "* * * * *", Command: "queue run", Description: "queue"}) {
+		t.Fatalf("%+v", got)
+	}
 }

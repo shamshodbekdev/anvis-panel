@@ -148,6 +148,17 @@ func ApplyMySQLGrants(sn *store.Snapshot, r io.Reader) (int, error) {
 // panel's own jobs are the system's, not an account's. It returns how many jobs it
 // took and how many lines it skipped because the node would refuse them.
 func ApplyCrontabs(sn *store.Snapshot, spool fs.FS) (jobs, skipped int, err error) {
+	return applyCrontabs(sn, spool, true)
+}
+
+// ApplyDisabledCrontabs takes the jobs the previous panel switched off: it moves them out of
+// the account's crontab into a file of the same name and format of its own
+// (/usr/local/mgr5/var/disabledcron/<account>). They are imported switched off.
+func ApplyDisabledCrontabs(sn *store.Snapshot, dir fs.FS) (jobs, skipped int, err error) {
+	return applyCrontabs(sn, dir, false)
+}
+
+func applyCrontabs(sn *store.Snapshot, spool fs.FS, active bool) (jobs, skipped int, err error) {
 	for _, a := range sn.Accounts {
 		if a.Level != ispmgr.LevelUser {
 			continue
@@ -166,7 +177,7 @@ func ApplyCrontabs(sn *store.Snapshot, spool fs.FS) (jobs, skipped int, err erro
 		}
 		for _, j := range list {
 			sn.CronJobs = append(sn.CronJobs, store.CronJob{Account: a.Name, Schedule: j.Schedule,
-				Command: j.Command, Description: j.Description, Active: j.Active})
+				Command: j.Command, Description: j.Description, Active: j.Active && active})
 		}
 		jobs += len(list)
 		skipped += bad
