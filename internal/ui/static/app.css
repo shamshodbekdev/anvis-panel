@@ -88,7 +88,7 @@ kbd{font:600 11px/1 var(--font);color:var(--muted);background:var(--panel);borde
 .btn.small{height:28px;padding:0 10px;font-size:12px;border-radius:8px}
 .btn.wide{width:100%}
 .btn.big{height:46px;padding:0 18px;font-size:15px;border-radius:12px;gap:8px}
-.btn.primary.big{background:linear-gradient(135deg,var(--blue),color-mix(in srgb,var(--blue) 62%,#06b6d4));border:0;
+.btn.primary.big{background:linear-gradient(135deg,var(--blue),color-mix(in srgb,var(--blue) 55%,#7c3aed));border:0;
   box-shadow:0 12px 28px -12px color-mix(in srgb,var(--blue) 80%,transparent)}
 .btn.primary.big .ico{transition:transform .2s var(--ease)}
 .btn.primary.big:hover .ico{transform:translateX(3px)}
@@ -163,10 +163,10 @@ details.more summary{cursor:pointer;font-weight:600;color:var(--blue);margin-bot
 /* ================================================================ sign-in */
 .auth{min-height:100vh;display:grid;grid-template-columns:minmax(0,1.08fr) minmax(0,1fr);background:var(--bg)}
 .auth-art{position:relative;overflow:hidden;color:#fff;padding:40px 52px;display:flex;flex-direction:column;gap:36px;
-  background:linear-gradient(150deg,#1e1b4b 0%,#312e81 40%,#1e3a8a 72%,#0e7490 100%)}
+  background:linear-gradient(150deg,#1e1b4b 0%,#33197a 42%,#4c1d95 70%,#2e1065 100%)}
 .auth-orbs i{position:absolute;border-radius:50%;animation:float 18s ease-in-out infinite}
 .auth-orbs .o1{width:560px;height:560px;left:-200px;top:-220px;background:radial-gradient(closest-side,rgba(129,140,248,.55),transparent)}
-.auth-orbs .o2{width:520px;height:520px;right:-220px;bottom:-200px;background:radial-gradient(closest-side,rgba(45,212,191,.42),transparent);animation-delay:-6s}
+.auth-orbs .o2{width:520px;height:520px;right:-220px;bottom:-200px;background:radial-gradient(closest-side,rgba(16,185,129,.3),transparent);animation-delay:-6s}
 .auth-orbs .o3{width:320px;height:320px;right:18%;top:22%;background:radial-gradient(closest-side,rgba(244,114,182,.3),transparent);animation-delay:-10s}
 .auth-grid{position:absolute;inset:0;opacity:.12;
   background-image:linear-gradient(rgba(255,255,255,.5) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.5) 1px,transparent 1px);
