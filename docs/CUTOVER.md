@@ -50,6 +50,10 @@ anvis-cutover status
 
 3. `anvis-cutover preflight` until it says `all good`.
 
+4. `deploy/cutover/sites-check.py save /root/sites-before.json` just before the switch: every
+   site nginx serves, asked on its own address over HTTP and HTTPS (status, type, size, PHP or
+   gateway error text). The file names the sites: it is written for root only.
+
 ## The switch
 
 `anvis-cutover switch -staff-env <the platform's env file>` (the file's `ISPMANAGER_USERNAME`
@@ -71,6 +75,11 @@ before; the password is never printed):
 Clients keep their base URL, and customers' bookmarks and one-time login links keep working:
 the address is the same, the program behind it is not. Then run the platform's end-to-end
 suites against it (temporary test accounts, removed afterwards).
+
+`deploy/cutover/sites-check.py compare /root/sites-before.json` after the switch, after
+`mail` and `finish`, and after anything else that touches the sites: it names each site that
+answers otherwise (a dynamic page may change within bounds, see `move-accounts.py`) and exits 1.
+A site that differs is a reason to stop and look, and to roll back if the cause is the switch.
 
 ## Rollback
 

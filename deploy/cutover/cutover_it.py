@@ -141,6 +141,26 @@ def setup():
 
 
 setup()
+
+# sites-check: what the sites answer is saved, and a site that answers otherwise is named
+os.makedirs("/srv/sc", exist_ok=True); open("/srv/sc/index.html", "w").write("<p>shop</p>\n" * 40)
+open("/etc/nginx/conf.d/zz-sc.conf", "w").write("server {\n\tlisten 127.0.0.1:80;\n\tserver_name sc.example www.sc.example;\n\troot /srv/sc;\n}\n")
+sh("nginx", "-s", "reload")
+sc = lambda: sh("curl", "-s", "--resolve", "sc.example:80:127.0.0.1", "http://sc.example/").stdout
+until = lambda ok: next((True for _ in range(200) if ok() or time.sleep(0.05)), False)
+check("  a site to look at", until(lambda: "shop" in sc()))
+r = sh("python3", "/deploy/cutover/sites-check.py", "save", "/root/sites.json")
+saved = json.load(open("/root/sites.json"))["sites"] if r.returncode == 0 else []
+check("sites-check saves what each site answers", r.returncode == 0 and any(x["name"] == "sc.example" and x["seen"]["http"][0] == "200" for x in saved)
+      and oct(os.stat("/root/sites.json").st_mode & 0o777) == "0o600", r.stdout + r.stderr)
+r = sh("python3", "/deploy/cutover/sites-check.py", "compare", "/root/sites.json")
+check("  the same answers compare equal", r.returncode == 0 and "DIFF" not in r.stdout, r.stdout + r.stderr)
+open("/srv/sc/index.html", "w").write("<b>Fatal error</b>: Uncaught Error\n")
+r = sh("python3", "/deploy/cutover/sites-check.py", "compare", "/root/sites.json")
+check("  a site that changed is named", r.returncode == 1 and "DIFF sc.example" in r.stdout, r.stdout + r.stderr)
+os.remove("/etc/nginx/conf.d/zz-sc.conf"); sh("nginx", "-s", "reload")
+check("  and it is gone again", until(lambda: "Fatal error" not in sc()))
+
 TRAFSTAT = "/etc/nginx/vhosts-includes/nginx-trafstat-log.conf"
 MOVED = ("/etc/nginx/vhosts-includes/disabled.conf", "/etc/httpd/conf.d/disabled.conf", "/etc/httpd/conf.d/letsencrypt.conf",
          "/etc/proftpd/conf.d/trafflog.conf")
