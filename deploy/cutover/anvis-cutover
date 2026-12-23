@@ -12,8 +12,9 @@
 #                                           answers on the old panel's address and port
 #   anvis-cutover rollback                  the old panel back, exactly as it was
 #   anvis-cutover finish                    after the switch, before /usr/local/mgr5 goes: the
-#                                           sites' traffic log moves to AnvisPanel's own
-#                                           (a rollback puts it back too)
+#                                           sites' traffic log, the disabled page, Apache's ACME
+#                                           alias and proftpd's log move to AnvisPanel's places;
+#                                           lists what still reads it (a rollback undoes it)
 #   anvis-cutover status
 #
 # What switch changes, and rollback puts back (kept in /var/lib/anvis-cutover, root only):
@@ -40,6 +41,7 @@ TRAFSTAT_INCLUDE=/etc/nginx/vhosts-includes/nginx-trafstat-log.conf
 TRAFFIC_FORMAT=/etc/nginx/conf.d/anvis-traffic-format.conf
 TRAFFIC_INCLUDE=/etc/nginx/vhosts-includes/anvis-traffic.conf
 TRAFFIC_LOG=/var/log/nginx/anvis-traffic.log
+DISABLED=${ANVIS_CUTOVER_DISABLED:-/usr/share/anvis/disabled}
 # the project's release key (internal/release.PublicKey; a test keeps the two equal)
 RELEASE_KEY=6gzYLzgKK6jFy9PR2cYiTaAp97buCfhMkDKAw+p6ywY=
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -368,7 +370,69 @@ unfinish() {
   [ -f "$STATE/nginx-trafstat-log.conf.before" ] && mv -f "$STATE/nginx-trafstat-log.conf.before" "$TRAFSTAT_INCLUDE"
   rm -f "$TRAFFIC_INCLUDE" "$TRAFFIC_FORMAT"
   [ -f "$STATE/agent.env.before" ] && cp -p "$STATE/agent.env.before" "$ETC/agent.env"
+  restore_repointed
+  local u
+  for u in httpd proftpd; do
+    systemctl is-active --quiet "$u.service" 2>/dev/null && systemctl reload "$u.service"
+  done
   rm -f "$STATE/finished"
+}
+
+# repoint FILE OLD NEW: FILE reads NEW where it read OLD; its first state is kept in
+# $STATE/files for a rollback, and the file is named in $repointed
+repointed=""
+repoint() {
+  local f=$1 old=$2 new=$3 keep
+  [ -f "$f" ] && grep -qF -- "$old" "$f" || return 0
+  keep="$STATE/files$f"
+  if [ ! -e "$keep" ]; then install -d -m 0700 "$(dirname "$keep")"; cp -p "$f" "$keep"; fi
+  sed -i "s#${old//./\\.}#$new#g" "$f"
+  repointed="$repointed $f"
+  say "moved $f: $old -> $new"
+}
+
+# restore_repointed [FILE...]: the kept first state back (all of them without arguments)
+restore_repointed() {
+  local f
+  if [ $# = 0 ]; then
+    [ -d "$STATE/files" ] || return 0
+    while IFS= read -r f; do set -- "$@" "${f#"$STATE/files"}"; done < <(find "$STATE/files" -type f)
+  fi
+  for f in "$@"; do
+    [ -f "$STATE/files$f" ] && cp -p "$STATE/files$f" "$f" && rm -f "$STATE/files$f"
+  done
+  return 0
+}
+
+# the rest of what reads $MGR outside the sites moves to AnvisPanel's places; run again, it
+# moves what is still left (servers check their configuration first; refused, it is put back)
+move_rest() {
+  say "== the disabled page, Apache's ACME alias, proftpd's transfer log"
+  install -d -m 0755 "$DISABLED"
+  if [ -d "$MGR/www/disabled" ] && [ -z "$(ls -A "$DISABLED")" ]; then cp -a "$MGR/www/disabled/." "$DISABLED/"; fi
+  [ -e "$DISABLED/index.html" ] || echo 'This site is disabled.' > "$DISABLED/index.html"
+  repointed=""
+  repoint /etc/nginx/vhosts-includes/disabled.conf "$MGR/www/disabled/" "$DISABLED/"
+  repoint /etc/httpd/conf.d/disabled.conf "$MGR/www/disabled/" "$DISABLED/"
+  repoint /etc/httpd/conf.d/letsencrypt.conf "$MGR/www/letsencrypt/" "$LIB/acme-challenge/"
+  repoint /etc/proftpd/conf.d/trafflog.conf "$MGR/var/xferlog" /var/log/proftpd/xferlog
+  [ -n "$repointed" ] || { ok "nothing to move"; return 0; }
+  local why=""
+  nginx -t >/dev/null 2>&1 || why="nginx -t"
+  if [ -z "$why" ] && command -v httpd >/dev/null && ! httpd -t >/dev/null 2>&1; then why="httpd -t"; fi
+  if [ -z "$why" ] && command -v proftpd >/dev/null && ! proftpd -t >/dev/null 2>&1; then why="proftpd -t"; fi
+  if [ -n "$why" ]; then
+    # shellcheck disable=SC2086
+    restore_repointed $repointed
+    die "$why refused the moved files; they are as they were"
+  fi
+  install -d -m 0755 /var/log/proftpd
+  systemctl reload nginx
+  local u
+  for u in httpd proftpd; do
+    systemctl is-active --quiet "$u.service" 2>/dev/null && systemctl reload "$u.service"
+  done
+  ok "moved:$repointed"
 }
 
 # leftovers: configuration outside the sites that still reads files under $MGR (only the file
@@ -388,7 +452,7 @@ leftovers() {
 cmd_finish() {
   need_root
   [ -f "$STATE/switched" ] || die "not switched"
-  if [ -f "$STATE/finished" ]; then say "finished already, $(cat "$STATE/finished")"; leftovers; return 0; fi
+  if [ -f "$STATE/finished" ]; then say "finished already, $(cat "$STATE/finished")"; move_rest; leftovers; return 0; fi
   local old; old=$(traffic_log)
   say "== the sites' traffic: $TRAFFIC_LOG"
   # no count runs while the log moves
@@ -419,6 +483,7 @@ cmd_finish() {
   fi
   systemctl start anvis-agent.service
   ok "the sites' traffic is written to $TRAFFIC_LOG and counted from there; nothing of it is left under $MGR"
+  move_rest
   leftovers
 }
 
@@ -436,5 +501,5 @@ case ${1:-} in
   rollback) shift; cmd_rollback "$@" ;;
   finish) shift; cmd_finish "$@" ;;
   status) shift; cmd_status "$@" ;;
-  *) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

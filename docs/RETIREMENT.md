@@ -173,7 +173,7 @@ without issues; documentation and the platform's runbooks updated.
 
 | Gap | Needed by | Plan |
 |---|---|---|
-| `finish` moves every §3 file, not only the traffic log | Phase 3 | extend `anvis-cutover finish`, tests in cutover-it |
+| `finish` moves every §3 file, not only the traffic log | Phase 3 | ✅ traffic log, disabled page (nginx and Apache), Apache's ACME alias, proftpd's log (cutover-it); the mail transport and the request-limit page still to come |
 | Package adoption (`--justdb` after copying) | Phase 3 | `anvis-cutover finish`, tested in cutover-it with stand-in packages |
 | Request-limit page without the old DDoS service | Phase 3 | the agent's limit zones; the one site using the old include re-applied |
 | Service watch (the old panel restarted crashed servers) | Phase 3 | `Restart=on-failure` drop-ins for nginx, httpd, exim, dovecot, proftpd, pdns, mysqld; checked by stopping a server in a container test |

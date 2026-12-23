@@ -25,6 +25,6 @@ docker run --rm -v "$PWD":/src -v "$work":/out -v "$AGENT_BIN":/agent:ro -v anvi
   /tmp/anvisctl release-key > /out/pubkey'
 docker run --rm -v "$work":/work:ro -v "$PWD/deploy":/deploy:ro \
   -v "$PWD/internal/importer/testdata/ispmgr.sql":/ispmgr.sql:ro "$ROCKY" sh -c '
-  dnf -q -y install python3 mysql-server nginx openssl procps-ng util-linux cronie iproute systemd libcap >/dev/null 2>&1 &&
+  dnf -q -y install python3 mysql-server nginx httpd openssl procps-ng util-linux cronie iproute systemd libcap >/dev/null 2>&1 &&
   setcap -r /usr/libexec/mysqld &&
   python3 /deploy/cutover/cutover_it.py'

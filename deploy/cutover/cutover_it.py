@@ -110,6 +110,16 @@ def setup():
     open("/etc/nginx/vhosts-includes/disabled.conf", "w").write(f"location /disabled/ {{\n\talias {MGR}/www/disabled/;\n}}\n")
     open("/etc/nginx/vhosts-includes/guard.conf", "w").write(
         f"location @guard {{\n\tproxy_pass http://unix:{MGR}/tmp/guard.sock;\n\tproxy_set_header X-Guard-Secret {GUARD_SECRET};\n}}\n")
+    # its disabled page and Apache's includes, proftpd's transfer log
+    os.makedirs(f"{MGR}/www/disabled", exist_ok=True); open(f"{MGR}/www/disabled/index.html", "w").write("old disabled page\n")
+    os.makedirs(f"{MGR}/www/letsencrypt", exist_ok=True)
+    for name, path, url in (("disabled", f"{MGR}/www/disabled/", "/disabled/"),
+                            ("letsencrypt", f"{MGR}/www/letsencrypt/", "/.well-known/acme-challenge/")):
+        open(f"/etc/httpd/conf.d/{name}.conf", "w").write(
+            f'Alias {url} {path}\n<Directory "{path}">\n\tOrder allow,deny\n\tAllow from all\n\t<IfVersion >= 2.4>\n'
+            f'\t\tAllowOverride None\n\t\tRequire all granted\n\t</IfVersion>\n</Directory>\n')
+    os.makedirs("/etc/proftpd/conf.d", exist_ok=True)
+    open("/etc/proftpd/conf.d/trafflog.conf", "w").write(f"TransferLog\t{MGR}/var/xferlog\n")
     os.makedirs("/etc/nginx/vhosts/uxsaaa", exist_ok=True)
     open("/etc/nginx/vhosts/uxsaaa/x.example.conf", "w").write(f"# {MGR}/www/x\n")
     # a job the account switched off: the previous panel keeps it out of the crontab, in a file of its own
@@ -123,7 +133,9 @@ def setup():
 
 setup()
 TRAFSTAT = "/etc/nginx/vhosts-includes/nginx-trafstat-log.conf"
-before = {p: digest(p) for p in ("/var/spool/cron/root", "/etc/nginx/vhosts-includes/letsencrypt.conf", TRAFSTAT)}
+MOVED = ("/etc/nginx/vhosts-includes/disabled.conf", "/etc/httpd/conf.d/disabled.conf", "/etc/httpd/conf.d/letsencrypt.conf",
+         "/etc/proftpd/conf.d/trafflog.conf")
+before = {p: digest(p) for p in ("/var/spool/cron/root", "/etc/nginx/vhosts-includes/letsencrypt.conf", TRAFSTAT) + MOVED}
 key = open("/work/pubkey").read().strip()
 
 # ---- install ----------------------------------------------------------------------------
@@ -239,10 +251,16 @@ check("  what the old log still held is counted next", work == "a.example.uz 10 
 check("  nothing of it is left under the old panel's directory",
       not os.path.exists(f"{MGR}/var/nginx.log") and not os.path.exists(f"{MGR}/var/nginx.log.work"))
 check("  the agent runs again", sh("systemctl", "is-active", "anvis-agent").returncode == 0)
+check("  the disabled page, Apache's ACME alias and proftpd's log moved",
+      all(MGR not in open(p).read() for p in MOVED)
+      and "alias /usr/share/anvis/disabled/;" in open("/etc/nginx/vhosts-includes/disabled.conf").read()
+      and "Alias /.well-known/acme-challenge/ /var/lib/anvis/acme-challenge/\n" in open("/etc/httpd/conf.d/letsencrypt.conf").read()
+      and open("/etc/proftpd/conf.d/trafflog.conf").read() == "TransferLog\t/var/log/proftpd/xferlog\n", r.stdout)
+check("  the page itself is the one visitors saw", open("/usr/share/anvis/disabled/index.html").read() == "old disabled page\n")
+check("  httpd -t passes", sh("httpd", "-t").returncode == 0, sh("httpd", "-t").stderr)
 check("  what still reads the old panel's directory is listed, file and paths only",
-      f"left  /etc/nginx/vhosts-includes/disabled.conf still reads {MGR}/www/disabled/\n" in r.stdout
-      and f"left  /etc/nginx/vhosts-includes/guard.conf still reads {MGR}/tmp/guard.sock\n" in r.stdout
-      and "2 file(s) above still need" in r.stdout and GUARD_SECRET not in r.stdout + r.stderr
+      f"left  /etc/nginx/vhosts-includes/guard.conf still reads {MGR}/tmp/guard.sock\n" in r.stdout
+      and "1 file(s) above still need" in r.stdout and GUARD_SECRET not in r.stdout + r.stderr
       and "/etc/nginx/vhosts/" not in r.stdout and "nginx-trafstat" not in r.stdout, r.stdout)
 r = cut("finish")
 check("  a second finish changes nothing", r.returncode == 0 and "finished already" in r.stdout
@@ -266,6 +284,8 @@ check("  the old traffic include byte for byte, AnvisPanel's gone", digest(TRAFS
       and not os.path.exists("/etc/nginx/vhosts-includes/anvis-traffic.conf")
       and not os.path.exists("/etc/nginx/conf.d/anvis-traffic-format.conf"))
 check("  agent.env as before finish", digest("/etc/anvis/agent.env") == agent_env, open("/etc/anvis/agent.env").read())
+check("  the moved files byte for byte", all(digest(p) == before[p] for p in MOVED),
+      [p for p in MOVED if digest(p) != before[p]])
 check("  not finished any more", "finished" not in cut("status").stdout)
 check("  the panel's nginx site is gone, nginx -t passes", not os.path.exists("/etc/nginx/conf.d/anvis-panel.conf")
       and sh("nginx", "-t").returncode == 0)

@@ -97,6 +97,11 @@ lasts as long as the old panel's licence.
   old log still holds is handed to the agent's next count, and `--traffic-log` follows. Lines a
   worker writes to the old file during nginx's reload, a second or so, are not counted. A rollback
   undoes it as well; `finish` a second time changes nothing.
+- `finish` also moves the disabled-site page (copied to `/usr/share/anvis/disabled`, nginx and
+  Apache includes), Apache's ACME alias (to `/var/lib/anvis/acme-challenge`) and proftpd's
+  transfer log (`/var/log/proftpd/xferlog`), each file kept first for a rollback; nginx -t,
+  httpd -t and proftpd -t decide, and a refusal puts the files back. Run again, it moves what
+  is still left.
 - `finish` then lists the configuration outside the sites that still reads files under
   `/usr/local/mgr5` (file and paths only; run it again after moving one). On an ISPmanager 6
   node expect: exim's delivery transport (`sbin/dovecot_lda`, the old panel's wrapper around
