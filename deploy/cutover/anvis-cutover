@@ -8,8 +8,10 @@
 #   anvis-cutover rehearse                  imports into a scratch database and serves it on
 #                                           loopback, read-only, while the old panel keeps
 #                                           running; checks the import answers; removes it all
-#   anvis-cutover switch [-staff-env FILE]  freeze, final import, stop the old panel, AnvisPanel
-#                                           answers on the old panel's address and port
+#   anvis-cutover switch [-staff-env FILE] [-public-url URL]
+#                                           freeze, final import, stop the old panel, AnvisPanel
+#                                           answers on the old panel's address and port (a
+#                                           browser there is sent on to URL; programs are not)
 #   anvis-cutover rollback                  the old panel back, exactly as it was
 #   anvis-cutover finish                    after the switch, before /usr/local/mgr5 goes: the
 #                                           sites' traffic log, the disabled page, Apache's ACME
@@ -271,9 +273,20 @@ cmd_rehearse() {
 }
 
 # ---- switch and rollback ------------------------------------------------------------------
-nginx_site() { # IP CERT KEY
+nginx_site() { # IP CERT KEY [PUBLIC_URL]
+  local to_public=""
+  if [ -n "${4:-}" ]; then
+    # a person who opens the old address in a browser goes to the panel's new one; programs
+    # (POST, or out= / authinfo= in the query) keep being answered here
+    to_public=$(printf '\t\tif ($anvis_browser) {\n\t\t\treturn 301 %s$request_uri;\n\t\t}\n' "${4%/}")
+  fi
   cat <<EOF
 # AnvisPanel on the previous panel's address (anvis-cutover switch; removed by rollback)
+map "\$request_method:\$arg_out\$arg_authinfo" \$anvis_browser {
+	default 0;
+	"GET:" 1;
+	"HEAD:" 1;
+}
 server {
 	listen $1:1500 ssl;
 	server_name _;
@@ -282,7 +295,11 @@ server {
 	ssl_protocols TLSv1.2 TLSv1.3;
 	client_max_body_size 512m;
 	proxy_read_timeout 300s;
+	location = /healthz {
+		proxy_pass http://127.0.0.1:1600;
+	}
 	location / {
+$to_public
 		proxy_pass http://127.0.0.1:1600;
 		proxy_set_header Host \$host:\$server_port;
 		proxy_set_header X-Forwarded-For \$remote_addr;
@@ -296,7 +313,15 @@ EOF
 cmd_switch() {
   need_root
   local staff_env=""
-  while [ $# -gt 0 ]; do case $1 in -staff-env) staff_env=$2; shift 2 ;; *) die "switch: unknown $1" ;; esac; done
+  local public_url=""
+  while [ $# -gt 0 ]; do case $1 in
+    -staff-env) staff_env=$2; shift 2 ;;
+    -public-url) public_url=$2; shift 2 ;;
+    *) die "switch: unknown $1" ;;
+  esac; done
+  if [ -n "$public_url" ] && ! [[ $public_url =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?/?$ ]]; then
+    die "switch: -public-url must be https://host[:port]"
+  fi
   [ -f "$STATE/switched" ] && die "already switched (anvis-cutover rollback first)"
   cmd_preflight
   install -d -m 0700 "$STATE"
@@ -332,7 +357,7 @@ cmd_switch() {
   install -m 0600 "$MGR/$crt" "$ETC/tls/panel.crt"
   install -m 0600 "$MGR/$key" "$ETC/tls/panel.key"
   printf 'location ^~ /.well-known/acme-challenge/ {\n\talias %s/acme-challenge/;\n}\n' "$LIB" > "$LE_INCLUDE"
-  nginx_site "$ip" "$ETC/tls/panel.crt" "$ETC/tls/panel.key" > "$NGINX_SITE"
+  nginx_site "$ip" "$ETC/tls/panel.crt" "$ETC/tls/panel.key" "$public_url" > "$NGINX_SITE"
   if ! nginx -t >/dev/null 2>&1; then nginx -t || true; die "nginx refused the panel's site"; fi
   systemctl enable anvis-agent.service anvisd.service >/dev/null 2>&1 || true
   systemctl start anvis-agent.service anvisd.service

@@ -73,7 +73,14 @@ before; the password is never printed):
    anything before fails — the switch rolls itself back before it exits.
 
 Clients keep their base URL, and customers' bookmarks and one-time login links keep working:
-the address is the same, the program behind it is not. Then run the platform's end-to-end
+the address is the same, the program behind it is not.
+
+`-public-url https://panel.example.com` gives the panel a name of its own as well: a browser
+that opens the old address (a GET or HEAD with neither `out=` nor `authinfo=`) is sent there
+with its path and query (`301`), so bookmarks and one-time login links land on the new name;
+programs — every POST, and every request naming `out=` or `authinfo=` — are answered on the old
+address as before. Serve the new name with `deploy/cutover/public-site.conf` (its certificate
+first, as the file says). Then run the platform's end-to-end
 suites against it (temporary test accounts, removed afterwards).
 
 `deploy/cutover/sites-check.py compare /root/sites-before.json` after the switch, after

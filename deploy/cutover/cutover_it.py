@@ -351,8 +351,26 @@ check("runtime: built, checked, then latest", r.returncode == 0 and calls[-1] ==
 # ---- retire: the point of no return ---------------------------------------------------------
 r = cut("retire")
 check("retire before a switch is refused", r.returncode != 0 and "not switched" in r.stderr, r.stderr)
-r = cut("switch", "-staff-env", "/root/platform.env")
-check("switch again", r.returncode == 0, r.stdout + r.stderr)
+r = cut("switch", "-public-url", "http://panel.example")
+check("a public URL that is not https:// is refused", r.returncode != 0 and "https://" in r.stderr
+      and not os.path.exists("/var/lib/anvis-cutover/switched"), r.stderr)
+r = cut("switch", "-staff-env", "/root/platform.env", "-public-url", "https://panel.example/")
+check("switch again, with the panel's new address", r.returncode == 0, r.stdout + r.stderr)
+
+
+def answer(path, *more):
+    a = ["curl", "-sk", "-o", "/dev/null", "-w", "%{http_code} %{redirect_url}", "--max-time", "10",
+         "--resolve", f"{HOST}:1500:{IP}", *more, f"https://{HOST}:1500{path}"]
+    return sh(*a).stdout
+
+
+check("  a browser on the old address goes to the new one, path kept",
+      answer("/ispmgr?func=auth&key=k1") == "301 https://panel.example/ispmgr?func=auth&key=k1", answer("/ispmgr?func=auth&key=k1"))
+check("  the health check is answered there", answer("/healthz").startswith("200"), answer("/healthz"))
+check("  a program asking with out= is answered there", answer("/ispmgr?func=whoami&out=json")[:3] not in ("301", "000"),
+      answer("/ispmgr?func=whoami&out=json"))
+check("  and one posting", answer("/ispmgr", "--data", "func=whoami&out=json")[:3] not in ("301", "000"),
+      answer("/ispmgr", "--data", "func=whoami&out=json"))
 r = cut("retire")
 check("retire before finish is refused", r.returncode != 0 and "finish first" in r.stderr, r.stderr)
 check("finish again", cut("finish").returncode == 0)
