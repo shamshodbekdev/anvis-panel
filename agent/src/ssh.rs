@@ -134,7 +134,7 @@ impl Drop for Slot {
 }
 
 /// The account name of a uid (getpwuid_r).
-fn name_of_uid(uid: u32) -> Option<String> {
+pub(crate) fn name_of_uid(uid: u32) -> Option<String> {
     let mut pw: libc::passwd = unsafe { std::mem::zeroed() };
     let mut buf = vec![0 as libc::c_char; 16384];
     let mut out: *mut libc::passwd = std::ptr::null_mut();

@@ -29,6 +29,9 @@ ENV GOFIPS140=off GOTOOLCHAIN=local
 
 COPY anvis-use anvis-init anvis-python /usr/local/bin/
 COPY profile.sh /etc/profile.d/anvis.sh
+# sendmail (PHP's mail(), cron, scripts) goes to the node's mail gate
+COPY anvis-sendmail /usr/sbin/sendmail
+RUN chmod 755 /usr/sbin/sendmail && ln -sf /usr/sbin/sendmail /usr/lib/sendmail
 RUN chmod 755 /usr/local/bin/anvis-use /usr/local/bin/anvis-init /usr/local/bin/anvis-python && /usr/local/bin/anvis-use --manifest > /usr/share/anvis-runtime/manifest.txt
 
 ENTRYPOINT ["/usr/bin/tini", "--"]

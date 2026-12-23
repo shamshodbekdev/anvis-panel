@@ -1,7 +1,8 @@
 //! An account's container (docs/HOSTING-CONTAINERS.md): everything the account runs — PHP-FPM,
 //! its apps and bots, cron, its SSH sessions — in one container of the `anvis-runtime` image,
 //! as the account's UID, without capabilities, with a read-only root and the plan's limits.
-//! Only the account's home is mounted (at the same path), plus the database sockets.
+//! Only the account's home is mounted (at the same path), plus the database sockets and the
+//! mail gate.
 //!
 //! `container.ensure` makes it or brings it in line: limits Docker can change on a running
 //! container (CPU, memory, processes) change in place; anything else (image, mounts, IO
@@ -31,6 +32,9 @@ pub struct ContainerConfig {
     pub tmp_mb: u32,
     /// <state_dir>/<account>/apps.json: what anvis-init runs (root's, mounted read-only).
     pub state_dir: String,
+    /// The mail gate's directory on the host (agent/src/mailgate.rs), mounted read-only at
+    /// /run/anvis-mail where the image's sendmail knocks. Empty: none.
+    pub mail_dir: String,
 }
 
 impl Default for ContainerConfig {
@@ -44,6 +48,7 @@ impl Default for ContainerConfig {
             sockets: vec!["/var/lib/mysql".into(), "/run/postgresql".into()],
             tmp_mb: 256,
             state_dir: "/var/lib/anvis/accounts".into(),
+            mail_dir: String::new(),
         }
     }
 }
@@ -273,6 +278,13 @@ impl<S: Sys> Ops<S> {
         ];
         for s in &c.sockets {
             fixed.push(format!("--volume={s}:{s}:ro"));
+        }
+        if !c.mail_dir.is_empty() {
+            fixed.push(format!(
+                "--volume={}:{}:ro",
+                c.mail_dir,
+                crate::mailgate::DIR
+            ));
         }
         let state = self.account_state_dir(&u.name)?;
         fixed.push(format!(

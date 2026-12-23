@@ -1,0 +1,36 @@
+#!/usr/bin/python3 -I
+# sendmail inside an account's container (PHP's mail(), cron, scripts): hands the message to
+# the node's mail gate, which sends it through the host's exim as this account
+# (agent/src/mailgate.rs). Exit status 0 when the host queued it, 75 (EX_TEMPFAIL) otherwise.
+import json
+import socket
+import sys
+
+SOCKET = "/run/anvis-mail/mail.sock"  # agent/src/mailgate.rs: DIR, socket "mail.sock"
+
+
+def main():
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        s.connect(SOCKET)
+        s.sendall(json.dumps({"args": sys.argv[1:]}).encode() + b"\n")
+        answers = s.makefile("rb")
+        reply = json.loads(answers.readline().decode() or "{}")
+        if reply.get("go"):
+            # accepted: the message, then the gate's last word
+            src = sys.stdin.buffer
+            while chunk := src.read(65536):
+                s.sendall(chunk)
+            s.shutdown(socket.SHUT_WR)
+            reply = json.loads(answers.readline().decode() or "{}")
+    except (OSError, ValueError) as e:
+        print(f"sendmail: the mail gate cannot be reached: {e}", file=sys.stderr)
+        return 75
+    if reply.get("ok"):
+        return 0
+    print(f"sendmail: {reply.get('error', 'refused')}", file=sys.stderr)
+    return 75
+
+
+if __name__ == "__main__":
+    sys.exit(main())

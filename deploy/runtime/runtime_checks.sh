@@ -61,4 +61,6 @@ ok "a process limit holds" '[ "$(cat /sys/fs/cgroup/pids.max 2>/dev/null || cat 
 mkdir -p "$HOME/pysite" && printf 'import os, sys\nprint(sys.prefix, os.environ.get("SOCKET"), sys.argv[1:])\n' > "$HOME/pysite/server.py"
 ok "anvis-python without a venv" '(cd "$HOME/pysite" && ANVIS_SOCKET=/tmp/s.sock anvis-python server.py a1) | grep -q "^/usr.* /tmp/s.sock \[.a1.\]"'
 ok "anvis-python with its venv" '(cd "$HOME/pysite" && python3 -m venv .venv && anvis-python server.py) | grep -q "^$HOME/pysite/.venv None"'
+# sendmail is the node's mail gate's client; without the gate a temporary failure, as sendmail
+ok "sendmail without the mail gate: a temporary failure" 'printf "Subject: t\n\nx\n" | /usr/sbin/sendmail -t; test $? -eq 75'
 exit $fail

@@ -274,7 +274,7 @@ panel() {
   grep -Eq 'usrquota|uquota|prjquota|pquota' <<< "$(findmnt -no OPTIONS / 2>/dev/null)" && quota=/
   if [ ! -f "$ETC/agent.env" ]; then
     { echo "# anvis-agent's arguments (see anvis-agent --help)"
-      echo "ANVIS_AGENT_ARGS=--allow-uid $(id -u anvis) --socket-gid $(id -g anvis) --default-ip ${ip:-0.0.0.0} --backend-ip 127.0.0.1 --ssh-socket /run/anvis/ssh.sock"
+      echo "ANVIS_AGENT_ARGS=--allow-uid $(id -u anvis) --socket-gid $(id -g anvis) --default-ip ${ip:-0.0.0.0} --backend-ip 127.0.0.1 --ssh-socket /run/anvis/ssh.sock --mail-dir /run/anvis-mail"
     } > "$ETC/agent.env"
     chmod 0640 "$ETC/agent.env"; chgrp anvis "$ETC/agent.env"
   fi

@@ -13,6 +13,7 @@ mod files;
 mod ftp;
 mod guard;
 mod mail;
+mod mailgate;
 mod maps;
 mod ops;
 mod pg;
@@ -28,7 +29,8 @@ use std::sync::Arc;
 const USAGE: &str =
     "usage: anvis-agent [render] [--socket PATH] [--socket-gid GID] [--allow-uid UID]... \
 [--node NAME] [--home-base DIR] [--web-group NAME] [--web-user NAME] [--max-in-flight N] \
-[--default-ip IP] [--backend-ip IP] [--backend-port N] [--dhparam FILE] [--no-apache] [--logrotate-dir DIR | --no-logrotate]
+[--default-ip IP] [--backend-ip IP] [--backend-port N] [--dhparam FILE] [--no-apache] [--logrotate-dir DIR | --no-logrotate] \
+[--ssh-socket PATH] [--mail-dir DIR] [--sendmail PATH]
 
 anvis-agent render reads sites (a JSON array) on stdin and prints their nginx and Apache
 configuration as JSON, without root and without touching the system.";
@@ -57,6 +59,7 @@ fn main() {
         ssh::enter(&socket);
     }
     let mut ssh_socket: Option<String> = None;
+    let mut mail_dir: Option<String> = None;
     let mut it = std::env::args().skip(1).peekable();
     let render = it.next_if(|a| a == "render").is_some();
     while let Some(flag) = it.next() {
@@ -91,6 +94,8 @@ fn main() {
             "--io-device" => cfg.container.io_device = val(),
             "--docker" => cfg.container.docker = val(),
             "--ssh-socket" => ssh_socket = Some(val()),
+            "--mail-dir" => mail_dir = Some(val()),
+            "--sendmail" => cfg.mail.sendmail = val(),
             "--account-state" => cfg.container.state_dir = val(),
             "--max-in-flight" => max_in_flight = num(&val()) as usize,
             "--version" => {
@@ -101,6 +106,10 @@ fn main() {
         }
     }
     cfg.web = web;
+    if let Some(dir) = &mail_dir {
+        // the gate's directory is mounted into every container (its sendmail knocks there)
+        cfg.container.mail_dir = dir.clone();
+    }
     if render {
         render_stdin(&cfg.web);
         return;
@@ -140,6 +149,18 @@ fn main() {
         let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o666));
         let s = Arc::clone(&srv);
         std::thread::spawn(move || s.serve_ssh(l));
+    }
+    if let Some(dir) = mail_dir {
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755));
+        let path = format!("{dir}/{}", mailgate::SOCKET_NAME);
+        let _ = std::fs::remove_file(&path);
+        let l = std::os::unix::net::UnixListener::bind(&path)
+            .unwrap_or_else(|e| die(&format!("bind {path}: {e}")));
+        // every local user may knock; the peer's uid decides (only managed accounts send)
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o666));
+        let s = Arc::clone(&srv);
+        std::thread::spawn(move || s.serve_mail(l));
     }
     srv.serve(listener);
 }

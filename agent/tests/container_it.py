@@ -44,9 +44,16 @@ os.makedirs("/run/anvis", exist_ok=True)
 subprocess.run(["groupadd", "-r", "anvisweb"])
 subprocess.run(["useradd", "-r", "apache"])
 os.makedirs(f"{WORK}/www", exist_ok=True)
+# the host's sendmail, stood in: who ran it, with what, and the message
+os.makedirs("/tmp/sent", mode=0o1777, exist_ok=True)
+os.chmod("/tmp/sent", 0o1777)
+with open("/usr/local/bin/sendmail-standin", "w") as f:
+    f.write('#!/bin/sh\n{ id -un; echo "$@"; cat; } > "$(mktemp /tmp/sent/m.XXXXXX)"\n')
+os.chmod("/usr/local/bin/sendmail-standin", 0o755)
 subprocess.Popen(["/usr/sbin/anvis-agent", "--home-base", f"{WORK}/www", "--runtime-image", IMAGE,
                   "--hosting-network", NET, "--hosting-bridge", f"anvit{ID}"[:15], "--account-state", f"{WORK}/state",
-                  "--ssh-socket", "/run/anvis/ssh.sock"], stderr=open("/tmp/agent.log", "w"))
+                  "--ssh-socket", "/run/anvis/ssh.sock", "--mail-dir", f"{WORK}/mail",
+                  "--sendmail", "/usr/local/bin/sendmail-standin"], stderr=open("/tmp/agent.log", "w"))
 for _ in range(100):
     if os.path.exists(SOCK):
         break
@@ -123,6 +130,32 @@ r = call("container.app.log", account=a, name="bot")
 check("an app's log, read as the account", r.get("ok") and r["result"]["text"] == "bot-said-hi\n", r)
 r = call("container.app.log", account=a, name="evil")
 check("  a log linked to root's file shows nothing", r.get("ok") and r["result"]["text"] == "" or code(r) == "failed", r)
+
+# mail: the image's sendmail hands the message to the gate, which sends it as the account
+for n in (a, b):
+    dst = f"{WORK}/www/{n}/data/sendmail"
+    open(dst, "w").write(open("/anvis-sendmail").read())
+    os.chmod(dst, 0o755)
+sent = lambda: sorted(open(f"/tmp/sent/{m}").read() for m in os.listdir("/tmp/sent"))
+r = ex(a, "printf 'Subject: hi\\n\\nbody\\n' | ~/sendmail -t -i -fnoreply@a.uz")
+got = sent()
+check("mail from a container goes out through the host's sendmail, as the account",
+      r.returncode == 0 and len(got) == 1 and got[0] == f"{a}\n-i -t -f noreply@a.uz\nSubject: hi\n\nbody\n",
+      (r.returncode, r.stderr, got))
+check("  the gate's directory is read-only inside", ex(a, "touch /run/anvis-mail/x").returncode != 0)
+r = ex(a, "echo x | ~/sendmail -C /tmp/my.conf someone@a.uz")
+check("  options beyond PHP's are refused", r.returncode == 75 and "not allowed" in r.stderr and len(sent()) == 1,
+      (r.returncode, r.stderr))
+r = ex(b, "printf 'Subject: b\\n\\nb\\n' | ~/sendmail x@b.uz")
+check("  the other account's mail is its own", r.returncode == 0 and any(m.startswith(f"{b}\n-i x@b.uz") for m in sent()),
+      (r.stderr, sent()))
+subprocess.run(["useradd", "-M", "notanaccount"])
+# the same client on the host side of the socket
+open("/tmp/sendmail-host", "w").write(open("/anvis-sendmail").read().replace("/run/anvis-mail/", f"{WORK}/mail/"))
+r = subprocess.run(["runuser", "-u", "notanaccount", "--", "/usr/bin/python3", "/tmp/sendmail-host", "x@b.uz"],
+                   input="x\n", capture_output=True, text=True)
+check("  a host user who is no account sends nothing", r.returncode == 75 and "not a hosting account" in r.stderr
+      and len(sent()) == 2, (r.returncode, r.stderr))
 
 # SSH and SFTP: the host's sshd with the panel's drop-in, the password set in the panel
 subprocess.run(["ssh-keygen", "-q", "-A"], check=True)

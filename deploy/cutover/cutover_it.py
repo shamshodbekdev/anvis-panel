@@ -162,12 +162,13 @@ check("  the agent counts the traffic log the old panel's nginx writes",
 check("  the programs", sh("/usr/sbin/anvisd", "-version").stdout.strip() == "anvisd 0.0.1")
 # an earlier release's install wrote agent.env before these flags existed
 full = open("/etc/anvis/agent.env").read()
-old = full.replace(" --ssh-socket /run/anvis/ssh.sock", "").replace(f" --traffic-log {MGR}/var/nginx.log", "")
+old = full.replace(" --ssh-socket /run/anvis/ssh.sock", "").replace(" --mail-dir /run/anvis-mail", "").replace(f" --traffic-log {MGR}/var/nginx.log", "")
 open("/etc/anvis/agent.env", "w").write(old.replace("--backend-ip 127.0.0.1", "--backend-ip 127.0.0.1 --max-in-flight 7"))
 r = cut("install", "/work/rel", "-pubkey", key)
 cur = open("/etc/anvis/agent.env").read()
 check("install again: an earlier agent.env gets the flags added since, the rest kept",
-      r.returncode == 0 and cur.count("--ssh-socket /run/anvis/ssh.sock") == 1 and cur.count(f"--traffic-log {MGR}/var/nginx.log") == 1
+      r.returncode == 0 and cur.count("--ssh-socket /run/anvis/ssh.sock") == 1 and cur.count("--mail-dir /run/anvis-mail") == 1
+      and cur.count(f"--traffic-log {MGR}/var/nginx.log") == 1
       and "--max-in-flight 7" in cur, r.stdout + r.stderr + cur)
 r = cut("install", "/work/rel", "-pubkey", key)
 check("  and once more: nothing added twice", open("/etc/anvis/agent.env").read() == cur, open("/etc/anvis/agent.env").read())

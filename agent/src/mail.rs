@@ -20,6 +20,8 @@ pub struct MailConfig {
     /// Owner of exim's map files and keys, and the group that reads dovecot.passwd.
     pub exim_user: String,
     pub dovecot_group: String,
+    /// The host's sendmail, given the containers' mail (mailgate).
+    pub sendmail: String,
 }
 
 impl Default for MailConfig {
@@ -29,6 +31,7 @@ impl Default for MailConfig {
             dovecot_passwd: "/etc/dovecot/dovecot.passwd".into(),
             exim_user: "exim".into(),
             dovecot_group: "dovecot".into(),
+            sendmail: "/usr/sbin/sendmail".into(),
         }
     }
 }

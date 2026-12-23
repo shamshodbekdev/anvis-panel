@@ -137,7 +137,7 @@ cmd_install() {
   local ip; ip=$(old_ip || true)
   if [ ! -f "$ETC/agent.env" ]; then
     { echo "# anvis-agent's arguments (see anvis-agent --help)"
-      printf 'ANVIS_AGENT_ARGS=--allow-uid %s --socket-gid %s --default-ip %s --backend-ip 127.0.0.1 --ssh-socket /run/anvis/ssh.sock' \
+      printf 'ANVIS_AGENT_ARGS=--allow-uid %s --socket-gid %s --default-ip %s --backend-ip 127.0.0.1 --ssh-socket /run/anvis/ssh.sock --mail-dir /run/anvis-mail' \
         "$(id -u anvis)" "$(id -g anvis)" "${ip:-0.0.0.0}"
       [ -f /etc/ssl/certs/dhparam4096.pem ] && printf ' --dhparam /etc/ssl/certs/dhparam4096.pem'
       # the sites' traffic log the previous panel's nginx include already writes
@@ -149,6 +149,7 @@ cmd_install() {
     # an earlier install's file: flags added since then are appended, nothing else changes
     local tl; tl=$(traffic_log)
     agent_flag --ssh-socket /run/anvis/ssh.sock
+    agent_flag --mail-dir /run/anvis-mail
     [ -z "$tl" ] || agent_flag --traffic-log "$tl"
   fi
   if [ ! -f "$ETC/anvisd.env" ]; then

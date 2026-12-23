@@ -68,7 +68,7 @@ follow the account's defaults (`/var/www/<account>/.anvis/env`), changeable with
 | Using the host's CPU / memory / disk IO / processes | cgroup limits from the plan (table below), swap off, OOM inside the container only |
 | Filling the disk | XFS project quota on the home (as today, inodes too); `/tmp` a size-limited tmpfs counted in memory |
 | Reaching other accounts or host services over the network | Own network namespace on the `anvis-hosting` network (bridge `anvis0`) with inter-container traffic off; `deploy/firewall/anvis-firewall` (unit `anvis-firewall.service`, after Docker): nothing on the host from the bridge (`INPUT` → `ANVIS-IN`), no SMTP to the world on port 25 and no metadata address (`DOCKER-USER` → `ANVIS-FWD`); databases only through their sockets; Docker's own DNS answers inside the namespace. Tested in a throw-away namespace (`make firewall-it`) |
-| Sending spam | Outgoing port 25 closed; mail goes through the host's exim with the account's SMTP limits |
+| Sending spam | Outgoing port 25 closed; mail goes through the host's exim with the account's SMTP limits: the image's `sendmail` (PHP's `mail()`, cron, scripts) is `anvis-sendmail`, which hands the message to the agent's mail gate (`--mail-dir /run/anvis-mail`, mounted read-only into every container). The agent takes the account from the socket's peer credentials and runs the host's sendmail as that account, with only `-t`, `-i`, `-f`/`-r`, `-F` and recipients let through (at most 100), a message of at most 30 MiB, five at once per account. Tested in `container-it` |
 | A fork bomb, a stuck bot | `pids.max`; anvis-init restarts crashed apps with back-off and stops a crash loop |
 
 Limits (the plan's fields, as with LVE):

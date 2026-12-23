@@ -27,4 +27,5 @@ printf 'FROM %s\nRUN dnf -q -y install python3 procps-ng openssh-server rsync >/
 docker run --rm -e IT_ID="$ID" -e WORK="$WORK" -e IMAGE="$IMAGE" -e NET="$NET" \
   -v /var/run/docker.sock:/var/run/docker.sock -v "$(command -v docker):/usr/bin/docker:ro" \
   -v "$WORK:$WORK" -v "$AGENT_BIN:/usr/sbin/anvis-agent:ro" -v "$PWD/agent/tests/container_it.py:/cit.py:ro" -v "$PWD/deploy/ssh/anvis-ssh.conf:/anvis-ssh.conf:ro" \
+  -v "$PWD/deploy/runtime/anvis-sendmail:/anvis-sendmail:ro" \
   "$ROCKY" sh -c 'dnf -q -y install python3 openssh-server openssh-clients openssl rsync >/dev/null 2>&1 && python3 /cit.py'
