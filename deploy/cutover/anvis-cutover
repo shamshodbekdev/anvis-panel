@@ -345,11 +345,9 @@ cmd_switch() {
     chmod a-x "$MGR/bin/core"
   fi
   "$MGR/sbin/mgrctl" -m ispmgr exit >/dev/null 2>&1 || true
-  local unit
-  for unit in $(systemctl list-units --no-legend --plain 'core-*.scope' 'ispmgr-*.scope' 2>/dev/null | awk '{print $1}'); do
-    systemctl stop "$unit" >/dev/null 2>&1 || true
-  done
-  pkill -f "^$MGR/bin/core" 2>/dev/null || true
+  # only the core's own processes: never its scopes, which also hold what it started for the
+  # accounts (their pm2 daemons and apps) and would stop with them
+  pkill -f "^$MGR/bin/core " 2>/dev/null || true
   sed -E "/^[^#].*${MGR//\//\\/}\//s/^/#anvis-cutover# /" "$STATE/crontab.before" | crontab -
   ok "old panel stopped"
 

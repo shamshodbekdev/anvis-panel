@@ -8,7 +8,7 @@ server that answers "old panel"), its cron jobs in root's crontab, its nginx inc
 challenges, and mgrctl. systemd is replaced by a stand-in that starts the units AnvisPanel ships
 from their own ExecStart, User and EnvironmentFile lines.
 """
-import hashlib, json, os, socket, subprocess, sys, time
+import hashlib, json, os, shutil, socket, subprocess, sys, time
 
 CUT = "/deploy/cutover/anvis-cutover"
 MGR = "/usr/local/mgr5"
@@ -99,7 +99,9 @@ def setup():
     open(f"{MGR}/sbin/mgrctl", "w").write("#!/bin/sh\necho \"$@\" >> /var/log/mgrctl.calls\n")
     # its core, which every mgrctl call starts
     os.makedirs(f"{MGR}/bin", exist_ok=True)
-    open(f"{MGR}/bin/core", "w").write("#!/bin/sh\nexit 0\n")
+    # (running, it has started an account's app: the app must outlive it)
+    # (a real program: the switch finds it by its path)
+    shutil.copy(os.path.realpath(sys.executable), f"{MGR}/bin/core")
     os.chmod(f"{MGR}/bin/core", 0o755)
     os.chmod(f"{MGR}/sbin/mgrctl", 0o755)
     open("/fake-ihttpd.py", "w").write(FAKE_IHTTPD)
@@ -237,6 +239,11 @@ check("  root's crontab as it was", digest("/var/spool/cron/root") == before["/v
 open("/etc/anvis/anvisd.env", "w").write(good_env)
 
 # ---- switch ---------------------------------------------------------------------------------
+APP = "import time; time.sleep(7001)"
+subprocess.Popen([f"{MGR}/bin/core", "-c", "import subprocess, sys, time; subprocess.Popen(['/usr/bin/python3', '-c', "
+                  f"{APP!r}]); time.sleep(7000)"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+alive = lambda pat: sh("pgrep", "-f", pat).returncode == 0
+check("the old core runs, with an account's app it started", until(lambda: alive(f"^{MGR}/bin/core ") and alive("time.sleep.7001")))
 r = cut("switch", "-staff-env", "/root/platform.env")
 check("switch", r.returncode == 0, r.stdout + r.stderr)
 check("  the password is not printed", STAFF_PW not in r.stdout + r.stderr)
@@ -263,6 +270,8 @@ check("  the old panel's server is stopped and disabled", sh("systemctl", "is-ac
       sh("systemctl", "is-enabled", "ihttpd").returncode != 0)
 check("  mgrctl was told to exit", "-m ispmgr exit" in open("/var/log/mgrctl.calls").read())
 check("  its core cannot be started again", os.stat(f"{MGR}/bin/core").st_mode & 0o111 == 0)
+check("  its core has stopped", until(lambda: not alive(f"^{MGR}/bin/core ")))
+check("  the app it had started still runs", alive("time.sleep.7001"))
 check("  challenges come from AnvisPanel's webroot", "/var/lib/anvis/acme-challenge/" in open("/etc/nginx/vhosts-includes/letsencrypt.conf").read())
 check("  the certificate copy is root's only", oct(os.stat("/etc/anvis/tls/panel.key").st_mode & 0o777) == "0o600")
 r = cut("switch")
