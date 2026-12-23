@@ -86,6 +86,11 @@ check("panel files: key 0600, settings 0640 root:anvis",
       and shutil.os.stat("/etc/anvis/anvisd.env").st_gid == int(sh("id", "-g", "anvis").stdout))
 for u in ("anvisd.service", "anvis-agent.service"):
     check(f"unit {u} as in deploy/systemd", open(f"/etc/systemd/system/{u}").read() == open(f"/deploy/systemd/{u}").read())
+drop = open("/deploy/systemd/anvis-restart.conf").read()
+check("the servers start again after a failure (drop-ins as in deploy/systemd)",
+      all(open(f"/etc/systemd/system/{u}.service.d/anvis-restart.conf").read() == drop for u in ("nginx", "httpd", "php-fpm"))
+      and sh("systemd-analyze", "verify", "/usr/lib/systemd/system/nginx.service").returncode == 0,
+      sh("systemd-analyze", "verify", "/usr/lib/systemd/system/nginx.service").stderr)
 
 before = open("/root/anvis-admin-password").read()
 r = install("--pubkey", KEY)

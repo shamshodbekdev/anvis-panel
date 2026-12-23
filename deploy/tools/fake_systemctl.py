@@ -89,6 +89,9 @@ argv = sys.argv[1:]
 now = "--now" in argv
 cmd, names = argv[0], [a if "." in a else a + ".service" for a in argv[1:] if not a.startswith("-")]
 if cmd == "daemon-reload": sys.exit(0)
+if cmd == "cat":  # a unit the node has: its file, or one of the stand-ins
+    sys.exit(0 if all(os.path.exists("/etc/systemd/system/" + n) or os.path.exists("/usr/lib/systemd/system/" + n)
+                      or n in BUILTIN or n == "ihttpd.service" for n in names) else 1)
 rc = 0
 for n in names:
     if n in BUILTIN:

@@ -258,6 +258,10 @@ check("  the disabled page, Apache's ACME alias and proftpd's log moved",
       and open("/etc/proftpd/conf.d/trafflog.conf").read() == "TransferLog\t/var/log/proftpd/xferlog\n", r.stdout)
 check("  the page itself is the one visitors saw", open("/usr/share/anvis/disabled/index.html").read() == "old disabled page\n")
 check("  httpd -t passes", sh("httpd", "-t").returncode == 0, sh("httpd", "-t").stderr)
+drop = open("/deploy/systemd/anvis-restart.conf").read()
+check("  the node's servers start again after a failure (drop-ins)",
+      all(open(f"/etc/systemd/system/{u}.service.d/anvis-restart.conf").read() == drop for u in ("nginx", "httpd", "crond"))
+      and not os.path.exists("/etc/systemd/system/exim.service.d/anvis-restart.conf"), r.stdout)
 check("  what still reads the old panel's directory is listed, file and paths only",
       f"left  /etc/nginx/vhosts-includes/guard.conf still reads {MGR}/tmp/guard.sock\n" in r.stdout
       and "1 file(s) above still need" in r.stdout and GUARD_SECRET not in r.stdout + r.stderr
@@ -284,6 +288,8 @@ check("  the old traffic include byte for byte, AnvisPanel's gone", digest(TRAFS
       and not os.path.exists("/etc/nginx/vhosts-includes/anvis-traffic.conf")
       and not os.path.exists("/etc/nginx/conf.d/anvis-traffic-format.conf"))
 check("  agent.env as before finish", digest("/etc/anvis/agent.env") == agent_env, open("/etc/anvis/agent.env").read())
+check("  the restart drop-ins are gone", not [d for d in os.listdir("/etc/systemd/system")
+                                          if os.path.exists(f"/etc/systemd/system/{d}/anvis-restart.conf")])
 check("  the moved files byte for byte", all(digest(p) == before[p] for p in MOVED),
       [p for p in MOVED if digest(p) != before[p]])
 check("  not finished any more", "finished" not in cut("status").stdout)

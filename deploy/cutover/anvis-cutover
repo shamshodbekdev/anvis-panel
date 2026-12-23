@@ -371,6 +371,11 @@ unfinish() {
   rm -f "$TRAFFIC_INCLUDE" "$TRAFFIC_FORMAT"
   [ -f "$STATE/agent.env.before" ] && cp -p "$STATE/agent.env.before" "$ETC/agent.env"
   restore_repointed
+  local f
+  for f in /etc/systemd/system/*.service.d/anvis-restart.conf; do
+    [ -f "$f" ] && rm -f -- "$f"
+  done
+  systemctl daemon-reload 2>/dev/null || true
   local u
   for u in httpd proftpd; do
     systemctl is-active --quiet "$u.service" 2>/dev/null && systemctl reload "$u.service"
@@ -435,6 +440,24 @@ move_rest() {
   ok "moved:$repointed"
 }
 
+# the servers the previous panel's service monitor watched are started again by systemd
+# when they stop on a failure (deploy/systemd/anvis-restart.conf; a rollback removes them)
+RESTART_UNITS=${ANVIS_CUTOVER_RESTART_UNITS:-nginx httpd php-fpm mysqld mariadb exim dovecot proftpd pdns crond fail2ban}
+restart_dropins() {
+  local u n="" units
+  read -ra units <<< "$RESTART_UNITS"
+  for u in "${units[@]}"; do
+    systemctl cat "$u.service" >/dev/null 2>&1 || continue
+    [ -f "/etc/systemd/system/$u.service.d/anvis-restart.conf" ] && continue
+    install -d -m 0755 "/etc/systemd/system/$u.service.d"
+    install -m 0644 "$HERE/../systemd/anvis-restart.conf" "/etc/systemd/system/$u.service.d/anvis-restart.conf"
+    n="$n $u"
+  done
+  [ -z "$n" ] && return 0
+  systemctl daemon-reload
+  ok "started again after a failure:$n"
+}
+
 # leftovers: configuration outside the sites that still reads files under $MGR (only the file
 # and the paths are printed: some of these files hold secrets)
 LEFTOVER_DIRS=${ANVIS_CUTOVER_LEFTOVER_DIRS:-/etc/nginx /etc/httpd /etc/exim /etc/dovecot /etc/proftpd.conf /etc/proftpd /etc/named.conf /etc/logrotate.d /etc/cron.d}
@@ -452,7 +475,7 @@ leftovers() {
 cmd_finish() {
   need_root
   [ -f "$STATE/switched" ] || die "not switched"
-  if [ -f "$STATE/finished" ]; then say "finished already, $(cat "$STATE/finished")"; move_rest; leftovers; return 0; fi
+  if [ -f "$STATE/finished" ]; then say "finished already, $(cat "$STATE/finished")"; move_rest; restart_dropins; leftovers; return 0; fi
   local old; old=$(traffic_log)
   say "== the sites' traffic: $TRAFFIC_LOG"
   # no count runs while the log moves
@@ -484,6 +507,7 @@ cmd_finish() {
   systemctl start anvis-agent.service
   ok "the sites' traffic is written to $TRAFFIC_LOG and counted from there; nothing of it is left under $MGR"
   move_rest
+  restart_dropins
   leftovers
 }
 

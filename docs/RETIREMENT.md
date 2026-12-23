@@ -42,7 +42,7 @@ Status: ✅ done and tested in CI · 🟡 built, live step pending · 🔴 open.
 | Python / Node.js sites | apps in the account's container | 🟡 with the container moves | runtime-it, container-it |
 | Node.js version list (`nodejsctl cache_ver`) | anvisd fetches nodejs.org daily | ✅ | Go tests |
 | Usage numbers (`usagestat`, `periodic`, `sysinfostat`) | quota and traffic collectors in anvisd | ✅ | Go tests |
-| Service monitoring (`srvmon`) | systemd `Restart=` for the panel's units; the platform's own alerting service watches the node | 🟡 see §5 | — |
+| Service monitoring (`srvmon`) | systemd `Restart=on-failure` drop-ins for the node's servers; the platform's own alerting service watches the node | ✅ built, 🟡 with `finish` | install-it, cutover-it |
 | System packages (`pkgupdate.sh`, `pkgupgrade.sh`) | the distribution's `dnf` (security updates in a maintenance window) | 🟡 Phase 5 | — |
 | Its own log clean-up (`deletearchivelogs`) | goes with the old panel | — | — |
 | DNSSEC DS checks (`checkdsrecords`) | not used (DNSSEC is off at the registrar) | — | — |
@@ -176,7 +176,7 @@ without issues; documentation and the platform's runbooks updated.
 | `finish` moves every §3 file, not only the traffic log | Phase 3 | ✅ traffic log, disabled page (nginx and Apache), Apache's ACME alias, proftpd's log (cutover-it); the mail transport and the request-limit page still to come |
 | Package adoption (`--justdb` after copying) | Phase 3 | `anvis-cutover finish`, tested in cutover-it with stand-in packages |
 | Request-limit page without the old DDoS service | Phase 3 | the agent's limit zones; the one site using the old include re-applied |
-| Service watch (the old panel restarted crashed servers) | Phase 3 | `Restart=on-failure` drop-ins for nginx, httpd, exim, dovecot, proftpd, pdns, mysqld; checked by stopping a server in a container test |
+| Service watch (the old panel restarted crashed servers) | Phase 3 | ✅ `Restart=on-failure` drop-ins (`deploy/systemd/anvis-restart.conf`) for the node's servers: written by the installer and by `anvis-cutover finish`, removed by a rollback (install-it, cutover-it) |
 | Usage history like lvestats | Phase 4 | container CPU/memory/IO per account in anvisd's store, shown in the panel |
 | MySQL and httpd replacement steps | Phase 5 | a script for the rehearsal machine, kept in `deploy/convert/` |
 

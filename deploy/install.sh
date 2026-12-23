@@ -324,6 +324,23 @@ EOF
     created=1
   fi
 
+  # servers that stop on a failure are started again (deploy/systemd/anvis-restart.conf)
+  local u
+  for u in nginx httpd php-fpm mariadb mysqld fail2ban; do
+    [ -f "/usr/lib/systemd/system/$u.service" ] || continue
+    install -d -m 0755 "/etc/systemd/system/$u.service.d"
+    cat > "/etc/systemd/system/$u.service.d/anvis-restart.conf" <<'EOF'
+# AnvisPanel: a server that stops on a failure is started again (the previous panel's service
+# monitor did this). Installed as <unit>.service.d/anvis-restart.conf for the node's servers.
+[Unit]
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Restart=on-failure
+RestartSec=5
+EOF
+  done
   systemctl daemon-reload
   svc anvis-agent.service; svc anvisd.service
   systemctl reload nginx
