@@ -304,6 +304,38 @@ func TestRedisAndTheMoveIntoAContainer(t *testing.T) {
 		t.Fatalf("a.uz with its app stopped: %+v", b)
 	}
 	_ = as("anvis.app.resume", url.Values{"elid": {apiID}})
+	// the way back: sites on the node's PHP again, the container gone, the apps kept
+	if d := e.call(t, "uxs1:uxs1 pw", "anvis.container.leave", url.Values{"elid": {"uxs1"}}); d.Error == nil {
+		t.Fatal("an account moved itself back")
+	}
+	e.agent.failNext = "web.apply:failed"
+	if d := e.call(t, admin(), "anvis.container.leave", url.Values{"elid": {"uxs1"}}); d.Error == nil {
+		t.Fatal("a refused way back reported done")
+	}
+	if in, _ := e.st.InContainer(ctx, "uxs1"); !in || e.agent.containers["uxs1"].limits.CPU == 0 {
+		t.Fatal("a refused way back left the account half moved")
+	}
+	if d := e.call(t, admin(), "anvis.container.leave", url.Values{"elid": {"uxs1"}}); d.Error != nil {
+		t.Fatalf("%+v", d.Error)
+	}
+	if in, _ := e.st.InContainer(ctx, "uxs1"); in {
+		t.Fatal("still marked moved")
+	}
+	if _, ok := e.agent.containers["uxs1"]; ok || e.agent.ssh["uxs1"] {
+		t.Fatal("the container stayed")
+	}
+	if b := e.agent.sites["a.uz"].Backend; b.Kind != "php" || b.Handler == "container" {
+		t.Fatalf("a.uz after leaving: %+v", b)
+	}
+	if n, _ := e.st.CountApps(ctx, "uxs1"); n == 0 {
+		t.Fatal("the apps were lost")
+	}
+	if d := e.call(t, admin(), "anvis.container.leave", url.Values{"elid": {"uxs1"}}); d.Error != nil {
+		t.Fatal("leaving twice:", d.Error)
+	}
+	if d := e.call(t, admin(), "anvis.container.move", url.Values{"elid": {"uxs1"}}); d.Error != nil {
+		t.Fatalf("%+v", d.Error)
+	}
 	// it follows the account: suspended, resumed, a new plan, gone
 	_ = e.call(t, admin(), "user.suspend", url.Values{"elid": {"uxs1"}})
 	if !e.agent.containers["uxs1"].suspended || e.agent.ssh["uxs1"] {

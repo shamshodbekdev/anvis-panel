@@ -104,6 +104,16 @@ func (s *Store) UnmarkInContainer(ctx context.Context, account string) error {
 	return err
 }
 
+// ContainerSince is when the account moved into its container (0: not moved).
+func (s *Store) ContainerSince(ctx context.Context, account string) (int64, error) {
+	var at int64
+	err := s.db.QueryRowContext(ctx, `SELECT moved_at FROM account_containers WHERE account = ?`, account).Scan(&at)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return at, err
+}
+
 // InContainer tells whether the account's processes run in its container.
 func (s *Store) InContainer(ctx context.Context, account string) (bool, error) {
 	n, err := s.count(ctx, `SELECT COUNT(*) FROM account_containers WHERE account = ?`, account)

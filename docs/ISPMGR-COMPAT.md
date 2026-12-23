@@ -96,7 +96,7 @@ Legend: **H** = hosting-service, **M** = mobile panel. `su` = called with `su=<a
 | `ftp.user`, `ftp.user.edit`, `ftp.user.delete` | H (usage), M (su) | list · form/submit · action |
 | `domain` | H (usage, su) | list |
 | `scheduler`, `scheduler.edit`, `scheduler.delete`, `scheduler.suspend`, `scheduler.resume` | M (su) | list · form/submit · actions ✅ |
-| `anvis.app`, `anvis.app.edit`, `anvis.app.delete`, `anvis.app.suspend`, `anvis.app.resume`, `anvis.app.restart`, `anvis.app.log`, `anvis.redis`, `anvis.container.move` | AnvisPanel only | list · form/submit · actions (§ Apps) |
+| `anvis.app`, `anvis.app.edit`, `anvis.app.delete`, `anvis.app.suspend`, `anvis.app.resume`, `anvis.app.restart`, `anvis.app.log`, `anvis.redis`, `anvis.container.move`, `anvis.container.leave` | AnvisPanel only | list · form/submit · actions (§ Apps) |
 
 ### Sessions
 
@@ -546,4 +546,5 @@ account into its container. The node is written first (`container.apps`), the st
 | `anvis.app.log` | the account (su) | `log`: the end of the app's log (64 KiB), read as the account in its container |
 | `anvis.redis` | the account (su) | form `enabled`, `memory_mb`, `sizes` (32,64,128,256,512), `socket` (the unix socket in the home). Submit `enabled=on` with a size, or off |
 | `anvis.container.move` | staff | `elid` = accounts: their processes move into their own containers with the plan's `limit_cl_cpu`, `limit_cl_pmem`, `limit_cl_io`, `limit_cl_nproc` (one core, 1 GB, 100 processes where unset), PHP-FPM for the versions their sites use (`limit_cl_maxentryprocs` children), their apps and Redis, SSH by `limit_shell`. Its sites are written again: PHP from the container's FPM of the site's version (`native`: 8.3), whatever the old mode; a site with an app, to the app. A failed move leaves the account as it was. A moved account's container then follows it: suspended and resumed with it, new limits from `user.edit` at once, removed with it |
+| `anvis.container.leave` | staff | `elid` = accounts: the way back from `anvis.container.move`. The account's sites are written for the node's own PHP again (the mode and version they had), then its container is removed and SSH through the gate taken away; its apps stay in the store. A node that refuses the sites leaves the account moved as it was; an account not moved is left alone |
 

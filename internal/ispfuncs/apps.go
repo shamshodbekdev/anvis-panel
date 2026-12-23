@@ -128,6 +128,7 @@ func (f *Funcs) registerApps(srv *ispmgr.Server) {
 	srv.Handle("anvis.app.log", f.appLog)
 	srv.Handle("anvis.redis", f.redisEdit)
 	srv.Handle("anvis.container.move", f.containerMove)
+	srv.Handle("anvis.container.leave", f.containerLeave)
 }
 
 // appOf returns an app the caller may manage (its own, or one of an account it manages).
@@ -661,6 +662,47 @@ func containerLimits(l store.Limits) agent.ContainerLimits {
 	}
 	return agent.ContainerLimits{CPU: num("limit_cl_cpu", 100), MemoryMB: max(num("limit_cl_pmem", 1024), 128),
 		IOKBps: num("limit_cl_io", 0), NProc: max(num("limit_cl_nproc", 100), 20)}
+}
+
+// containerLeave (staff): the way back from anvis.container.move, account by account: its
+// sites are written for the node's own PHP again, then its container goes (its apps stay in
+// the store, stopped with it). Refused by the node, the account stays moved as it was.
+func (f *Funcs) containerLeave(ctx context.Context, c *ispmgr.Call) (*ispmgr.Doc, error) {
+	if !isAdmin(c.Acting) {
+		return nil, &ispmgr.Error{Type: ispmgr.TypeAccess, Msg: "Only staff move accounts"}
+	}
+	ca, err := f.containerAgent()
+	if err != nil {
+		return nil, err
+	}
+	done := ispmgr.Done("anvis.container.leave")
+	for _, n := range elids(c) {
+		acc, err := f.Store.Account(ctx, n)
+		if err != nil || !mayManageUser(c.Acting, acc) {
+			return nil, ispmgr.ErrMissedAs("elid", "", n)
+		}
+		in, err := f.Store.InContainer(ctx, acc.Name)
+		if err == nil && in {
+			since, _ := f.Store.ContainerSince(ctx, acc.Name)
+			if err = f.Store.UnmarkInContainer(ctx, acc.Name); err == nil {
+				if err = f.reapplySitesAll(ctx, acc); err != nil {
+					// the sites stay with the container that still serves them
+					_ = f.Store.MarkInContainer(ctx, acc.Name, since)
+					_ = f.reapplySitesAll(ctx, acc)
+				}
+			}
+			if err == nil {
+				if err = ca.SetSSHAccess(ctx, acc.Name, false); err == nil {
+					err = ca.RemoveContainer(ctx, acc.Name)
+				}
+			}
+		}
+		f.audit(ctx, c, "anvis.container.leave", acc.Name, nil, err)
+		if err != nil {
+			return nil, agentError(err, "elid", n)
+		}
+	}
+	return done, nil
 }
 
 // containerMove (staff): the account's processes move into its own container with its plan's
