@@ -126,6 +126,13 @@ def setup():
             f'\t\tAllowOverride None\n\t\tRequire all granted\n\t</IfVersion>\n</Directory>\n')
     os.makedirs("/etc/proftpd/conf.d", exist_ok=True)
     open("/etc/proftpd/conf.d/trafflog.conf", "w").write(f"TransferLog\t{MGR}/var/xferlog\n")
+    # a site for sites-check (in place before nginx starts: a reload is not instant for every worker)
+    os.makedirs("/srv/sc", exist_ok=True); open("/srv/sc/index.html", "w").write("<p>shop</p>\n" * 40)
+    open("/etc/nginx/conf.d/zz-sc.conf", "w").write(
+        "server {\n\tlisten 127.0.0.1:80;\n\tserver_name sc.example www.sc.example;\n\troot /srv/sc;\n}\n")
+    # a site that loads the includes, as every site of the previous panel does
+    open("/etc/nginx/conf.d/zz-includes.conf", "w").write(
+        "server {\n\tlisten 127.0.0.3:80;\n\tserver_name includes.example;\n\tinclude /etc/nginx/vhosts-includes/*.conf;\n}\n")
     os.makedirs("/etc/nginx/vhosts/uxsaaa", exist_ok=True)
     open("/etc/nginx/vhosts/uxsaaa/x.example.conf", "w").write(f"# {MGR}/www/x\n")
     # one of the previous panel's packages, owning a file outside its directory
@@ -149,9 +156,6 @@ def setup():
 setup()
 
 # sites-check: what the sites answer is saved, and a site that answers otherwise is named
-os.makedirs("/srv/sc", exist_ok=True); open("/srv/sc/index.html", "w").write("<p>shop</p>\n" * 40)
-open("/etc/nginx/conf.d/zz-sc.conf", "w").write("server {\n\tlisten 127.0.0.1:80;\n\tserver_name sc.example www.sc.example;\n\troot /srv/sc;\n}\n")
-sh("nginx", "-s", "reload")
 sc = lambda: sh("curl", "-s", "--resolve", "sc.example:80:127.0.0.1", "http://sc.example/").stdout
 until = lambda ok: next((True for _ in range(200) if ok() or time.sleep(0.05)), False)
 check("  a site to look at", until(lambda: "shop" in sc()))
@@ -164,8 +168,7 @@ check("  the same answers compare equal", r.returncode == 0 and "DIFF" not in r.
 open("/srv/sc/index.html", "w").write("<b>Fatal error</b>: Uncaught Error\n")
 r = sh("python3", "/deploy/cutover/sites-check.py", "compare", "/root/sites.json")
 check("  a site that changed is named", r.returncode == 1 and "DIFF sc.example" in r.stdout, r.stdout + r.stderr)
-os.remove("/etc/nginx/conf.d/zz-sc.conf"); sh("nginx", "-s", "reload")
-check("  and it is gone again", until(lambda: "Fatal error" not in sc()))
+open("/srv/sc/index.html", "w").write("<p>shop</p>\n" * 40)
 
 TRAFSTAT = "/etc/nginx/vhosts-includes/nginx-trafstat-log.conf"
 MOVED = ("/etc/nginx/vhosts-includes/disabled.conf", "/etc/httpd/conf.d/disabled.conf", "/etc/httpd/conf.d/letsencrypt.conf",
@@ -396,11 +399,15 @@ check("retire while a file still reads the directory is refused, nothing changed
       r.returncode != 0 and "guard.conf" in r.stdout and os.path.isdir(MGR)
       and sh("rpm", "-q", "ispmanager-pkg-test").returncode == 0, r.stdout + r.stderr)
 os.remove("/etc/nginx/vhosts-includes/guard.conf")
+# a template of the previous panel that nginx does not load does not hold retire up
+os.makedirs("/etc/nginx/modules-includes/nginx_proxy", exist_ok=True)
+open("/etc/nginx/modules-includes/nginx_proxy/nginx_proxy.conf", "w").write(f"location /x/ {{\n\talias {MGR}/www/letsencrypt/;\n}}\n")
 BL = "/etc/nginx/vhosts-includes/blacklist-nginx.conf"
 open(BL, "w").write(f"\tlocation @blacklist {{\n\tproxy_redirect off ;\n\tproxy_pass http://unix:{MGR}/tmp/ddos.sock;\n"
                     f"\t\tproxy_set_header X_ISP_FIREWALLSEC {GUARD_SECRET};\n\t}}\n")
 r = cut("retire")
 check("retire", r.returncode == 0, r.stdout + r.stderr)
+check("  a file nginx does not load is named, not counted", "unused /etc/nginx/modules-includes/nginx_proxy/nginx_proxy.conf" in r.stdout, r.stdout)
 check("  the request-limit page is nginx's own, the token never printed",
       "return 429;" in open(BL).read() and MGR not in open(BL).read() and GUARD_SECRET not in r.stdout + r.stderr
       and GUARD_SECRET in open("/var/lib/anvis-cutover/files" + BL).read()

@@ -509,10 +509,17 @@ restart_dropins() {
 # and the paths are printed: some of these files hold secrets)
 LEFTOVER_DIRS=${ANVIS_CUTOVER_LEFTOVER_DIRS:-/etc/nginx /etc/httpd /etc/exim /etc/dovecot /etc/proftpd.conf /etc/proftpd /etc/named.conf /etc/logrotate.d /etc/cron.d}
 leftovers() {
-  local f dirs
+  local f dirs loaded
   left=0
   read -ra dirs <<< "$LEFTOVER_DIRS"
+  # an nginx file that nginx does not load (the previous panel's unused module templates)
+  # reads nothing: named, not counted
+  loaded=$(nginx -T 2>/dev/null | sed -n 's/^# configuration file \(.*\):$/\1/p')
   while IFS= read -r f; do
+    if [[ $f == /etc/nginx/* ]] && ! grep -qxF -- "$f" <<< "$loaded"; then
+      say "unused $f (nginx does not load it)"
+      continue
+    fi
     say "left  $f still reads $(grep -o "$MGR/[^ ;\"']*" "$f" | sort -u | paste -sd ' ')"
     left=$((left + 1))
   done < <(grep -rIl -- "$MGR/" "${dirs[@]}" 2>/dev/null | grep -v '/vhosts/' | sort)
