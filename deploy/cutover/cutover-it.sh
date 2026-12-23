@@ -4,8 +4,8 @@
 # port with its own certificate, its cron jobs and nginx include. A release is built and signed
 # with a throw-away key. Checks (deploy/cutover/cutover_it.py): install refuses what that key
 # did not sign; rehearse leaves nothing behind; a switch that cannot finish rolls itself back;
-# switch serves AnvisPanel on the old address with the imported accounts; rollback restores
-# every file it changed, byte for byte.
+# switch serves AnvisPanel on the old address with the imported accounts; finish moves the
+# traffic log to AnvisPanel's own; rollback restores every file they changed, byte for byte.
 #
 # Needs docker and the static agent (as the agent job builds it).
 set -euo pipefail

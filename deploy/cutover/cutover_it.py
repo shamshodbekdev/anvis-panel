@@ -115,7 +115,8 @@ def setup():
 
 
 setup()
-before = {p: digest(p) for p in ("/var/spool/cron/root", "/etc/nginx/vhosts-includes/letsencrypt.conf")}
+TRAFSTAT = "/etc/nginx/vhosts-includes/nginx-trafstat-log.conf"
+before = {p: digest(p) for p in ("/var/spool/cron/root", "/etc/nginx/vhosts-includes/letsencrypt.conf", TRAFSTAT)}
 key = open("/work/pubkey").read().strip()
 
 # ---- install ----------------------------------------------------------------------------
@@ -213,6 +214,29 @@ check("  the certificate copy is root's only", oct(os.stat("/etc/anvis/tls/panel
 r = cut("switch")
 check("a second switch is refused", r.returncode != 0 and "already switched" in r.stderr, r.stderr)
 
+# ---- finish: the sites' traffic log moves out of the old panel's directory -------------------
+agent_env = digest("/etc/anvis/agent.env")
+os.makedirs(f"{MGR}/var", exist_ok=True)
+open(f"{MGR}/var/nginx.log.work", "w").write("a.example.uz 10 90\n")  # set aside by the agent's last call
+open(f"{MGR}/var/nginx.log", "w").write("b.example.uz 1 1\n")        # written since
+r = cut("finish")
+check("finish", r.returncode == 0, r.stdout + r.stderr)
+env = open("/etc/anvis/agent.env").read()
+check("  the agent counts AnvisPanel's own log", " --traffic-log /var/log/nginx/anvis-traffic.log" in env
+      and f"{MGR}/var/nginx.log" not in env and env.count("--traffic-log") == 1, env)
+check("  every site writes it", open("/etc/nginx/vhosts-includes/anvis-traffic.conf").read()
+      == "access_log /var/log/nginx/anvis-traffic.log anvis_traffic;\n" and not os.path.exists(TRAFSTAT))
+check("  nginx -t passes", sh("nginx", "-t").returncode == 0, sh("nginx", "-t").stderr)
+work = open("/var/log/nginx/anvis-traffic.log.work").read() if os.path.exists("/var/log/nginx/anvis-traffic.log.work") else ""
+check("  what the old log still held is counted next", work == "a.example.uz 10 90\nb.example.uz 1 1\n", work)
+check("  nothing of it is left under the old panel's directory",
+      not os.path.exists(f"{MGR}/var/nginx.log") and not os.path.exists(f"{MGR}/var/nginx.log.work"))
+check("  the agent runs again", sh("systemctl", "is-active", "anvis-agent").returncode == 0)
+r = cut("finish")
+check("  a second finish changes nothing", r.returncode == 0 and "finished already" in r.stdout
+      and open("/etc/anvis/agent.env").read() == env, r.stdout + r.stderr)
+check("  status says so", "finished since" in cut("status").stdout)
+
 # ---- rollback -------------------------------------------------------------------------------
 r = cut("rollback")
 check("rollback", r.returncode == 0, r.stdout + r.stderr)
@@ -220,6 +244,11 @@ check("  the old panel answers again", panel("/") == "old panel", panel("/"))
 check("  its server enabled again", sh("systemctl", "is-enabled", "ihttpd").returncode == 0)
 check("  root's crontab byte for byte", digest("/var/spool/cron/root") == before["/var/spool/cron/root"], sh("crontab", "-l").stdout)
 check("  the nginx include byte for byte", digest("/etc/nginx/vhosts-includes/letsencrypt.conf") == before["/etc/nginx/vhosts-includes/letsencrypt.conf"])
+check("  the old traffic include byte for byte, AnvisPanel's gone", digest(TRAFSTAT) == before[TRAFSTAT]
+      and not os.path.exists("/etc/nginx/vhosts-includes/anvis-traffic.conf")
+      and not os.path.exists("/etc/nginx/conf.d/anvis-traffic-format.conf"))
+check("  agent.env as before finish", digest("/etc/anvis/agent.env") == agent_env, open("/etc/anvis/agent.env").read())
+check("  not finished any more", "finished" not in cut("status").stdout)
 check("  the panel's nginx site is gone, nginx -t passes", not os.path.exists("/etc/nginx/conf.d/anvis-panel.conf")
       and sh("nginx", "-t").returncode == 0)
 check("  AnvisPanel stopped", sh("systemctl", "is-active", "anvisd").returncode != 0 and sh("systemctl", "is-active", "anvis-agent").returncode != 0)

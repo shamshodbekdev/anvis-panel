@@ -91,7 +91,11 @@ lasts as long as the old panel's licence.
 - `anvisctl update` installs later releases; `anvisctl backup` keeps the panel's state.
 - The sites' traffic (`traff_used`) is counted from the log the previous panel's nginx include
   already writes (`/usr/local/mgr5/var/nginx.log`, `--traffic-log` in agent.env); its daemon no
-  longer empties that file, the agent does. Before `/usr/local/mgr5` is removed, point the include
-  and `--traffic-log` at `/var/log/nginx/anvis-traffic.log`.
+  longer empties that file, the agent does. Before `/usr/local/mgr5` is removed, run
+  `anvis-cutover finish`: with the agent stopped, every site's include writes
+  `/var/log/nginx/anvis-traffic.log` instead (nginx -t first; refused, nothing changes), what the
+  old log still holds is handed to the agent's next count, and `--traffic-log` follows. Lines a
+  worker writes to the old file during nginx's reload, a second or so, are not counted. A rollback
+  undoes it as well; `finish` a second time changes nothing.
 - PHP-FPM per account, AnvisGuard enforcement and the CloudLinux conversion follow as their own
   steps (ROADMAP.md).

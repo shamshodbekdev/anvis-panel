@@ -11,6 +11,9 @@
 #   anvis-cutover switch [-staff-env FILE]  freeze, final import, stop the old panel, AnvisPanel
 #                                           answers on the old panel's address and port
 #   anvis-cutover rollback                  the old panel back, exactly as it was
+#   anvis-cutover finish                    after the switch, before /usr/local/mgr5 goes: the
+#                                           sites' traffic log moves to AnvisPanel's own
+#                                           (a rollback puts it back too)
 #   anvis-cutover status
 #
 # What switch changes, and rollback puts back (kept in /var/lib/anvis-cutover, root only):
@@ -33,6 +36,10 @@ BIN=/usr/sbin
 ETC=/etc/anvis
 LIB=/var/lib/anvis
 UNITS=/etc/systemd/system
+TRAFSTAT_INCLUDE=/etc/nginx/vhosts-includes/nginx-trafstat-log.conf
+TRAFFIC_FORMAT=/etc/nginx/conf.d/anvis-traffic-format.conf
+TRAFFIC_INCLUDE=/etc/nginx/vhosts-includes/anvis-traffic.conf
+TRAFFIC_LOG=/var/log/nginx/anvis-traffic.log
 # the project's release key (internal/release.PublicKey; a test keeps the two equal)
 RELEASE_KEY=6gzYLzgKK6jFy9PR2cYiTaAp97buCfhMkDKAw+p6ywY=
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -84,7 +91,7 @@ fetch_release() { # SRC DEST: a directory, or a URL of one (…/releases/downloa
 
 # the sites' traffic log the previous panel's nginx include writes (or nothing)
 traffic_log() {
-  awk '$1 == "access_log" && $3 ~ /^ispmgr_trafstat;?$/ {print $2; exit}' /etc/nginx/vhosts-includes/nginx-trafstat-log.conf 2>/dev/null || true
+  awk '$1 == "access_log" && $3 ~ /^ispmgr_trafstat;?$/ {print $2; exit}' "$TRAFSTAT_INCLUDE" 2>/dev/null || true
 }
 
 # agent_flag FLAG VALUE: appends the flag to ANVIS_AGENT_ARGS unless it is there
@@ -336,6 +343,7 @@ cmd_rollback() {
   say "== rollback"
   systemctl stop anvisd.service anvis-agent.service 2>/dev/null || true
   systemctl disable anvisd.service anvis-agent.service >/dev/null 2>&1 || true
+  unfinish
   rm -f "$NGINX_SITE"
   [ -f "$STATE/letsencrypt.conf.before" ] && cp -p "$STATE/letsencrypt.conf.before" "$LE_INCLUDE"
   nginx -t >/dev/null 2>&1 && systemctl reload nginx || say "WARN  nginx -t fails: check $LE_INCLUDE"
@@ -354,8 +362,54 @@ cmd_rollback() {
   ok "the old panel is back (AnvisPanel ran from $since; what was changed through it since then stays on the node but is not in the old panel)"
 }
 
+# the sites' traffic log back where the previous panel had it (finish undone)
+unfinish() {
+  [ -f "$STATE/finished" ] || return 0
+  [ -f "$STATE/nginx-trafstat-log.conf.before" ] && mv -f "$STATE/nginx-trafstat-log.conf.before" "$TRAFSTAT_INCLUDE"
+  rm -f "$TRAFFIC_INCLUDE" "$TRAFFIC_FORMAT"
+  [ -f "$STATE/agent.env.before" ] && cp -p "$STATE/agent.env.before" "$ETC/agent.env"
+  rm -f "$STATE/finished"
+}
+
+cmd_finish() {
+  need_root
+  [ -f "$STATE/switched" ] || die "not switched"
+  if [ -f "$STATE/finished" ]; then say "finished already, $(cat "$STATE/finished")"; return 0; fi
+  local old; old=$(traffic_log)
+  say "== the sites' traffic: $TRAFFIC_LOG"
+  # no count runs while the log moves
+  systemctl stop anvis-agent.service
+  cp -p "$ETC/agent.env" "$STATE/agent.env.before"
+  [ -f "$TRAFSTAT_INCLUDE" ] && mv "$TRAFSTAT_INCLUDE" "$STATE/nginx-trafstat-log.conf.before"
+  date -u +%FT%TZ > "$STATE/finished"
+  echo "log_format anvis_traffic '\$server_name \$request_length \$bytes_sent';" > "$TRAFFIC_FORMAT"
+  echo "access_log $TRAFFIC_LOG anvis_traffic;" > "$TRAFFIC_INCLUDE"
+  if ! nginx -t >/dev/null 2>&1; then
+    nginx -t || true
+    unfinish; systemctl start anvis-agent.service
+    die "nginx refused the traffic log; everything is as it was"
+  fi
+  systemctl reload nginx
+  # what the previous log still holds is counted with the agent's next call
+  if [ -n "$old" ]; then
+    local f
+    for f in "$old.work" "$old"; do
+      [ -s "$f" ] && cat "$f" >> "$TRAFFIC_LOG.work"
+      rm -f "$f"
+    done
+  fi
+  if grep -Eq '^ANVIS_AGENT_ARGS=(.* )?--traffic-log ' "$ETC/agent.env"; then
+    sed -i -E "/^ANVIS_AGENT_ARGS=/s#--traffic-log [^ ]+#--traffic-log $TRAFFIC_LOG#" "$ETC/agent.env"
+  else
+    agent_flag --traffic-log "$TRAFFIC_LOG"
+  fi
+  systemctl start anvis-agent.service
+  ok "the sites' traffic is written to $TRAFFIC_LOG and counted from there; nothing of it is left under $MGR"
+}
+
 cmd_status() {
   if [ -f "$STATE/switched" ]; then say "switched since $(cat "$STATE/switched")"; else say "not switched"; fi
+  [ -f "$STATE/finished" ] && say "finished since $(cat "$STATE/finished"): the traffic log is AnvisPanel's own"
   local u; for u in ihttpd anvis-agent anvisd; do printf '%-12s %s\n' "$u" "$(systemctl is-active "$u.service" 2>/dev/null || true)"; done
 }
 
@@ -365,6 +419,7 @@ case ${1:-} in
   rehearse) shift; cmd_rehearse "$@" ;;
   switch) shift; cmd_switch "$@" ;;
   rollback) shift; cmd_rollback "$@" ;;
+  finish) shift; cmd_finish "$@" ;;
   status) shift; cmd_status "$@" ;;
-  *) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
