@@ -145,12 +145,17 @@ back, the package database from `rpmdb-before-retire.tgz`, the services enabled 
 
 ### Phase 4 — accounts into containers (canary first)
 
-1. On the owner's word: `anvis-firewall` and the sshd drop-in installed; one test account
-   moved and checked (PHP, cron, SSH, mail sending through exim, limits).
-2. A canary customer account chosen with the owner; moved; watched for a day.
-3. The rest one by one (`anvis.container.move`): per account, its sites' status codes compared
-   before/after, its cron jobs run, its apps up. Undo per account: back to LSAPI.
-4. The PM2 service that starts through `cagefs_enter` becomes an app in its container.
+1. `anvis-cutover runtime` (the image, checked); `anvis-firewall apply` and its unit; the sshd
+   drop-in (`deploy/ssh/anvis-ssh.conf`); the agent with `--mail-dir /run/anvis-mail` (added
+   by `install`).
+2. One test account moved and checked (PHP, cron, SSH, mail through the gate, limits), then
+   removed with its CageFS directory.
+3. A canary customer account chosen with the owner; moved with
+   `deploy/cutover/move-accounts.py <account>`; watched for a day.
+4. The rest one by one with the same script: every site asked over HTTP and HTTPS before and
+   after; an account whose site answers differently goes back at once
+   (`anvis.container.leave`: the node's PHP again, as before the move).
+5. The PM2 service that starts through `cagefs_enter` becomes an app in its container.
 
 ### Phase 5 — CloudLinux → AlmaLinux 9 (maintenance window)
 
@@ -178,6 +183,10 @@ without issues; documentation and the platform's runbooks updated.
 | Package adoption (`--justdb` after copying) | Phase 3 | ✅ `anvis-cutover retire`, tested in cutover-it with a stand-in package |
 | Request-limit page without the old DDoS service | Phase 3 | ✅ `retire` gives `@blacklist` to nginx (429); the site using the old include is re-applied by AnvisPanel |
 | Service watch (the old panel restarted crashed servers) | Phase 3 | ✅ `Restart=on-failure` drop-ins (`deploy/systemd/anvis-restart.conf`) for the node's servers: written by the installer and by `anvis-cutover finish`, removed by a rollback (install-it, cutover-it) |
+| The accounts' image on the node | Phase 4 | ✅ `anvis-cutover runtime`: built from `deploy/runtime`, made `latest` only after `runtime-it` passes against it |
+| PHP's `mail()` and cron mail from inside a container (port 25 is closed there) | Phase 4 | ✅ the agent's mail gate: the image's `sendmail` hands the message to the host's exim as the account (container-it) |
+| A way back for one account | Phase 4 | ✅ `anvis.container.leave`: sites on the node's PHP again first, then the container goes |
+| Moving accounts safely | Phase 4 | ✅ `deploy/cutover/move-accounts.py`: every site asked before and after; back at once when one answers differently |
 | Usage history like lvestats | Phase 4 | container CPU/memory/IO per account in anvisd's store, shown in the panel |
 | MySQL and httpd replacement steps | Phase 5 | a script for the rehearsal machine, kept in `deploy/convert/` |
 
