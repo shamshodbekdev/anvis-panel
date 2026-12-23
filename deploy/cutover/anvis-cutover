@@ -669,7 +669,10 @@ cmd_mail() {
 }
 
 mail_reload() {
-  if systemctl is-active --quiet exim.service 2>/dev/null; then systemctl reload exim.service; fi
+  # exim's own reload is SIGHUP (its daemon re-executes itself); not every unit defines reload
+  if systemctl is-active --quiet exim.service 2>/dev/null; then
+    systemctl reload exim.service 2>/dev/null || systemctl kill -s HUP --kill-who=main exim.service
+  fi
 }
 
 # ---- the accounts' image ------------------------------------------------------------------
