@@ -63,6 +63,7 @@ func setup(t *testing.T) (*ispmgr.Server, *quotaAgent) {
 			{Name: "rc2", Level: 16, Owner: "res1", Preset: "#custom", Active: true, Limits: store.Limits{"limit_quota": "100"}},
 			{Name: "uxs4", Level: 16, Preset: "nano", Active: true, Limits: store.Limits{"limit_inodes": "7"}},
 		},
+		Sites: []store.Site{{Name: "xs5.xosting.net", Account: "uxs1", Active: true, Aliases: []string{"www.xs5.xosting.net"}}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -78,6 +79,10 @@ func setup(t *testing.T) (*ispmgr.Server, *quotaAgent) {
 		"rc1": {}, "rc2": {}, "uxs4": {},
 	}}
 	srv := ispmgr.NewServer(&ispfuncs.Auth{Store: st}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	// the core's function, which the zone guard wraps
+	srv.Handle("webdomain.edit", func(_ context.Context, c *ispmgr.Call) (*ispmgr.Doc, error) {
+		return ispmgr.Form("webdomain.edit", ispmgr.Field{Key: "done", Val: ispmgr.S(c.Req.Get("name"))}), nil
+	})
 	(&Ext{Store: st, Agent: qa, Inodes: p, PerGB: per}).Register(srv)
 	return srv, qa
 }

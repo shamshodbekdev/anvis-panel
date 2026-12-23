@@ -4,6 +4,8 @@
 //
 //   - xosting.apply_limits (elid=<account> [clear=yes]) — the per-plan file-count limit.
 //   - xosting.release_mysql (elid=<account>) — frees the account's MySQL connections before it is deleted.
+//   - the zone guard around webdomain.edit: a customer may not make a name under the
+//     platform's zone (free addresses, xsN.xosting.net) a site or an alias (zone.go).
 package xosting
 
 import (
@@ -31,6 +33,8 @@ type Ext struct {
 	// PerGB: for a reseller on one of these presets, its clients get this many files per
 	// GB of their disk (resellers.tsv), at least MinClientInodes.
 	PerGB map[string]uint64
+	// Zone: names under it are handed out by the platform (default xosting.net).
+	Zone string
 }
 
 // MinClientInodes is the floor for a reseller client's file count.
@@ -40,6 +44,9 @@ const MinClientInodes = 30000
 func (x *Ext) Register(srv *ispmgr.Server) {
 	srv.Handle("xosting.apply_limits", x.applyLimits)
 	srv.Handle("xosting.release_mysql", x.releaseMySQL)
+	if !srv.Wrap("webdomain.edit", x.zoneGuard) {
+		panic("xosting: webdomain.edit must be registered before the extension")
+	}
 }
 
 // LoadTSV reads a plans/resellers table: name in the first column, the value in the last;

@@ -71,6 +71,15 @@ func NewServer(auth Auth, log *slog.Logger) *Server {
 // Handle registers fn.
 func (s *Server) Handle(fn string, h Handler) { s.handlers[fn] = h }
 
+// Wrap puts mw around the handler of fn (registered before); false when there is none.
+func (s *Server) Wrap(fn string, mw func(Handler) Handler) bool {
+	h, ok := s.handlers[fn]
+	if ok {
+		s.handlers[fn] = mw(h)
+	}
+	return ok
+}
+
 // HandlePublic registers fn as callable without credentials. Only for functions that
 // authenticate by their own parameters (the one-time key of func=auth).
 func (s *Server) HandlePublic(fn string, h Handler) {
