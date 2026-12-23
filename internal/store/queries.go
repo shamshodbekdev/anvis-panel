@@ -261,6 +261,24 @@ func (s *Store) Databases(ctx context.Context, account string) ([]Database, erro
 		ORDER BY name, server`, account, func(a, b, c string) Database { return Database{a, b, c} })
 }
 
+// AllDatabases lists every account's databases (the administrator's view).
+func (s *Store) AllDatabases(ctx context.Context) ([]Database, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT server, name, account FROM databases ORDER BY name, server`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Database
+	for rows.Next() {
+		var d Database
+		if err := rows.Scan(&d.Server, &d.Name, &d.Account); err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
 // DBUsers lists the database users of an account.
 func (s *Store) DBUsers(ctx context.Context, account string) ([]DBUser, error) {
 	return listTriples(ctx, s.db, `SELECT server, name, account FROM db_users WHERE account = ?

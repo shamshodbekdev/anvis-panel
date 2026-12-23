@@ -488,6 +488,21 @@ func (f *Funcs) emailList(ctx context.Context, c *ispmgr.Call) (*ispmgr.Doc, err
 }
 
 func (f *Funcs) dbList(ctx context.Context, c *ispmgr.Call) (*ispmgr.Doc, error) {
+	if isAdmin(c.Acting) {
+		// the administrator sees every account's databases, with their owner (as the
+		// previous panel lists them: the MySQL Governor map is built from it)
+		all, err := f.Store.AllDatabases(ctx)
+		if err != nil {
+			return nil, err
+		}
+		rows := make([]ispmgr.Elem, 0, len(all))
+		for _, d := range all {
+			rows = append(rows, ispmgr.Elem{{Key: "name", Val: s(d.Name)}, {Key: "owner", Val: s(d.Account)},
+				{Key: "pair", Val: s(d.Name + "->" + d.Server)}, {Key: "server", Val: s(d.Server)},
+				{Key: "server_host", Val: s("localhost")}})
+		}
+		return ispmgr.List("db", rows), nil
+	}
 	dbs, err := f.Store.Databases(ctx, c.Acting.Name)
 	if err != nil {
 		return nil, err

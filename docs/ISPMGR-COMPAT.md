@@ -91,7 +91,7 @@ Legend: **H** = hosting-service, **M** = mobile panel. `su` = called with `su=<a
 |---|---|---|
 | `emaildomain`, `emaildomain.edit`, `emaildomain.delete` | H (usage), M (su) | list · form/submit · action |
 | `email`, `email.edit`, `email.delete` | H (usage), M (su) | list · form/submit · action |
-| `db`, `db.edit`, `db.delete` | H (usage), M (su) | list · form/submit · action |
+| `db`, `db.edit`, `db.delete` | H (usage), M (su) | list (an administrator without `su`: every account's databases with `owner`) · form/submit · action |
 | `db.users`, `db.users.edit` | M (su) | list · form/submit |
 | `ftp.user`, `ftp.user.edit`, `ftp.user.delete` | H (usage), M (su) | list · form/submit · action |
 | `domain` | H (usage, su) | list |

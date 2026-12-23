@@ -358,6 +358,22 @@ func TestDomainAndDB(t *testing.T) {
 	if v, _, _ := field(db[0], "pair"); v != "uxs1_wp->MySQL" {
 		t.Fatalf("pair %q", v)
 	}
+	// the administrator, without su, sees every account's databases with their owner
+	all := call(t, srv, admin(), "db", url.Values{}).Elem
+	found := false
+	for _, e := range all {
+		n, _, _ := field(e, "name")
+		o, _, _ := field(e, "owner")
+		sv, _, _ := field(e, "server")
+		found = found || (n == "uxs1_wp" && o == "uxs1" && sv == "MySQL")
+	}
+	if !found {
+		t.Fatalf("admin db list %v", all)
+	}
+	// an account still sees only its own
+	if mine := call(t, srv, admin(), "db", url.Values{"su": {"uxs1"}}).Elem; len(mine) != len(db) {
+		t.Fatalf("own list %d vs %d", len(mine), len(db))
+	}
 }
 
 func TestVersionOrder(t *testing.T) {
