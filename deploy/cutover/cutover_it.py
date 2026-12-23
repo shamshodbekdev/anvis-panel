@@ -14,6 +14,7 @@ CUT = "/deploy/cutover/anvis-cutover"
 MGR = "/usr/local/mgr5"
 HOST = "isp.example.test"
 STAFF_PW = "Cut over 1 test"
+GUARD_SECRET = "guard-secret-4b1d"
 fails = 0
 
 
@@ -105,6 +106,12 @@ def setup():
     # the previous panel's traffic log, written by every site
     open("/etc/nginx/conf.d/nginx-trafstat-format.conf", "w").write("log_format ispmgr_trafstat '$server_name $request_length $bytes_sent';\n")
     open("/etc/nginx/vhosts-includes/nginx-trafstat-log.conf", "w").write(f"access_log {MGR}/var/nginx.log ispmgr_trafstat;\n")
+    # files outside the sites that read the old panel's directory (one holding a secret), and a site that does
+    open("/etc/nginx/vhosts-includes/disabled.conf", "w").write(f"location /disabled/ {{\n\talias {MGR}/www/disabled/;\n}}\n")
+    open("/etc/nginx/vhosts-includes/guard.conf", "w").write(
+        f"location @guard {{\n\tproxy_pass http://unix:{MGR}/tmp/guard.sock;\n\tproxy_set_header X-Guard-Secret {GUARD_SECRET};\n}}\n")
+    os.makedirs("/etc/nginx/vhosts/uxsaaa", exist_ok=True)
+    open("/etc/nginx/vhosts/uxsaaa/x.example.conf", "w").write(f"# {MGR}/www/x\n")
     # a job the account switched off: the previous panel keeps it out of the crontab, in a file of its own
     os.makedirs(f"{MGR}/var/disabledcron", mode=0o700, exist_ok=True)
     open(f"{MGR}/var/disabledcron/uxsaaa1", "w").write('MAILTO=""\n*/10 * * * *\t/usr/bin/php -f queue.php\n')
@@ -232,9 +239,20 @@ check("  what the old log still held is counted next", work == "a.example.uz 10 
 check("  nothing of it is left under the old panel's directory",
       not os.path.exists(f"{MGR}/var/nginx.log") and not os.path.exists(f"{MGR}/var/nginx.log.work"))
 check("  the agent runs again", sh("systemctl", "is-active", "anvis-agent").returncode == 0)
+check("  what still reads the old panel's directory is listed, file and paths only",
+      f"left  /etc/nginx/vhosts-includes/disabled.conf still reads {MGR}/www/disabled/\n" in r.stdout
+      and f"left  /etc/nginx/vhosts-includes/guard.conf still reads {MGR}/tmp/guard.sock\n" in r.stdout
+      and "2 file(s) above still need" in r.stdout and GUARD_SECRET not in r.stdout + r.stderr
+      and "/etc/nginx/vhosts/" not in r.stdout and "nginx-trafstat" not in r.stdout, r.stdout)
 r = cut("finish")
 check("  a second finish changes nothing", r.returncode == 0 and "finished already" in r.stdout
       and open("/etc/anvis/agent.env").read() == env, r.stdout + r.stderr)
+os.rename("/etc/nginx/vhosts-includes/disabled.conf", "/root/disabled.conf")
+os.rename("/etc/nginx/vhosts-includes/guard.conf", "/root/guard.conf")
+r = cut("finish")
+check("  and says when nothing reads it any more", "nothing outside the sites reads" in r.stdout, r.stdout)
+os.rename("/root/disabled.conf", "/etc/nginx/vhosts-includes/disabled.conf")
+os.rename("/root/guard.conf", "/etc/nginx/vhosts-includes/guard.conf")
 check("  status says so", "finished since" in cut("status").stdout)
 
 # ---- rollback -------------------------------------------------------------------------------

@@ -97,5 +97,12 @@ lasts as long as the old panel's licence.
   old log still holds is handed to the agent's next count, and `--traffic-log` follows. Lines a
   worker writes to the old file during nginx's reload, a second or so, are not counted. A rollback
   undoes it as well; `finish` a second time changes nothing.
+- `finish` then lists the configuration outside the sites that still reads files under
+  `/usr/local/mgr5` (file and paths only; run it again after moving one). On an ISPmanager 6
+  node expect: exim's delivery transport (`sbin/dovecot_lda`, the old panel's wrapper around
+  Dovecot's LDA: every local delivery goes through it), the disabled-site page (`www/disabled/`,
+  nginx and Apache), Apache's ACME alias (`www/letsencrypt/`), proftpd's transfer log
+  (`var/xferlog`) and the request-limit page of its DDoS service (`tmp/ddos.sock`, its own unit).
+  Each moves before the directory goes, the mail transport first.
 - PHP-FPM per account, AnvisGuard enforcement and the CloudLinux conversion follow as their own
   steps (ROADMAP.md).

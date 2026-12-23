@@ -371,10 +371,24 @@ unfinish() {
   rm -f "$STATE/finished"
 }
 
+# leftovers: configuration outside the sites that still reads files under $MGR (only the file
+# and the paths are printed: some of these files hold secrets)
+LEFTOVER_DIRS=${ANVIS_CUTOVER_LEFTOVER_DIRS:-/etc/nginx /etc/httpd /etc/exim /etc/dovecot /etc/proftpd.conf /etc/proftpd /etc/named.conf /etc/logrotate.d /etc/cron.d}
+leftovers() {
+  local f n=0 dirs
+  read -ra dirs <<< "$LEFTOVER_DIRS"
+  while IFS= read -r f; do
+    say "left  $f still reads $(grep -o "$MGR/[^ ;\"']*" "$f" | sort -u | paste -sd ' ')"
+    n=$((n + 1))
+  done < <(grep -rIl -- "$MGR/" "${dirs[@]}" 2>/dev/null | grep -v '/vhosts/' | sort)
+  if [ "$n" = 0 ]; then ok "nothing outside the sites reads $MGR any more"
+  else say "$n file(s) above still need $MGR: move what they read before it is removed (CUTOVER.md, Afterwards)"; fi
+}
+
 cmd_finish() {
   need_root
   [ -f "$STATE/switched" ] || die "not switched"
-  if [ -f "$STATE/finished" ]; then say "finished already, $(cat "$STATE/finished")"; return 0; fi
+  if [ -f "$STATE/finished" ]; then say "finished already, $(cat "$STATE/finished")"; leftovers; return 0; fi
   local old; old=$(traffic_log)
   say "== the sites' traffic: $TRAFFIC_LOG"
   # no count runs while the log moves
@@ -405,6 +419,7 @@ cmd_finish() {
   fi
   systemctl start anvis-agent.service
   ok "the sites' traffic is written to $TRAFFIC_LOG and counted from there; nothing of it is left under $MGR"
+  leftovers
 }
 
 cmd_status() {
