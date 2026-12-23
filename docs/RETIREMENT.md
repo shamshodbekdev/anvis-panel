@@ -131,17 +131,17 @@ over IMAP, then removed. Undo: `anvis-cutover mail undo`.
 1. `anvis-cutover finish`: the traffic log moves; the list of what still reads the directory.
 2. Each file of §3 moved (to be built as part of `finish`, each with its test in cutover-it):
    disabled page, Apache ACME alias, proftpd log, the request-limit page.
-3. The old panel's packages are taken out of the package database **without removing their
-   files** (`rpm -e --justdb --nodeps`), after copying each file in use under AnvisPanel's own
-   name; the old panel's services (`ihttpd`, `ispmanager-ddos`) stopped and disabled; its cron
-   lines removed (they are commented out since the switch).
-4. `/usr/local/mgr5` moved aside (not deleted) for the rollback window, then archived.
-5. Check: `anvis-cutover finish` says nothing reads the directory; nginx -t, httpd -t; every
+3. `anvis-cutover retire` (tested in cutover-it): the request-limit page becomes nginx's own;
+   the old panel's services (`ihttpd`, `ispmanager-ddos`) stopped and disabled; its cron lines
+   removed; its packages taken out of the package database **without removing their files**
+   (`rpm -e --justdb`, the database saved first); `/usr/local/mgr5` moved aside, not deleted.
+   It refuses while anything still reads the directory. No rollback after it.
+4. Check: `anvis-cutover finish` says nothing reads the directory; nginx -t, httpd -t; every
    site answers as before (status code and size per site, compared with a list taken before);
    mail in and out; FTP sign-in; webmail sign-in; the platform's suites.
 
-Undo: the directory moved back; `rpm` database restored from its backup (`/var/lib/rpm` copy
-taken first); services enabled again.
+Undo: before `retire`, `anvis-cutover rollback`. After it, by hand only: the directory moved
+back, the package database from `rpmdb-before-retire.tgz`, the services enabled again.
 
 ### Phase 4 — accounts into containers (canary first)
 
@@ -175,8 +175,8 @@ without issues; documentation and the platform's runbooks updated.
 | Gap | Needed by | Plan |
 |---|---|---|
 | `finish` moves every §3 file, not only the traffic log | Phase 3 | ✅ traffic log, disabled page (nginx and Apache), Apache's ACME alias, proftpd's log (cutover-it); the mail transport by `anvis-cutover mail` (mail-it); the request-limit page: the site using it re-applied by AnvisPanel (its own limit zones replace the old include), then the old DDoS service stopped |
-| Package adoption (`--justdb` after copying) | Phase 3 | `anvis-cutover finish`, tested in cutover-it with stand-in packages |
-| Request-limit page without the old DDoS service | Phase 3 | the agent's limit zones; the one site using the old include re-applied |
+| Package adoption (`--justdb` after copying) | Phase 3 | ✅ `anvis-cutover retire`, tested in cutover-it with a stand-in package |
+| Request-limit page without the old DDoS service | Phase 3 | ✅ `retire` gives `@blacklist` to nginx (429); the site using the old include is re-applied by AnvisPanel |
 | Service watch (the old panel restarted crashed servers) | Phase 3 | ✅ `Restart=on-failure` drop-ins (`deploy/systemd/anvis-restart.conf`) for the node's servers: written by the installer and by `anvis-cutover finish`, removed by a rollback (install-it, cutover-it) |
 | Usage history like lvestats | Phase 4 | container CPU/memory/IO per account in anvisd's store, shown in the panel |
 | MySQL and httpd replacement steps | Phase 5 | a script for the rehearsal machine, kept in `deploy/convert/` |

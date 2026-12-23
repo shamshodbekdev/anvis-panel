@@ -129,5 +129,13 @@ lasts as long as the old panel's licence.
   and Dovecot: delivery through the wrapper, then directly (a mailbox and an alias), undo byte
   for byte, a refused configuration never installed. Check afterwards with `exim -bt <a
   mailbox>` and one message to a test mailbox.
+- `anvis-cutover retire` is the point of no return, after switch, finish and mail: it refuses
+  while exim still uses the old panel's wrapper or anything outside the sites still reads
+  `/usr/local/mgr5`; it gives the request-limit page to nginx (429, the old file with the DDoS
+  service's token kept root-only), stops and disables `ihttpd` and `ispmanager-ddos`, deletes
+  the cron lines the switch commented out, takes the `ispmanager*`/`coremanager*` packages out
+  of the package database without removing their files (the database kept first as
+  `rpmdb-before-retire.tgz`) and moves the directory to `/usr/local/mgr5.retired-<time>`.
+  `rollback` refuses from then on.
 - PHP-FPM per account, AnvisGuard enforcement and the CloudLinux conversion follow as their own
   steps (ROADMAP.md).

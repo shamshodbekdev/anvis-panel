@@ -122,6 +122,15 @@ def setup():
     open("/etc/proftpd/conf.d/trafflog.conf", "w").write(f"TransferLog\t{MGR}/var/xferlog\n")
     os.makedirs("/etc/nginx/vhosts/uxsaaa", exist_ok=True)
     open("/etc/nginx/vhosts/uxsaaa/x.example.conf", "w").write(f"# {MGR}/www/x\n")
+    # one of the previous panel's packages, owning a file outside its directory
+    os.makedirs("/root/rpmbuild/SPECS", exist_ok=True)
+    open("/root/rpmbuild/SPECS/t.spec", "w").write(
+        "Name: ispmanager-pkg-test\nVersion: 1\nRelease: 1\nSummary: t\nLicense: none\nBuildArch: noarch\n"
+        "%description\nt\n%install\nmkdir -p %{buildroot}/etc\necho kept > %{buildroot}/etc/ispmanager-test.conf\n"
+        "%files\n%config /etc/ispmanager-test.conf\n")
+    r = sh("rpmbuild", "-bb", "/root/rpmbuild/SPECS/t.spec")
+    r2 = sh("sh", "-c", "rpm -i /root/rpmbuild/RPMS/noarch/ispmanager-pkg-test-1-1.noarch.rpm")
+    check("a stand-in package of the old panel", r.returncode == 0 and r2.returncode == 0, r.stderr[-500:] + r2.stderr)
     # a job the account switched off: the previous panel keeps it out of the crontab, in a file of its own
     os.makedirs(f"{MGR}/var/disabledcron", mode=0o700, exist_ok=True)
     open(f"{MGR}/var/disabledcron/uxsaaa1", "w").write('MAILTO=""\n*/10 * * * *\t/usr/bin/php -f queue.php\n')
@@ -297,6 +306,45 @@ check("  the panel's nginx site is gone, nginx -t passes", not os.path.exists("/
       and sh("nginx", "-t").returncode == 0)
 check("  AnvisPanel stopped", sh("systemctl", "is-active", "anvisd").returncode != 0 and sh("systemctl", "is-active", "anvis-agent").returncode != 0)
 check("a second rollback is refused", cut("rollback").returncode != 0)
+
+# ---- retire: the point of no return ---------------------------------------------------------
+r = cut("retire")
+check("retire before a switch is refused", r.returncode != 0 and "not switched" in r.stderr, r.stderr)
+r = cut("switch", "-staff-env", "/root/platform.env")
+check("switch again", r.returncode == 0, r.stdout + r.stderr)
+r = cut("retire")
+check("retire before finish is refused", r.returncode != 0 and "finish first" in r.stderr, r.stderr)
+check("finish again", cut("finish").returncode == 0)
+r = cut("retire")
+check("retire while a file still reads the directory is refused, nothing changed",
+      r.returncode != 0 and "guard.conf" in r.stdout and os.path.isdir(MGR)
+      and sh("rpm", "-q", "ispmanager-pkg-test").returncode == 0, r.stdout + r.stderr)
+os.remove("/etc/nginx/vhosts-includes/guard.conf")
+BL = "/etc/nginx/vhosts-includes/blacklist-nginx.conf"
+open(BL, "w").write(f"\tlocation @blacklist {{\n\tproxy_redirect off ;\n\tproxy_pass http://unix:{MGR}/tmp/ddos.sock;\n"
+                    f"\t\tproxy_set_header X_ISP_FIREWALLSEC {GUARD_SECRET};\n\t}}\n")
+r = cut("retire")
+check("retire", r.returncode == 0, r.stdout + r.stderr)
+check("  the request-limit page is nginx's own, the token never printed",
+      "return 429;" in open(BL).read() and MGR not in open(BL).read() and GUARD_SECRET not in r.stdout + r.stderr
+      and GUARD_SECRET in open("/var/lib/anvis-cutover/files" + BL).read()
+      and oct(os.stat("/var/lib/anvis-cutover/files" + BL).st_mode & 0o777) == "0o600")
+check("  nginx -t passes", sh("nginx", "-t").returncode == 0, sh("nginx", "-t").stderr)
+check("  its packages are out of the package database, their files kept",
+      sh("rpm", "-q", "ispmanager-pkg-test").returncode != 0 and open("/etc/ispmanager-test.conf").read() == "kept\n"
+      and os.path.exists("/var/lib/anvis-cutover/rpmdb-before-retire.tgz"))
+check("  its directory moved aside, not deleted", not os.path.exists(MGR)
+      and any(d.startswith("mgr5.retired-") for d in os.listdir("/usr/local")))
+cron = sh("crontab", "-l").stdout
+check("  its cron lines gone, the others kept", "#anvis-cutover#" not in cron and MGR not in cron
+      and "/usr/local/bin/someone-elses-job" in cron, cron)
+check("  its server stays off", sh("systemctl", "is-active", "ihttpd").returncode != 0)
+h = panel("/healthz")
+check("  AnvisPanel keeps answering", '"version":"0.0.1"' in h.replace(" ", ""), h)
+r = cut("rollback")
+check("  rollback refused from now on", r.returncode != 0 and "retired" in r.stderr, r.stderr)
+check("  status says so", "retired" in cut("status").stdout)
+check("  a second retire changes nothing", "retired already" in cut("retire").stdout)
 
 log = open("/var/log/anvisd.service.log").read() if os.path.exists("/var/log/anvisd.service.log") else ""
 errors = [l for l in log.splitlines() if '"level":"ERROR"' in l]

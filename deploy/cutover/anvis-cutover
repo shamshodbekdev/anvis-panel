@@ -17,6 +17,9 @@
 #                                           lists what still reads it (a rollback undoes it)
 #   anvis-cutover mail [undo]               local mail delivered by Dovecot's LDA directly, not
 #                                           through the old panel's wrapper (exim checks first)
+#   anvis-cutover retire                    after switch, finish and mail: the old panel's
+#                                           services, cron lines and packages (files kept) go and
+#                                           /usr/local/mgr5 is moved aside: no rollback after it
 #   anvis-cutover status
 #
 # What switch changes, and rollback puts back (kept in /var/lib/anvis-cutover, root only):
@@ -343,6 +346,7 @@ cmd_switch() {
 
 cmd_rollback() {
   need_root
+  [ -f "$STATE/retired" ] && die "the old panel is retired ($(cat "$STATE/retired")): there is nothing to roll back to"
   [ -f "$STATE/switched" ] || die "not switched"
   say "== rollback"
   systemctl stop anvisd.service anvis-agent.service 2>/dev/null || true
@@ -464,15 +468,76 @@ restart_dropins() {
 # and the paths are printed: some of these files hold secrets)
 LEFTOVER_DIRS=${ANVIS_CUTOVER_LEFTOVER_DIRS:-/etc/nginx /etc/httpd /etc/exim /etc/dovecot /etc/proftpd.conf /etc/proftpd /etc/named.conf /etc/logrotate.d /etc/cron.d}
 leftovers() {
-  local f n=0 dirs
+  local f dirs
+  left=0
   read -ra dirs <<< "$LEFTOVER_DIRS"
   while IFS= read -r f; do
     say "left  $f still reads $(grep -o "$MGR/[^ ;\"']*" "$f" | sort -u | paste -sd ' ')"
-    n=$((n + 1))
+    left=$((left + 1))
   done < <(grep -rIl -- "$MGR/" "${dirs[@]}" 2>/dev/null | grep -v '/vhosts/' | sort)
-  if [ "$n" = 0 ]; then ok "nothing outside the sites reads $MGR any more"
-  else say "$n file(s) above still need $MGR: move what they read before it is removed (CUTOVER.md, Afterwards)"; fi
+  if [ "$left" = 0 ]; then ok "nothing outside the sites reads $MGR any more"
+  else say "$left file(s) above still need $MGR: move what they read before it is removed (CUTOVER.md, Afterwards)"; fi
 }
+
+# the previous panel's request-limit page asked its DDoS service; afterwards nginx answers 429
+# itself. The file is replaced only when it holds nothing but that location (it carries the
+# service's token: kept root-only in $STATE, never printed).
+BLACKLIST=/etc/nginx/vhosts-includes/blacklist-nginx.conf
+blacklist_page() {
+  [ -f "$BLACKLIST" ] && grep -qF -- "$MGR/" "$BLACKLIST" || return 0
+  local rest
+  rest=$(awk '/^[[:space:]]*location[[:space:]]+@blacklist[[:space:]]*\{/ {skip=1}
+              !skip && !/^[[:space:]]*(#.*)?$/ {print}
+              skip && /^[[:space:]]*\}[[:space:]]*$/ {skip=0}' "$BLACKLIST")
+  [ -z "$rest" ] || { say "WARN  $BLACKLIST holds more than the request-limit page: change it by hand"; return 0; }
+  local keep="$STATE/files$BLACKLIST"
+  install -d -m 0700 "$(dirname "$keep")"
+  [ -e "$keep" ] || cp -p "$BLACKLIST" "$keep"
+  chmod 0600 "$keep"
+  printf '# AnvisPanel: the request-limit page (the previous panel'"'"'s DDoS service is gone)\nlocation @blacklist {\n\treturn 429;\n}\n' > "$BLACKLIST"
+  if ! nginx -t >/dev/null 2>&1; then
+    cp -p "$keep" "$BLACKLIST"; die "nginx refused the new request-limit page; the file is as it was"
+  fi
+  systemctl reload nginx
+  ok "request-limit page: nginx answers 429 itself"
+}
+
+# the point of no return: the old panel's services, cron lines and packages go, its directory
+# is moved aside (not deleted). Only after switch, finish and mail, and when nothing outside
+# the sites reads the directory any more.
+cmd_retire() {
+  need_root
+  [ -f "$STATE/switched" ] || die "not switched"
+  [ -f "$STATE/finished" ] || die "anvis-cutover finish first"
+  if [ -f "$STATE/retired" ]; then ok "the old panel is retired already, $(cat "$STATE/retired")"; return 0; fi
+  [ -d "$MGR" ] || die "no $MGR"
+  if [ -f "$EXIM_CONF" ] && grep -qF -- "$MGR/sbin/dovecot_lda" "$EXIM_CONF"; then
+    die "exim still delivers through the old panel's wrapper: anvis-cutover mail first"
+  fi
+  blacklist_page
+  leftovers
+  [ "$left" = 0 ] || die "nothing was changed: move what the files above read first"
+  say "== the old panel retires (no rollback after this)"
+  local u
+  for u in ihttpd ispmanager-ddos; do
+    systemctl stop "$u.service" >/dev/null 2>&1 || true
+    systemctl disable "$u.service" >/dev/null 2>&1 || true
+  done
+  # its cron lines, commented out since the switch
+  crontab -l 2>/dev/null | grep -v '^#anvis-cutover# ' | crontab -
+  local pkgs
+  mapfile -t pkgs < <(rpm -qa --qf '%{NAME}\n' 'ispmanager*' 'coremanager*' 2>/dev/null | sort)
+  if [ "${#pkgs[@]}" -gt 0 ]; then
+    tar -C / -czf "$STATE/rpmdb-before-retire.tgz" var/lib/rpm
+    rpm -e --justdb --nodeps --noscripts --notriggers "${pkgs[@]}"
+    ok "out of the package database, their files kept: ${pkgs[*]}"
+  fi
+  local to; to="$MGR.retired-$(date -u +%Y%m%d%H%M)"
+  mv "$MGR" "$to"
+  date -u +%FT%TZ > "$STATE/retired"
+  ok "$MGR moved to $to; remove it once nothing is missed"
+}
+
 
 cmd_finish() {
   need_root
@@ -566,6 +631,7 @@ mail_reload() {
 
 cmd_status() {
   if [ -f "$STATE/switched" ]; then say "switched since $(cat "$STATE/switched")"; else say "not switched"; fi
+  [ -f "$STATE/retired" ] && say "the old panel retired $(cat "$STATE/retired")"
   [ -f "$STATE/finished" ] && say "finished since $(cat "$STATE/finished"): the traffic log is AnvisPanel's own"
   local u; for u in ihttpd anvis-agent anvisd; do printf '%-12s %s\n' "$u" "$(systemctl is-active "$u.service" 2>/dev/null || true)"; done
 }
@@ -578,6 +644,7 @@ case ${1:-} in
   rollback) shift; cmd_rollback "$@" ;;
   finish) shift; cmd_finish "$@" ;;
   mail) shift; cmd_mail "$@" ;;
+  retire) shift; cmd_retire "$@" ;;
   status) shift; cmd_status "$@" ;;
-  *) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
