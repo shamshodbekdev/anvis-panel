@@ -76,9 +76,9 @@ Clients keep their base URL, and customers' bookmarks and one-time login links k
 the address is the same, the program behind it is not.
 
 `-public-url https://panel.example.com` gives the panel a name of its own as well: a browser
-that opens the old address (a GET or HEAD with neither `out=` nor `authinfo=`) is sent there
+that opens the old address (a GET or HEAD with none of `out=`, `authinfo=`, `auth=`) is sent there
 with its path and query (`301`), so bookmarks and one-time login links land on the new name;
-programs — every POST, and every request naming `out=` or `authinfo=` — are answered on the old
+programs — every POST, and every request naming `out=`, `authinfo=` or a session (`auth=`) — are answered on the old
 address as before. Serve the new name with `deploy/cutover/public-site.conf` (its certificate
 first, as the file says). Then run the platform's end-to-end
 suites against it (temporary test accounts, removed afterwards).

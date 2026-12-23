@@ -369,6 +369,8 @@ check("  a browser on the old address goes to the new one, path kept",
 check("  the health check is answered there", answer("/healthz").startswith("200"), answer("/healthz"))
 check("  a program asking with out= is answered there", answer("/ispmgr?func=whoami&out=json")[:3] not in ("301", "000"),
       answer("/ispmgr?func=whoami&out=json"))
+check("  and one using a session (auth=)", answer("/mancgi/dbadmin?auth=s1&elid=x")[:3] not in ("301", "000"),
+      answer("/mancgi/dbadmin?auth=s1&elid=x"))
 check("  and one posting", answer("/ispmgr", "--data", "func=whoami&out=json")[:3] not in ("301", "000"),
       answer("/ispmgr", "--data", "func=whoami&out=json"))
 r = cut("retire")
