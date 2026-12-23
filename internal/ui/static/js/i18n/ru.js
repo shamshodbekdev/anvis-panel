@@ -690,4 +690,5 @@ export default {
   "Siz shu yerdasiz": "Вы здесь",
   "Tezkor o'tish": "Быстрый переход",
   "Asosiy": "Главная",
+  "Havola:": "Ссылка:",
 };
