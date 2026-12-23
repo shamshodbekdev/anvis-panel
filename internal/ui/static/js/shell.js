@@ -19,6 +19,34 @@ const GROUPS = [
   { id: "account", label: "Hisob" },
 ];
 
+/** what each page is for, under its title (the dashboard and the setup page say it themselves) */
+const DESC = {
+  users: "Hosting hisoblari: yaratish, tarifini o'zgartirish, to'xtatish va ular nomidan ishlash",
+  presets: "Tariflar: disk, saytlar, pochta, bazalar va CPU/RAM limitlari",
+  resellers: "O'z mijozlariga hosting sotadigan hamkorlar va ularning limitlari",
+  branding: "Panel nomi, rangi va logotipi — mijozlar shuni ko'radi",
+  journal: "Panelda kim, qachon, nima qilgani va natijasi",
+  sites: "Domenlar, ularning papkasi, PHP versiyasi va HTTPS",
+  ssl: "Saytlar sertifikatlari: bepul Let's Encrypt yoki o'zingizniki",
+  resources: "Har bir hisob ishlatayotgan protsessor, xotira va jarayonlar",
+  mail: "Pochta qutilari, yo'naltirishlar va pochta domenlari",
+  db: "MySQL va PostgreSQL bazalari va ularning foydalanuvchilari",
+  dns: "Domenlaringizning DNS yozuvlari: A, CNAME, MX, TXT …",
+  ftp: "Fayllarni FTP orqali yuklash uchun hisoblar",
+  cron: "Belgilangan vaqtda o'zi ishlaydigan buyruqlar",
+  apps: "Python va Node.js ilovalari, Telegram botlar, SSH va Redis",
+  files: "Hosting fayllari: yuklash, tahrirlash, arxivlash, huquqlar",
+  profile: "Parol, ikki bosqichli kirish va hisobingiz ma'lumotlari",
+};
+
+/** pages opened lately (the palette offers them first) */
+const RECENT = "anvis.recent";
+const recent = () => { try { return JSON.parse(localStorage.getItem(RECENT) || "[]"); } catch (e) { return []; } };
+function remember(id) {
+  if (!id || id === "login") return;
+  localStorage.setItem(RECENT, JSON.stringify([id, ...recent().filter((x) => x !== id)].slice(0, 5)));
+}
+
 export function route() {
   const [path, query] = location.hash.replace(/^#\/?/, "").split("?");
   return { id: path || "", params: new URLSearchParams(query || "") };
@@ -75,6 +103,11 @@ function commands() {
   if (!session.id) return null;
   const dark = document.documentElement.classList.contains("dark");
   const out = [];
+  const open = (p) => !p.when || p.when();
+  for (const id of recent()) {
+    const p = pages.get(id);
+    if (p && open(p) && id !== route().id) out.push({ group: "So'nggi", label: p.title, hint: (GROUPS.find((g) => g.id === p.group) || {}).label, icon: p.icon, color: p.color, run: () => go(p.id) });
+  }
   for (const g of GROUPS) {
     for (const p of pages.values()) {
       if (p.group !== g.id || p.id === "login" || (p.when && !p.when())) continue;
@@ -96,8 +129,11 @@ function topBar(p, openMenu) {
   const role = session.admin() ? "Administrator" : session.manager() ? "Reseller" : "Mijoz";
   return h("header", { class: "top" },
     h("button", { class: "icon-btn menu-btn", type: "button", "aria-label": "Menyu", onclick: openMenu }, icon("menu")),
-    h("div", { class: "crumbs" }, h("span", { class: "muted hide-sm" }, (GROUPS.find((g) => g.id === p.group) || {}).label || ""),
-      h("span", { class: "hide-sm sep" }, "/"), h("h1", {}, p.title)),
+    h("nav", { class: "crumbs", "aria-label": "Siz shu yerdasiz" },
+      p.id ? h("a", { class: "crumb-home hide-sm", href: "#/", title: "Bosh sahifa", "aria-label": "Bosh sahifa" }, icon("home", 15)) : null,
+      p.id ? h("span", { class: "hide-sm sep" }, "/") : null,
+      p.id ? h("span", { class: "muted hide-sm" }, (GROUPS.find((g) => g.id === p.group) || {}).label || "") : null,
+      p.id ? h("span", { class: "hide-sm sep" }, "/") : null, h("h1", {}, p.title)),
     h("div", { class: "grow" }),
     h("button", { class: "top-search", type: "button", "aria-label": "Qidirish", title: "Qidirish", onclick: () => palette(commands()) },
       icon("search", 16), h("span", {}, "Qidirish…"), kbdK()),
@@ -116,6 +152,16 @@ function actingBanner() {
   return h("div", { class: "acting", role: "status" }, icon("users", 16),
     h("span", {}, "Siz ", h("b", {}, session.acting), " nomidan ishlayapsiz"),
     h("button", { class: "btn small", type: "button", onclick: () => { session.actAs(""); go("users"); } }, "Hisobingizga qaytish"));
+}
+
+/** phones: the four pages used most, and the whole menu, at the thumb */
+function tabBar(p, openMenu) {
+  const want = session.hostingView() ? ["", "sites", "files", "mail"] : ["", "users", "sites", session.admin() ? "journal" : "profile"];
+  const items = want.map((id) => pages.get(id)).filter((x) => x && (!x.when || x.when()));
+  return h("nav", { class: "tabbar", "aria-label": "Tezkor o'tish" },
+    items.map((x) => h("a", { href: "#/" + x.id, class: x.id === p.id ? "on" : "", "aria-current": x.id === p.id ? "page" : false,
+      style: "--c:" + (x.color || "var(--blue)") }, icon(x.icon || "list", 20), h("span", {}, x.id ? x.title : "Asosiy"))),
+    h("button", { type: "button", onclick: openMenu }, icon("menu", 20), h("span", {}, "Menyu")));
 }
 
 let seq = 0;
@@ -141,12 +187,24 @@ export function render() {
   const shell = h("div", { class: "shell" + (rail ? " rail" : "") },
     h("a", { class: "skip", href: "#main", onclick: (e) => { e.preventDefault(); content.focus(); } }, "Asosiy qismga o'tish"),
     side, h("div", { class: "veil side-veil", onclick: () => shell.classList.remove("menu-open") }),
-    h("main", { class: "main" }, topBar(p, () => shell.classList.add("menu-open")), actingBanner(), content));
+    h("main", { class: "main" }, topBar(p, () => shell.classList.add("menu-open")), actingBanner(), content),
+    tabBar(p, () => shell.classList.add("menu-open")));
   side.addEventListener("click", (e) => { if (e.target.closest("a")) shell.classList.remove("menu-open"); });
   app.replaceChildren(shell);
   const mine = ++seq;
   const ctx = { params: r.params, redraw: render, stale: () => mine !== seq };
   const body = h("div", { class: "page" });
-  Promise.resolve(p.render(body, ctx)).then(() => { if (mine === seq) content.replaceChildren(body); })
+  remember(p.id);
+  if (DESC[p.id]) {
+    body.append(h("div", { class: "page-head", style: "--c:" + (p.color || "var(--blue)") },
+      h("span", { class: "page-ico" }, icon(p.icon || "list", 22)),
+      h("div", {}, h("h2", {}, p.title), h("p", {}, DESC[p.id]))));
+  }
+  Promise.resolve(p.render(body, ctx)).then(() => {
+    if (mine !== seq) return;
+    // a list titled as the page needs no second title under the page's header
+    if (DESC[p.id]) body.querySelectorAll(".tb-head>h2").forEach((x) => { if (x.textContent === t(p.title)) x.remove(); });
+    content.replaceChildren(body);
+  })
     .catch((e) => { if (mine === seq) content.replaceChildren(h("div", { class: "note bad" }, errText(e))); });
 }

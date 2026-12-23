@@ -584,13 +584,15 @@ await step("the command palette: a page by name, from the keyboard", async () =>
   await page.keyboard.press("Control+k");
   await page.locator(".palette input").waitFor();
   await page.keyboard.type("jurn");
-  check("  only what matches", (await page.locator(".pal-item").count()) === 1, await page.locator(".pal-item").count());
+  check("  only what matches", (await page.locator(".pal-item").count()) >= 1, await page.locator(".pal-item").count());
   await picture("24-palette");
   await page.keyboard.press("Enter");
   await page.locator(".crumbs h1", { hasText: "Jurnal" }).waitFor();
   check("  closed after", (await page.locator(".palette").count()) === 0);
+  check("  the page says what it is for", (await page.locator(".page-head p").innerText()).length > 20);
   await page.locator(".side-search").click();
   await page.locator(".palette input").waitFor();
+  check("  pages opened lately come first", (await page.locator(".pal-group").first().innerText()).toLowerCase() === "so'nggi");
   await page.keyboard.press("Escape");
   await page.locator(".palette").waitFor({ state: "detached" });
 });
@@ -619,6 +621,12 @@ await step("a phone: the menu slides in", async () => {
   await picture("10-phone-menu");
   await side.locator("a[href='#/sites']").click();
   await page.locator(".crumbs h1", { hasText: "Saytlar" }).waitFor();
+  const tabs = page.locator(".tabbar");
+  check("  the tab bar is at the thumb", await tabs.isVisible());
+  await tabs.locator("a[href='#/users']").click();
+  await page.locator(".crumbs h1", { hasText: "Foydalanuvchilar" }).waitFor();
+  check("  and marks where you are", await tabs.locator("a.on[href='#/users']").isVisible());
+  await picture("26-phone-tabs");
 });
 
 check("no script or console errors", problems.length === 0, problems.join(" | "));
