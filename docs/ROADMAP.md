@@ -37,6 +37,9 @@ installs on any server, not only xosting.net.
 
 ## After cut-over
 
+The full plan for leaving ISPmanager and CloudLinux, duty by duty with its tests, phases and
+undo steps: [RETIREMENT.md](RETIREMENT.md).
+
 | When | Step |
 |---|---|
 | Dec 19–20 ✅ | **Hosting in containers** ([HOSTING-CONTAINERS.md](HOSTING-CONTAINERS.md)): the `anvis-runtime` image (PHP 5.6–8.4 FPM, Python, Node.js, Go, Ruby …); one container per account with the plan's limits (`anvis.container.move`); `anvis-init` keeping PHP-FPM, apps and Redis running; apps and bots from the panel (`anvis.app*`, templates, logs, restart); sites served from the container's PHP-FPM or an app's socket; SSH with the account's password and SFTP into the container (`anvis-ssh` gate); PostgreSQL databases (`db.edit` `server=PostgreSQL`) and Redis per account; the previous panel's Python/Node.js sites imported as apps |

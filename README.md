@@ -55,7 +55,8 @@ changing how customers, the billing system or the mobile panel work.
 Full design: **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** ·
 compatibility contract: **[docs/ISPMGR-COMPAT.md](docs/ISPMGR-COMPAT.md)** ·
 isolation without CloudLinux: **[docs/ANVISGUARD.md](docs/ANVISGUARD.md)** ·
-plan and dates: **[docs/ROADMAP.md](docs/ROADMAP.md)**
+plan and dates: **[docs/ROADMAP.md](docs/ROADMAP.md)** ·
+leaving ISPmanager and CloudLinux: **[docs/RETIREMENT.md](docs/RETIREMENT.md)**
 
 ## Status
 
