@@ -278,7 +278,7 @@ nginx_site() { # IP CERT KEY [PUBLIC_URL]
   if [ -n "${4:-}" ]; then
     # a person who opens the old address in a browser goes to the panel's new one; programs
     # (POST, or out= / authinfo= in the query) keep being answered here
-    to_public=$(printf '\t\tif ($anvis_browser) {\n\t\t\treturn 301 %s$request_uri;\n\t\t}\n' "${4%/}")
+    to_public=$(printf "\t\tif (\$anvis_browser) {\n\t\t\treturn 301 %s\$request_uri;\n\t\t}\n" "${4%/}")
   fi
   cat <<EOF
 # AnvisPanel on the previous panel's address (anvis-cutover switch; removed by rollback)
