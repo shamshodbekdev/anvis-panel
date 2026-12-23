@@ -73,6 +73,9 @@ sh("curl", "-s", "-o", "/dev/null", "--resolve", f"site.example.test:80:{site_ip
 tl = "/var/log/nginx/anvis-traffic.log"
 check("  its requests reach the traffic log the panel counts",
       os.path.exists(tl) and any(l.startswith("site.example.test ") for l in open(tl)), open(tl).read() if os.path.exists(tl) else "no log")
+lr = sh("logrotate", "-d", "/etc/logrotate.conf")
+check("  its logs rotate daily (logrotate reads the site's file)", lr.returncode == 0
+      and "/var/www/httpd-logs/site.example.test.access.log" in lr.stdout + lr.stderr, (lr.stdout + lr.stderr)[-800:])
 check("nginx -t", sh("nginx", "-t").returncode == 0)
 listen = sh("ss", "-ltnH").stdout
 check("Apache behind nginx on loopback only", "127.0.0.1:8080" in listen and "*:8080" not in listen and "0.0.0.0:8080" not in listen, listen)

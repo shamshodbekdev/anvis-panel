@@ -28,7 +28,7 @@ use std::sync::Arc;
 const USAGE: &str =
     "usage: anvis-agent [render] [--socket PATH] [--socket-gid GID] [--allow-uid UID]... \
 [--node NAME] [--home-base DIR] [--web-group NAME] [--web-user NAME] [--max-in-flight N] \
-[--default-ip IP] [--backend-ip IP] [--backend-port N] [--dhparam FILE] [--no-apache]
+[--default-ip IP] [--backend-ip IP] [--backend-port N] [--dhparam FILE] [--no-apache] [--logrotate-dir DIR | --no-logrotate]
 
 anvis-agent render reads sites (a JSON array) on stdin and prints their nginx and Apache
 configuration as JSON, without root and without touching the system.";
@@ -86,6 +86,8 @@ fn main() {
             "--hosting-bridge" => cfg.container.bridge = val(),
             "--panel-tls" => cfg.web.panel_tls = val(),
             "--traffic-log" => cfg.web.traffic_log = val(),
+            "--logrotate-dir" => web.logrotate_dir = Some(val()),
+            "--no-logrotate" => web.logrotate_dir = None,
             "--io-device" => cfg.container.io_device = val(),
             "--docker" => cfg.container.docker = val(),
             "--ssh-socket" => ssh_socket = Some(val()),

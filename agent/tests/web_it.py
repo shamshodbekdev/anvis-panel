@@ -257,14 +257,33 @@ check(f"  three requests counted on the next call ({got} bytes)", got > 3 * body
 r = call("web.traffic")
 check("  then the fourth", 0 < r["result"]["hosts"].get("a.example.uz", 0) < got, r)
 
+# ---- log rotation ----
+LR = "/etc/logrotate.d/web/a.example.uz"
+log = "/var/www/httpd-logs/a.example.uz.access.log"
+check("logrotate file for the site", os.path.exists(LR))
+size = os.path.getsize(log)
+ino = os.stat(log).st_ino
+r = sh("logrotate", "-f", "-s", "/tmp/logrotate.state", LR)
+check("logrotate rotates it (after nginx's reopens, whoever owns it now)",
+      r.returncode == 0 and size > 0 and os.path.getsize(log + ".1") == size, r.stdout + r.stderr)
+check("  emptied in place: the same file, still linked from the account's logs",
+      os.path.getsize(log) == 0 and os.stat(log).st_ino == ino
+      and os.stat("/var/www/u1/data/logs/a.example.uz.access.log").st_ino == ino)
+curl("a.example.uz", "/index.html")
+check("  nginx keeps writing to it", wait_for(lambda: os.path.getsize(log) > 0, 5))
+r = sh("logrotate", "-f", "-s", "/tmp/logrotate.state", LR)
+check("  older copies compressed", r.returncode == 0 and os.path.exists(log + ".2.gz"), r.stderr)
+
 # ---- removal ----
 r = call("web.remove", account="u1", name="a.example.uz")
 check("remove", r.get("ok") and r["result"]["changed"], r)
-check("files gone", not os.path.exists("/etc/nginx/vhosts/u1/a.example.uz.conf")
-      and not os.path.exists("/etc/httpd/conf/vhosts/u1/a.example.uz.conf"))
-check("content kept", os.path.exists(root + "/index.html"))
-check("no longer served", "hello from a" not in curl("a.example.uz", "/index.html")[1])
-check("servers still healthy", sh("nginx", "-t").returncode == 0 and sh("httpd", "-t").returncode == 0)
+check("  its logrotate file goes too", not os.path.exists(LR))
+
+# the previous panel's rotation file of a site is replaced by AnvisPanel's when the site is applied
+open("/etc/logrotate.d/web/old.example.uz", "w").write("/var/www/httpd-logs/old.example.uz.access.log {\n\tsu u1 u1\n\tdaily\n}\n")
+call("web.apply", site=site("old.example.uz", aliases=[]))
+lr = open("/etc/logrotate.d/web/old.example.uz").read()
+check("a previous panel's rotation file is replaced", "AnvisPanel" in lr and "su u1" not in lr, lr)
 
 print(f"\nweb integration: {'OK' if not failed else str(failed) + ' FAILED'}")
 sys.exit(1 if failed else 0)

@@ -354,6 +354,7 @@ fn setup() -> T {
             cert_dir: p("httpd-cert"),
             panel_tls: p("tls"),
             traffic_log: p("traffic.log"),
+            logrotate_dir: Some(p("logrotate")),
             log_dir: p("logs"),
             reload_delay_ms: 0,
             ..Default::default()
@@ -988,6 +989,14 @@ fn web_apply_writes_checks_and_reloads_once() {
             .join("u1/data/logs/example.uz.access.log")
             .exists()
     );
+    // rotated daily by root, in place
+    let lr = t.read("logrotate/example.uz").unwrap();
+    let logs = t.dir.path().join("logs").display().to_string();
+    assert!(lr.contains(&format!(
+        "{logs}/example.uz.access.log {logs}/example.uz.error.log {{\n"
+    )));
+    assert!(lr.contains("\tcopytruncate\n") && lr.contains("\tmissingok\n"));
+    assert!(!lr.contains("\tsu ") && !lr.contains("olddir"));
     assert_eq!(t.count("/usr/sbin/nginx -t -q"), 1);
     assert_eq!(t.count("/usr/sbin/httpd -t"), 1);
     assert_eq!(t.count("/usr/sbin/nginx -s reload"), 1);
@@ -1150,6 +1159,10 @@ fn web_remove() {
         t.read("logs/example.uz.access.log").is_none()
             && t.read("logs/example.uz.error.log").is_none(),
         "the node's logs go with the site"
+    );
+    assert!(
+        t.read("logrotate/example.uz").is_none(),
+        "and their rotation"
     );
     assert!(
         t.read("httpd-cert/u1/example.uz_le1.key").is_some(),

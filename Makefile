@@ -46,7 +46,7 @@ agent-render-check: agent-build ## render every kind of site and check it with r
 agent-web-it: agent-build ## web operations with real nginx + Apache, as root, in a Rocky Linux 9 container
 	docker run --rm -v $(CURDIR)/$(AGENT_BIN):/usr/sbin/anvis-agent:ro \
 	  -v $(CURDIR)/agent/tests/web_it.py:/wit.py:ro rockylinux:9 sh -c '\
-	  dnf -q -y install python3 nginx httpd openssl procps-ng util-linux >/dev/null 2>&1 && python3 /wit.py'
+	  dnf -q -y install python3 nginx httpd openssl procps-ng util-linux logrotate >/dev/null 2>&1 && python3 /wit.py'
 
 agent-mail-it: agent-build ## mail, FTP and MySQL operations with real exim, Dovecot, proftpd and MySQL 8, as root, in a Rocky Linux 9 container
 	docker run --rm -v $(CURDIR)/$(AGENT_BIN):/usr/sbin/anvis-agent:ro \

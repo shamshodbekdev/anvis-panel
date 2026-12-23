@@ -138,6 +138,8 @@ pub struct WebConfig {
     pub panel_tls: String,
     /// nginx's traffic log (web.traffic): `$server_name $request_length $bytes_sent` lines.
     pub traffic_log: String,
+    /// One logrotate file per site (logrotate.conf includes the directory); none: not written.
+    pub logrotate_dir: Option<String>,
     /// Written into TLS servers when the file exists on the node.
     pub dhparam: Option<String>,
     pub nginx_vhosts: String,
@@ -173,6 +175,7 @@ impl Default for WebConfig {
             cert_dir: "/var/www/httpd-cert".into(),
             panel_tls: "/etc/anvis/tls".into(),
             traffic_log: "/var/log/nginx/anvis-traffic.log".into(),
+            logrotate_dir: Some("/etc/logrotate.d/web".into()),
             dhparam: None,
             nginx_vhosts: "/etc/nginx/vhosts".into(),
             apache_vhosts: "/etc/httpd/conf/vhosts".into(),

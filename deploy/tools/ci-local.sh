@@ -74,7 +74,7 @@ agent_job() {
     dnf -q -y install python3 nginx httpd openssl >/dev/null 2>&1 && python3 /rc.py'
   step "agent: web operations"
   docker run --rm -v "$bin":/usr/sbin/anvis-agent:ro -v "$PWD/agent/tests/web_it.py":/wit.py:ro "$ROCKY" sh -c '
-    dnf -q -y install python3 nginx httpd openssl procps-ng util-linux >/dev/null 2>&1 && python3 /wit.py'
+    dnf -q -y install python3 nginx httpd openssl procps-ng util-linux logrotate >/dev/null 2>&1 && python3 /wit.py'
   step "agent: mail, FTP and MySQL"
   docker run --rm -v "$bin":/usr/sbin/anvis-agent:ro -v "$PWD/agent/tests/mail_it.py":/mit.py:ro "$ROCKY" sh -c '
     dnf -q -y install epel-release dnf-plugins-core >/dev/null 2>&1 && dnf config-manager --set-enabled crb &&

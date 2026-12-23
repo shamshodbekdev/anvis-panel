@@ -88,7 +88,7 @@ stack() {
   local extra=""
   command -v curl >/dev/null || extra=curl   # a minimal curl may be there: never both
   # shellcheck disable=SC2086
-  dnf -q -y install nginx httpd php-fpm php-cli php-mysqlnd openssl tar gzip iproute "$dbpkg" $extra >/dev/null ||
+  dnf -q -y install nginx httpd php-fpm php-cli php-mysqlnd openssl tar gzip iproute logrotate "$dbpkg" $extra >/dev/null ||
     die "dnf could not install the web stack"
   dnf -q -y install fail2ban >/dev/null 2>&1 || say "note  fail2ban not installed (EPEL unreachable?)"
   ok "nginx, Apache, PHP-FPM, $dbpkg"
@@ -109,6 +109,9 @@ stack() {
   # every site's traffic, one line a request (counted by the panel: agent web.traffic)
   echo "log_format anvis_traffic '\$server_name \$request_length \$bytes_sent';" > /etc/nginx/conf.d/anvis-traffic-format.conf
   echo 'access_log /var/log/nginx/anvis-traffic.log anvis_traffic;' > /etc/nginx/vhosts-includes/anvis-traffic.conf
+  # every site's logs rotate daily (agent: one file per site in /etc/logrotate.d/web)
+  install -d -m 0700 /etc/logrotate.d/web
+  grep -qx 'include /etc/logrotate.d/web' /etc/logrotate.conf || echo 'include /etc/logrotate.d/web' >> /etc/logrotate.conf
   # Let's Encrypt challenges of every site and of the panel come from anvisd's webroot
   printf 'location ^~ /.well-known/acme-challenge/ {\n\talias %s/acme-challenge/;\n}\n' "$LIB" > /etc/nginx/vhosts-includes/letsencrypt.conf
   cat > /etc/nginx/conf.d/anvis-acme.conf <<EOF

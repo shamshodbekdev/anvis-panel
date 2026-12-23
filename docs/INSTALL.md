@@ -31,6 +31,8 @@ with quotas enabled is used for disk limits; the installer enables them when it 
    behind it on 127.0.0.1:8080, PHP-FPM, MariaDB (or MySQL with `--db mysql`), fail2ban (EPEL),
    in the layout the agent manages (`/etc/nginx/vhosts`, `/etc/httpd/conf/vhosts`, …). With
    SELinux enforcing it lets nginx reach the panel and Apache on loopback.
+   Every site's logs rotate daily, kept 10 days (`/etc/logrotate.d/web/<site>`, written by the
+   agent; `/etc/logrotate.conf` includes the directory).
 4. **Installs AnvisPanel**: `anvisd`, `anvis-agent` and `anvisctl` into `/usr/sbin`, the
    `anvis` system user, the systemd units, `/etc/anvis/{anvisd,agent}.env`, and the panel's
    nginx site on port 1500. Its certificate is self-signed for a week: as soon as the host name

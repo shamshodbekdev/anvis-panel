@@ -103,6 +103,20 @@ fn restore(saved: &[Saved]) {
     }
 }
 
+/// A site's logrotate file: rotated by root where the logs are (the node's directory, root's),
+/// copied and emptied in place so nginx and Apache keep writing to the same file. Not as the
+/// account into its data/logs: upstream logrotate cannot give the copy the web server's owner
+/// as the account, and nginx hands the files to its worker user on every reopen.
+pub(crate) fn logrotate(cfg: &WebConfig, site: &str) -> String {
+    format!(
+        "# AnvisPanel: the logs of {site}, kept 10 days\n\
+         {log}/{site}.access.log {log}/{site}.error.log {{\n\
+         \tdaily\n\trotate 10\n\tcompress\n\tdelaycompress\n\tcopytruncate\n\tmissingok\n\tnotifempty\n\
+         }}\n",
+        log = cfg.log_dir,
+    )
+}
+
 /// The first lines of a server's complaint: enough to see what is wrong.
 fn short(e: OpError) -> OpError {
     let mut m = e.message;
@@ -160,7 +174,21 @@ impl<S: Sys> Ops<S> {
         if changed {
             self.reload()?;
         }
+        self.write_logrotate(&site)?;
         Ok(json!({"changed": changed}))
+    }
+
+    /// The site's logs rotate daily (see logrotate()).
+    fn write_logrotate(&self, site: &Site) -> Result<(), OpError> {
+        let Some(dir) = &self.cfg.web.logrotate_dir else {
+            return Ok(());
+        };
+        let path = Path::new(dir).join(&site.name);
+        let text = logrotate(&self.cfg.web, &site.name);
+        if read_opt(&path)?.as_deref() != Some(text.as_bytes()) {
+            write_atomic(&path, text.as_bytes())?;
+        }
+        Ok(())
     }
 
     pub fn web_remove(&self, a: RemoveArgs) -> OpResult {
@@ -181,6 +209,9 @@ impl<S: Sys> Ops<S> {
         let changed = self.replace_checked(files)?;
         if changed {
             self.reload()?;
+        }
+        if let Some(dir) = &cfg.logrotate_dir {
+            remove_opt(&Path::new(dir).join(&a.name))?;
         }
         // the node's copy of the logs goes with the site (as in the panel); the link in
         // the account's data/logs is the customer's, like the site files
