@@ -122,6 +122,10 @@ select.input{padding-right:30px;appearance:none;cursor:pointer;
   background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(135deg,var(--muted) 50%,transparent 50%);
   background-position:calc(100% - 16px) 52%,calc(100% - 11px) 52%;background-size:5px 5px;background-repeat:no-repeat}
 textarea.input{min-height:96px;resize:vertical;line-height:1.45}
+.input[type=file]{padding:5px 6px;cursor:pointer;color:var(--muted);font-size:13px}
+.input[type=file]::file-selector-button{height:28px;margin-right:12px;padding:0 12px;border:1px solid var(--line-2);border-radius:8px;
+  background:var(--soft);color:var(--fg);font:560 12.5px var(--font);cursor:pointer;transition:background-color .15s}
+.input[type=file]::file-selector-button:hover{background:var(--hover)}
 .input.code{font:600 20px/1.2 var(--mono);letter-spacing:.18em;text-align:center}
 .field .row .input{flex:1;min-width:140px}
 .check{display:flex;align-items:flex-start;gap:10px;margin:4px 0 12px;font-size:13.5px;cursor:pointer}
