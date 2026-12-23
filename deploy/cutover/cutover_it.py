@@ -97,6 +97,10 @@ def setup():
         f"\t\tdomains {IP}\n\t}}\n\tsni {{\n\t\tdomain_cert etc/ihttpd_lets.crt\n\t\tdomain_key etc/ihttpd_lets.key\n"
         f"\t\tdomains {HOST}\n\t}}\n}}\n")
     open(f"{MGR}/sbin/mgrctl", "w").write("#!/bin/sh\necho \"$@\" >> /var/log/mgrctl.calls\n")
+    # its core, which every mgrctl call starts
+    os.makedirs(f"{MGR}/bin", exist_ok=True)
+    open(f"{MGR}/bin/core", "w").write("#!/bin/sh\nexit 0\n")
+    os.chmod(f"{MGR}/bin/core", 0o755)
     os.chmod(f"{MGR}/sbin/mgrctl", 0o755)
     open("/fake-ihttpd.py", "w").write(FAKE_IHTTPD)
     open("/usr/local/bin/systemctl", "w").write(SYSTEMCTL); os.chmod("/usr/local/bin/systemctl", 0o755)
@@ -258,6 +262,7 @@ check("  other cron lines untouched", "\n15 4 * * *\t/usr/local/bin/someone-else
 check("  the old panel's server is stopped and disabled", sh("systemctl", "is-active", "ihttpd").returncode != 0 and
       sh("systemctl", "is-enabled", "ihttpd").returncode != 0)
 check("  mgrctl was told to exit", "-m ispmgr exit" in open("/var/log/mgrctl.calls").read())
+check("  its core cannot be started again", os.stat(f"{MGR}/bin/core").st_mode & 0o111 == 0)
 check("  challenges come from AnvisPanel's webroot", "/var/lib/anvis/acme-challenge/" in open("/etc/nginx/vhosts-includes/letsencrypt.conf").read())
 check("  the certificate copy is root's only", oct(os.stat("/etc/anvis/tls/panel.key").st_mode & 0o777) == "0o600")
 r = cut("switch")
@@ -312,6 +317,7 @@ r = cut("rollback")
 check("rollback", r.returncode == 0, r.stdout + r.stderr)
 check("  the old panel answers again", panel("/") == "old panel", panel("/"))
 check("  its server enabled again", sh("systemctl", "is-enabled", "ihttpd").returncode == 0)
+check("  its core can be started again", oct(os.stat(f"{MGR}/bin/core").st_mode & 0o777) == "0o755")
 check("  root's crontab byte for byte", digest("/var/spool/cron/root") == before["/var/spool/cron/root"], sh("crontab", "-l").stdout)
 check("  the nginx include byte for byte", digest("/etc/nginx/vhosts-includes/letsencrypt.conf") == before["/etc/nginx/vhosts-includes/letsencrypt.conf"])
 check("  the old traffic include byte for byte, AnvisPanel's gone", digest(TRAFSTAT) == before[TRAFSTAT]

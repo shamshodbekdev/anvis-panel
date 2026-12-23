@@ -63,7 +63,8 @@ before; the password is never printed):
 1. **Freeze.** root's crontab, the previous panel's nginx include for ACME challenges and the
    state of its web server are saved. Its cron jobs are commented out (its Let's Encrypt
    renewals and periodic tasks would wake it up), its web server (`ihttpd`) is stopped and
-   disabled, its core is told to exit.
+   disabled, its core is told to exit and made non-executable (every `mgrctl` call would start
+   it again, and a core that starts writes its cron lines back; rollback restores the mode).
 2. **Final import** into `/var/lib/anvis/anvis.db`.
 3. **AnvisPanel takes the old address.** The previous panel's certificate is copied to
    `/etc/anvis/tls` (root only), nginx listens on the old panel's address and port with it

@@ -336,10 +336,21 @@ cmd_switch() {
   date -u +%FT%TZ > "$STATE/switched"
   switched=0
   trap 'if [ "$switched" != 1 ] && [ -f "$STATE/switched" ]; then say "switch did not finish: rolling back"; cmd_rollback; fi' EXIT
-  sed -E "/^[^#].*${MGR//\//\\/}\//s/^/#anvis-cutover# /" "$STATE/crontab.before" | crontab -
   systemctl stop ihttpd.service
   systemctl disable ihttpd.service >/dev/null 2>&1 || true
+  # its core must not wake again: every mgrctl call (its own cron lines, scripts around it)
+  # starts it, and a core that starts writes its cron lines back
+  if [ -f "$MGR/bin/core" ]; then
+    stat -c %a "$MGR/bin/core" > "$STATE/core.mode"
+    chmod a-x "$MGR/bin/core"
+  fi
   "$MGR/sbin/mgrctl" -m ispmgr exit >/dev/null 2>&1 || true
+  local unit
+  for unit in $(systemctl list-units --no-legend --plain 'core-*.scope' 'ispmgr-*.scope' 2>/dev/null | awk '{print $1}'); do
+    systemctl stop "$unit" >/dev/null 2>&1 || true
+  done
+  pkill -f "^$MGR/bin/core" 2>/dev/null || true
+  sed -E "/^[^#].*${MGR//\//\\/}\//s/^/#anvis-cutover# /" "$STATE/crontab.before" | crontab -
   ok "old panel stopped"
 
   say "== final import"
@@ -384,6 +395,9 @@ cmd_rollback() {
   rm -f "$NGINX_SITE"
   [ -f "$STATE/letsencrypt.conf.before" ] && cp -p "$STATE/letsencrypt.conf.before" "$LE_INCLUDE"
   nginx -t >/dev/null 2>&1 && systemctl reload nginx || say "WARN  nginx -t fails: check $LE_INCLUDE"
+  if [ -f "$STATE/core.mode" ]; then
+    chmod "$(cat "$STATE/core.mode")" "$MGR/bin/core" && rm -f "$STATE/core.mode"
+  fi
   [ -f "$STATE/crontab.before" ] && crontab "$STATE/crontab.before"
   [ "$(cat "$STATE/ihttpd.enabled" 2>/dev/null)" = enabled ] && systemctl enable ihttpd.service >/dev/null 2>&1
   local ip; ip=$(old_ip)
