@@ -9,6 +9,8 @@ export function toast(msg, bad = false) {
   if (!box) { box = h("div", { class: "toasts", role: "status", "aria-live": "polite" }); document.body.append(box); }
   const t = h("div", { class: "toast" + (bad ? " bad" : "") }, msg);
   box.append(t);
+  // at most four on screen: the oldest leaves first
+  [...box.querySelectorAll(".toast:not(.out)")].slice(0, -4).forEach((o) => { o.classList.add("out"); setTimeout(() => o.remove(), 250); });
   setTimeout(() => { t.classList.add("out"); setTimeout(() => t.remove(), 250); }, bad ? 6000 : 3500);
 }
 
