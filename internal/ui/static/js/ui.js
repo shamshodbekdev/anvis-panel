@@ -222,7 +222,15 @@ export function list({ columns, rows, actions = [], emptyState, onOpen, filters,
     return b;
   });
   const openRow = (r) => { if (onOpen) Promise.resolve().then(() => onOpen(r)).catch((e) => toast(errText(e), true)); };
-  const sync = () => buttons.forEach((b) => { if (b._needs) b.disabled = !selected || !b._needs(selected); });
+  const needy = buttons.some((b) => b._needs);
+  const actionsRow = !buttons.length ? null : h("div", { class: "tb-actions" },
+    h("div", { class: "tb-group" }, buttons.filter((b) => !b._needs)),
+    needy ? h("div", { class: "tb-group" }, buttons.filter((b) => b._needs)) : null,
+    needy ? h("span", { class: "tb-hint" }, icon("chevron", 14), "Amal uchun qatorni tanlang") : null);
+  const sync = () => {
+    buttons.forEach((b) => { if (b._needs) b.disabled = !selected || !b._needs(selected); });
+    if (actionsRow) actionsRow.classList.toggle("chosen", !!selected);
+  };
   const textOf = (c, r) => String(c.text ? c.text(r) : c.key ? val(r[c.key]) : "");
   const count = h("span", { class: "count" });
   const tbody = h("tbody");
@@ -260,7 +268,7 @@ export function list({ columns, rows, actions = [], emptyState, onOpen, filters,
     count.textContent = shown.length === rows.length ? t(`${rows.length} ta`) : `${shown.length} / ${rows.length}`;
     if (selected && !shown.includes(selected)) { selected = null; sync(); }
     if (!shown.length) {
-      tbody.append(h("tr", {}, h("td", { colspan: columns.length, class: "none" },
+      tbody.append(h("tr", {}, h("td", { colspan: columns.length, class: "none" }, icon(rows.length ? "search" : "layers", 28),
         rows.length ? "Qidiruvga mos hech narsa yo'q" : (emptyState || "Hech narsa yo'q"))));
       return;
     }
@@ -282,7 +290,9 @@ export function list({ columns, rows, actions = [], emptyState, onOpen, filters,
   if (search) search.addEventListener("input", fill);
   fill(); sync();
   return h("section", { class: "box" },
-    h("div", { class: "toolbar" }, title ? h("h2", {}, title) : null, buttons, h("div", { class: "grow" }), chips, count,
-      search ? h("div", { class: "search-wrap" }, icon("search", 16), search) : null),
+    h("div", { class: "toolbar" },
+      h("div", { class: "tb-head" }, title ? h("h2", {}, title) : null, count, h("div", { class: "grow" }), chips,
+        search ? h("div", { class: "search-wrap" }, icon("search", 16), search) : null),
+      actionsRow),
     h("div", { class: "scroll" }, h("table", { "aria-label": title || "Ro'yxat" }, h("thead", {}, h("tr", {}, heads)), tbody)));
 }
