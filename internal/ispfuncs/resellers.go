@@ -125,7 +125,7 @@ func (f *Funcs) resellerRoom(ctx context.Context, reseller, client string, limit
 				given = strconv.FormatFloat(sum[k], 'f', -1, 64)
 			}
 			return ispmgr.ErrLimitAs(k, fmt.Sprintf(
-				"The reseller %s may give its clients %s in all (%s), this would make it %s", reseller, total, k, given))
+				"Limit exceeded: the reseller %s may give its clients %s in all (%s), this would make it %s", reseller, total, k, given))
 		}
 	}
 	return nil

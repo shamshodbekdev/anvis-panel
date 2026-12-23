@@ -484,7 +484,7 @@ A reseller's preset caps what its clients are given together, checked when it cr
 client and when a client's preset or limits change: `limit_users` (how many clients),
 `limit_quota`, `limit_webdomains`, `limit_emails`, `limit_db` (sums of the clients'
 limits; a client without a limit counts as unlimited). Over a total:
-`limit/<limit>` "The reseller r… may give its clients N in all …". A reseller's per-client limits (`limit_cl_cpu`, `limit_cl_pmem`, `limit_cl_nproc`, `limit_cl_io`, `limit_cl_maxentryprocs`) are not summed: a client asked above the reseller's own value (or unlimited when it is set) gets `value/<limit>` "The value is too large …"; the administrator is not held by them. The `user.*` functions
+`limit/<limit>` "Limit exceeded: the reseller r… may give its clients N in all …". A reseller's per-client limits (`limit_cl_cpu`, `limit_cl_pmem`, `limit_cl_nproc`, `limit_cl_io`, `limit_cl_maxentryprocs`) are not summed: a client asked above the reseller's own value (or unlimited when it is set) gets `value/<limit>` "The value is too large …"; the administrator is not held by them. The `user.*` functions
 work on hosting accounts only.
 
 ### DNS (milestone 8)
