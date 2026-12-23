@@ -13,7 +13,7 @@ func resellerEnv(t *testing.T) *writeEnv {
 	t.Helper()
 	e := newWriteEnv(t)
 	if err := e.st.SetPreset(context.Background(), store.Preset{Name: "rstart", Level: ispmgr.LevelReseller,
-		Limits: store.Limits{"limit_users": "2", "limit_quota": "3072", "limit_webdomains": "3"}}); err != nil {
+		Limits: store.Limits{"limit_users": "2", "limit_quota": "3072", "limit_webdomains": "3", "limit_cl_cpu": "100"}}); err != nil {
 		t.Fatal(err)
 	}
 	return e
@@ -163,5 +163,40 @@ func TestResellerOnlyByAdmin(t *testing.T) {
 	}
 	if d := e.call(t, admin(), "reseller.suspend", url.Values{"elid": {"uxs1"}}); errOf(d) != "missed/elid" {
 		t.Error("a hosting account suspended as a reseller", errOf(d))
+	}
+}
+
+func TestResellerPerClientCaps(t *testing.T) {
+	e := resellerEnv(t)
+	if d := e.call(t, admin(), "reseller.edit", url.Values{"sok": {"ok"}, "name": {"rab13"}, "passwd": {"Reseller pw 1"},
+		"confirm": {"Reseller pw 1"}, "preset": {"rstart"}}); d.Error != nil {
+		t.Fatalf("%+v", d.Error)
+	}
+	as := "rab13:Reseller pw 1"
+	mk := func(cpu string) doc {
+		v := url.Values{"sok": {"ok"}, "name": {"rcc1"}, "passwd": {"Client pw 1"}, "preset": {"nano"}, "limit_quota": {"1024"}, "limit_webdomains": {"1"}}
+		if cpu != "-" {
+			v.Set("limit_cl_cpu", cpu)
+		}
+		return e.call(t, as, "user.edit", v)
+	}
+	if d := mk("400"); errOf(d) != "value/limit_cl_cpu" {
+		t.Fatalf("a client above the reseller's CPU: %s %+v", errOf(d), d.Error)
+	}
+	if d := mk(""); errOf(d) != "value/limit_cl_cpu" {
+		t.Fatalf("an unlimited CPU when the reseller's is capped: %s", errOf(d))
+	}
+	if d := mk("100"); d.Error != nil {
+		t.Fatalf("at the cap: %+v", d.Error)
+	}
+	if d := e.call(t, as, "user.edit", url.Values{"sok": {"ok"}, "elid": {"rcc1"}, "limit_cl_cpu": {"150"}}); errOf(d) != "value/limit_cl_cpu" {
+		t.Fatalf("raised above the cap on an edit: %s", errOf(d))
+	}
+	if d := e.call(t, as, "user.edit", url.Values{"sok": {"ok"}, "elid": {"rcc1"}, "limit_cl_cpu": {"50"}}); d.Error != nil {
+		t.Fatalf("lowered: %+v", d.Error)
+	}
+	// the administrator is not held by a reseller's caps
+	if d := e.call(t, admin(), "user.edit", url.Values{"sok": {"ok"}, "elid": {"rcc1"}, "limit_cl_cpu": {"200"}}); d.Error != nil {
+		t.Fatalf("admin: %+v", d.Error)
 	}
 }

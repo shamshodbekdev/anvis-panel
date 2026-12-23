@@ -21,6 +21,10 @@ import (
 // (limit_users caps how many clients there are).
 var resellerTotals = []string{"limit_users", "limit_quota", "limit_webdomains", "limit_emails", "limit_db"}
 
+// resellerCaps are per client, not summed: the reseller's own value is the most it may give
+// one client (CPU %, memory, processes, I/O, entry processes).
+var resellerCaps = []string{"limit_cl_cpu", "limit_cl_pmem", "limit_cl_nproc", "limit_cl_io", "limit_cl_maxentryprocs"}
+
 func (f *Funcs) registerResellers(srv *ispmgr.Server) {
 	srv.Handle("reseller", f.resellerList)
 	srv.Handle("reseller.edit", f.resellerEdit)
@@ -122,6 +126,31 @@ func (f *Funcs) resellerRoom(ctx context.Context, reseller, client string, limit
 			}
 			return ispmgr.ErrLimitAs(k, fmt.Sprintf(
 				"The reseller %s may give its clients %s in all (%s), this would make it %s", reseller, total, k, given))
+		}
+	}
+	return nil
+}
+
+// resellerCapsHold checks the per-client limits a reseller asks for (asked: what the request
+// sets) against the reseller's own: none may be larger, nor unlimited when the reseller's is not.
+func (f *Funcs) resellerCapsHold(ctx context.Context, reseller string, asked store.Limits) error {
+	r, err := f.Store.Account(ctx, reseller)
+	if err != nil {
+		return err
+	}
+	for _, k := range resellerCaps {
+		v, set := asked[k]
+		top := strings.TrimSpace(r.Limits[k])
+		if !set || top == "" {
+			continue
+		}
+		max, err := strconv.ParseFloat(top, 64)
+		if err != nil {
+			continue
+		}
+		if limitValue(v) > max {
+			return ispmgr.ErrValue(k, v, fmt.Sprintf(
+				"The value is too large: the reseller %s may give a client at most %s", reseller, top))
 		}
 	}
 	return nil

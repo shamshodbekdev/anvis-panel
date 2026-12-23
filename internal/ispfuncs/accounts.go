@@ -208,6 +208,9 @@ func (f *Funcs) userCreate(ctx context.Context, c *ispmgr.Call) (doc *ispmgr.Doc
 	owner := ""
 	if isReseller(c.Acting) {
 		owner = c.Acting.Name
+		if err := f.resellerCapsHold(ctx, owner, requestLimits(c)); err != nil {
+			return nil, err
+		}
 		if err := f.resellerRoom(ctx, owner, "", limits); err != nil {
 			return nil, err
 		}
@@ -286,6 +289,11 @@ func (f *Funcs) userUpdate(ctx context.Context, c *ispmgr.Call) (doc *ispmgr.Doc
 
 	if a.Owner != "" && (presetName != a.Preset || len(reqLimits) > 0) {
 		// a reseller's client: the reseller's totals hold
+		if !isAdmin(c.Acting) { // the administrator may go past a reseller's own caps
+			if err := f.resellerCapsHold(ctx, a.Owner, reqLimits); err != nil {
+				return nil, err
+			}
+		}
 		if err := f.resellerRoom(ctx, a.Owner, a.Name, limits); err != nil {
 			return nil, err
 		}
