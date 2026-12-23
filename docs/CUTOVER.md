@@ -104,5 +104,20 @@ lasts as long as the old panel's licence.
   nginx and Apache), Apache's ACME alias (`www/letsencrypt/`), proftpd's transfer log
   (`var/xferlog`) and the request-limit page of its DDoS service (`tmp/ddos.sock`, its own unit).
   Each moves before the directory goes, the mail transport first.
+- The mail transport without the old panel's wrapper (tested with exim 4 and Dovecot 2.3 in the
+  agent's mail test, `agent/tests/mail_it.py`): exim refuses message data in a pipe's
+  arguments, so the router, still root, takes the address as the key of `/etc/exim/passwd`
+  (untainted) and the transport runs Dovecot's LDA as the account with it. Sieve, quota and the
+  rest stay Dovecot's settings, as before.
+
+  ```
+  # router (the one with transport = dovecot_deliver_pipe), one line added
+  address_data = ${lookup{$local_part@$domain}lsearch,ret=key{/etc/exim/passwd}}
+  # transport dovecot_deliver_pipe, the command replaced
+  command = "/usr/libexec/dovecot/dovecot-lda -d $address_data"
+  ```
+
+  Check with `exim -bt <a mailbox>` and one message to a test mailbox before and after
+  `systemctl reload exim`.
 - PHP-FPM per account, AnvisGuard enforcement and the CloudLinux conversion follow as their own
   steps (ROADMAP.md).

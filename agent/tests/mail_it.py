@@ -71,6 +71,7 @@ ssl = no
 disable_plaintext_auth = no
 auth_mechanisms = plain login cram-md5
 mail_location = maildir:~/.maildir
+postmaster_address = postmaster@it.local
 passdb {
   driver = passwd-file
   args = scheme=CRYPT username_format=%Lu /etc/dovecot/dovecot.passwd
@@ -284,6 +285,39 @@ r = route("box@x.uz")
 check("exim routes the mailbox (and its forward)", "local_delivery" in r and "ext@example.com" in r, r)
 check("exim routes the alias", "box@x.uz" in route("sales@x.uz"), route("sales@x.uz"))
 check("exim refuses an unknown user", "Unknown user" in route("nobody@x.uz"), route("nobody@x.uz"))
+
+# delivery through Dovecot's LDA, run as the mailbox's account, the way the previous panel's
+# exim configuration delivers (its transport calls a wrapper of its own; this is the command
+# that replaces it, docs/CUTOVER.md). exim refuses message data in a pipe's arguments: the router
+# (still root) takes the address as the key of /etc/exim/passwd (ret=key, untainted) into
+# $address_data; the sender reaches Dovecot as Return-Path
+# (as exim's own configuration: with -C it gives up root, and the pipe runs as another user)
+open("/etc/exim/exim.conf", "w").write(open("/etc/exim/it.conf").read().replace(
+    "transport = local_delivery", "transport = lda\n  transport_home_directory = "
+    "${extract{4}{:}{${lookup{$local_part@$domain}lsearch{/etc/exim/passwd}}}}\n"
+    "  address_data = ${lookup{$local_part@$domain}lsearch,ret=key{/etc/exim/passwd}}") + """
+lda:
+  driver = pipe
+  environment = "HOME=$home"
+  command = "/usr/libexec/dovecot/dovecot-lda -d $address_data"
+  user = ${extract{1}{:}{${lookup{$local_part@$domain}lsearch{/etc/exim/passwd}}}}
+  group = ${extract{2}{:}{${lookup{$local_part@$domain}lsearch{/etc/exim/passwd}}}}
+  check_string = "From "
+  escape_string = ">From "
+  return_path_add
+  delivery_date_add
+  envelope_to_add
+  log_output
+""")
+new = "/var/www/u1/data/email/x.uz/box/.maildir/new"
+for rcpt, subject in (("box@x.uz", "to the box"), ("sales@x.uz", "to its alias")):
+    r = sh("exim", "-odi", "-f", "sender@example.com", rcpt,
+           input=f"From: sender@example.com\nTo: {rcpt}\nSubject: {subject}\n\nhello\n")
+    got = [open(os.path.join(new, f)).read() for f in os.listdir(new)] if os.path.isdir(new) else []
+    check(f"Dovecot's LDA delivers {subject}", r.returncode == 0 and any(f"Subject: {subject}" in m for m in got),
+          r.stdout + r.stderr + sh("sh", "-c", "tail -n 8 /var/log/exim/*.log 2>&1").stdout)
+st = os.stat(new) if os.path.isdir(new) else None
+check("  into the mailbox, owned by its account", st is not None and st.st_uid == int(sh("id", "-u", "u1").stdout))
 
 call("mail.box.set", account="u1", address="box@x.uz", hash=cram, quota_mb=100, suspended=True)
 check("suspended mailbox cannot sign in", sh("doveadm", "auth", "test", "box@x.uz", PW).returncode != 0)
