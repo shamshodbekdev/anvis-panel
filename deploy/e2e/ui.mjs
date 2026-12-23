@@ -580,6 +580,32 @@ await step("the sign-in page in Russian", async () => {
   await signIn("billing", PW);
   await page.locator(".hello", { hasText: "billing" }).waitFor();
 });
+await step("the command palette: a page by name, from the keyboard", async () => {
+  await page.keyboard.press("Control+k");
+  await page.locator(".palette input").waitFor();
+  await page.keyboard.type("jurn");
+  check("  only what matches", (await page.locator(".pal-item").count()) === 1, await page.locator(".pal-item").count());
+  await picture("24-palette");
+  await page.keyboard.press("Enter");
+  await page.locator(".crumbs h1", { hasText: "Jurnal" }).waitFor();
+  check("  closed after", (await page.locator(".palette").count()) === 0);
+  await page.locator(".side-search").click();
+  await page.locator(".palette input").waitFor();
+  await page.keyboard.press("Escape");
+  await page.locator(".palette").waitFor({ state: "detached" });
+});
+await step("the narrow menu: icons only, kept after a reload", async () => {
+  await page.locator(".rail-btn").click();
+  await page.waitForFunction(() => document.querySelector(".side").getBoundingClientRect().width < 100);
+  check("  the names are hidden", !(await page.locator(".side a[href='#/journal'] span:not(.nav-ico)").isVisible()));
+  await page.reload();
+  await page.waitForFunction(() => document.querySelector(".side").getBoundingClientRect().width < 100);
+  await picture("25-rail");
+  await page.locator(".side nav a[href='#/']").click();
+  await page.locator(".hello").waitFor();
+  await page.locator(".rail-btn").click();
+  await page.waitForFunction(() => document.querySelector(".side").getBoundingClientRect().width > 200);
+});
 await step("dark theme", async () => {
   await page.click("button[aria-label='Qorong\\'i mavzu']");
   check("  html.dark", await page.evaluate(() => document.documentElement.classList.contains("dark")));

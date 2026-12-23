@@ -5,6 +5,7 @@ import { api, session, errText } from "./api.js";
 import { skeleton } from "./ui.js";
 import { brand, loadPublicBrand } from "./brand.js";
 import { t, LANGS, lang, setLang } from "./i18n.js";
+import { palette, paletteKeys, langItems } from "./palette.js";
 
 /** pages register here: id → {title, icon, group, when(), render(el, ctx)} */
 export const pages = new Map();
@@ -35,7 +36,7 @@ function nav(current) {
     if (!items.length) return null;
     const open = !collapsed.has(g.id) || items.some((p) => p.id === current);
     const list = h("ul", { class: "nav-items", id: "nav-" + g.id, hidden: !open },
-      items.map((p) => h("li", {}, h("a", { href: "#/" + p.id, class: p.id === current ? "on" : "",
+      items.map((p) => h("li", {}, h("a", { href: "#/" + p.id, class: p.id === current ? "on" : "", title: p.title,
         "aria-current": p.id === current ? "page" : false, style: "--c:" + (p.color || "var(--blue)") },
       h("span", { class: "nav-ico" }, icon(p.icon || "list", 17)), h("span", {}, p.title),
       p.badge ? h("span", { class: "badge" }, p.badge) : null))));
@@ -69,6 +70,27 @@ export function langPicker() {
   return sel;
 }
 
+/** what the palette offers: the pages the person may open, then the panel's own actions */
+function commands() {
+  if (!session.id) return null;
+  const dark = document.documentElement.classList.contains("dark");
+  const out = [];
+  for (const g of GROUPS) {
+    for (const p of pages.values()) {
+      if (p.group !== g.id || p.id === "login" || (p.when && !p.when())) continue;
+      out.push({ group: "Sahifalar", label: p.title, hint: g.label, icon: p.icon, color: p.color, run: () => go(p.id) });
+    }
+  }
+  out.push({ group: "Amallar", label: dark ? "Yorug' mavzu" : "Qorong'i mavzu", icon: dark ? "sun" : "moon", color: "var(--amber)", run: toggleTheme },
+    ...langItems((k) => { setLang(k); render(); }),
+    { group: "Amallar", label: "Chiqish", icon: "logout", color: "var(--red)", run: signOut });
+  return out;
+}
+paletteKeys(commands);
+
+const isMac = /Mac|iPhone|iPad/.test(navigator.platform || "");
+const kbdK = () => h("kbd", {}, isMac ? "⌘K" : "Ctrl K");
+
 function topBar(p, openMenu) {
   const dark = document.documentElement.classList.contains("dark");
   const role = session.admin() ? "Administrator" : session.manager() ? "Reseller" : "Mijoz";
@@ -77,6 +99,9 @@ function topBar(p, openMenu) {
     h("div", { class: "crumbs" }, h("span", { class: "muted hide-sm" }, (GROUPS.find((g) => g.id === p.group) || {}).label || ""),
       h("span", { class: "hide-sm sep" }, "/"), h("h1", {}, p.title)),
     h("div", { class: "grow" }),
+    h("button", { class: "top-search", type: "button", "aria-label": "Qidirish", title: "Qidirish", onclick: () => palette(commands()) },
+      icon("search", 16), h("span", {}, "Qidirish…"), kbdK()),
+    h("span", { class: "top-sep" }),
     langPicker(),
     h("button", { class: "icon-btn", type: "button", title: dark ? "Yorug' mavzu" : "Qorong'i mavzu",
       "aria-label": dark ? "Yorug' mavzu" : "Qorong'i mavzu", onclick: toggleTheme }, icon(dark ? "sun" : "moon")),
@@ -102,10 +127,18 @@ export function render() {
   if (!p || p.id === "login" || (p.when && !p.when())) p = pages.get("");
   document.title = t(p.title) + " · " + brand.name;
   const content = h("div", { class: "content", id: "main", tabindex: "-1" }, skeleton());
+  const rail = localStorage.getItem("anvis.rail") === "1";
   const side = h("aside", { class: "side", "aria-label": "Bo'limlar" },
-    h("a", { class: "brand", href: "#/" }, h("img", { src: brand.logo, alt: "" }), h("span", {}, brand.name)),
-    h("nav", {}, nav(p.id)));
-  const shell = h("div", { class: "shell" },
+    h("div", { class: "side-head" },
+      h("a", { class: "brand", href: "#/", title: brand.name }, h("img", { src: brand.logo, alt: "" }), h("span", {}, brand.name))),
+    h("button", { class: "side-search", type: "button", title: "Qidirish", onclick: () => palette(commands()) },
+      icon("search", 16), h("span", {}, "Qidirish…"), kbdK()),
+    h("nav", {}, nav(p.id)),
+    h("div", { class: "side-foot" },
+      h("button", { class: "rail-btn", type: "button", title: rail ? "Menyuni yoyish" : "Menyuni yig'ish", "aria-pressed": String(rail),
+        onclick: () => { localStorage.setItem("anvis.rail", rail ? "0" : "1"); render(); } },
+      icon("collapse", 17), h("span", {}, rail ? "Menyuni yoyish" : "Menyuni yig'ish"))));
+  const shell = h("div", { class: "shell" + (rail ? " rail" : "") },
     h("a", { class: "skip", href: "#main", onclick: (e) => { e.preventDefault(); content.focus(); } }, "Asosiy qismga o'tish"),
     side, h("div", { class: "veil side-veil", onclick: () => shell.classList.remove("menu-open") }),
     h("main", { class: "main" }, topBar(p, () => shell.classList.add("menu-open")), actingBanner(), content));

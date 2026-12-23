@@ -64,7 +64,7 @@ func pageText(t *testing.T) []string {
 		"Escape": true, "Enter": true, "Tab": true, "ArrowDown": true, "ArrowUp": true, "Content-Type": true,
 		"ArrowLeft": true, "ArrowRight": true, "Backspace": true, "Delete": true, "Del": true, "CapsLock": true, "Ctrl+S": true,
 		"Files": true, "input, textarea, select": true, "UTF-8": true, "JavaScript": true, "Markdown": true, "Python": true,
-		"Shell": true, "Apache": true,
+		"Shell": true, "Apache": true, "input, textarea, select, [contenteditable]": true,
 		"AnvisPanel": true, "AnvisPanel —": true, "MySQL": true, "MySQL · localhost": true, "{} · localhost": true, "KB/s": true,
 		"T00:00:00Z": true, "ABCD-EFGH": true, "-----BEGIN CERTIFICATE-----": true, "-----BEGIN PRIVATE KEY-----": true,
 		"noopener noreferrer": true, "open the panel": true, "acting for": true, "sales support": true,
