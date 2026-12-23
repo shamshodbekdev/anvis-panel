@@ -4,6 +4,28 @@ import { h, icon } from "../dom.js";
 import { api, session, val, orig, rows, on } from "../api.js";
 import { page, go } from "../shell.js";
 import { bar, mib, tag, daysLeft, empty } from "../ui.js";
+import { lang } from "../i18n.js";
+
+/** "Salom, …" with the day, as the chosen language writes it */
+function hello(name, sub) {
+  const now = new Date();
+  let day = "";
+  if (lang === "uz") { // browsers seldom carry Uzbek dates: written here
+    const days = ["yakshanba", "dushanba", "seshanba", "chorshanba", "payshanba", "juma", "shanba"];
+    const months = ["yanvar", "fevral", "mart", "aprel", "may", "iyun", "iyul", "avgust", "sentabr", "oktabr", "noyabr", "dekabr"];
+    day = `${now.getDate()}-${months[now.getMonth()]}, ${days[now.getDay()]}`;
+  } else {
+    try { day = new Intl.DateTimeFormat(lang, { weekday: "long", day: "numeric", month: "long" }).format(now); } catch (e) { /* none */ }
+  }
+  return h("div", { class: "hello" },
+    h("div", {}, h("h2", {}, "Salom, ", h("b", {}, name)), h("p", { class: "muted" }, sub)),
+    day ? h("span", { class: "hello-date" }, icon("clock", 14), document.createTextNode(day)) : null);
+}
+
+/** a quick action: what it does under its name */
+const quick = (color, ic, label, sub, run) =>
+  h("button", { class: "quick-btn", type: "button", style: "--c:" + color, onclick: run }, icon(ic),
+    h("span", {}, label, h("small", {}, sub)));
 
 const USAGE = [
   { key: "limit_quota", label: "Disk", icon: "db", color: "#4f46e5", size: true },
@@ -43,8 +65,7 @@ async function hosting(el) {
     }
   }
   el.append(
-    h("div", { class: "hello" }, h("h2", {}, "Salom, ", h("b", {}, session.acting || session.user)),
-      h("p", { class: "muted" }, "Hosting hisobingizning holati")),
+    hello(session.acting || session.user, "Hosting hisobingizning holati"),
     h("div", { class: "stats" }, cards),
     h("div", { class: "grid2" },
       h("section", { class: "box pad" }, h("h2", {}, "E'tibor talab qiladi"),
@@ -54,10 +75,10 @@ async function hosting(el) {
           : h("div", { class: "ok-state" }, icon("shield", 22), h("span", {}, "Hammasi joyida: saytlar ishlayapti, sertifikatlar amalda."))),
       h("section", { class: "box pad" }, h("h2", {}, "Tezkor amallar"),
         h("div", { class: "quick" },
-          h("button", { class: "quick-btn", type: "button", style: "--c:#0891b2", onclick: () => go("sites", { new: "1" }) }, icon("plus"), "Yangi sayt"),
-          h("button", { class: "quick-btn", type: "button", style: "--c:#059669", onclick: () => go("ssl") }, icon("lock"), "SSL sertifikatlar"),
-          h("button", { class: "quick-btn", type: "button", style: "--c:#d97706", onclick: () => go("mail") }, icon("mail"), "Pochta"),
-          h("button", { class: "quick-btn", type: "button", style: "--c:#7c3aed", onclick: () => go("profile") }, icon("shield"), "Xavfsizlik")))));
+          quick("#0891b2", "plus", "Yangi sayt", "Domen va papka", () => go("sites", { new: "1" })),
+          quick("#059669", "lock", "SSL sertifikatlar", "Bepul HTTPS", () => go("ssl")),
+          quick("#d97706", "mail", "Pochta", "Qutilar va yo'naltirish", () => go("mail")),
+          quick("#7c3aed", "shield", "Xavfsizlik", "Parol va ikki bosqichli kirish", () => go("profile"))))));
 }
 
 async function server(el) {
@@ -70,8 +91,7 @@ async function server(el) {
   const https = s.filter((r) => on(r.secure)).length;
   const disk = u.reduce((a, r) => a + (+val(r.quota_used) || 0), 0);
   el.append(
-    h("div", { class: "hello" }, h("h2", {}, "Salom, ", h("b", {}, session.user)),
-      h("p", { class: "muted" }, session.admin() ? "Server holati" : "Mijozlaringiz holati")),
+    hello(session.user, session.admin() ? "Server holati" : "Mijozlaringiz holati"),
     session.admin() && val(setup.done) === "off" ? h("div", { class: "note setup-note" }, icon("list", 16),
       h("span", {}, h("b", {}, "Serverni sozlash tugallanmagan. "), "Panel nomi, nom serverlari, birinchi tarif va ikki bosqichli kirish."),
       h("a", { class: "btn small primary", href: "#/setup" }, "Davom ettirish")) : "", // append() writes null as "null"
@@ -84,10 +104,10 @@ async function server(el) {
     h("div", { class: "grid2" },
       h("section", { class: "box pad" }, h("h2", {}, "Tezkor amallar"),
         h("div", { class: "quick" },
-          h("button", { class: "quick-btn", type: "button", style: "--c:#7c3aed", onclick: () => go("users", { new: "1" }) }, icon("plus"), "Yangi foydalanuvchi"),
-          h("button", { class: "quick-btn", type: "button", style: "--c:#0891b2", onclick: () => go("sites") }, icon("globe"), "Barcha saytlar"),
-          session.admin() ? h("button", { class: "quick-btn", type: "button", style: "--c:#64748b", onclick: () => go("journal") }, icon("activity"), "Jurnal") : null,
-          h("button", { class: "quick-btn", type: "button", style: "--c:#059669", onclick: () => go("profile") }, icon("shield"), "Xavfsizlik"))),
+          quick("#7c3aed", "plus", "Yangi foydalanuvchi", "Hisob va tarif", () => go("users", { new: "1" })),
+          quick("#0891b2", "globe", "Barcha saytlar", "Domenlar, SSL, PHP", () => go("sites")),
+          session.admin() ? quick("#64748b", "activity", "Jurnal", "Kim nima qildi", () => go("journal")) : null,
+          quick("#059669", "shield", "Xavfsizlik", "Parol va ikki bosqichli kirish", () => go("profile")))),
       session.admin() ? h("section", { class: "box pad" }, h("h2", {}, "So'nggi amallar"),
         rows(journal).length ? h("ul", { class: "feed" }, rows(journal).map((r) => h("li", {},
           h("span", { class: "dot " + (val(r.result) === "ok" ? "green" : "red") }),
