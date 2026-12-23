@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/anvispanel-wordmark-dark.svg">
+    <img src="docs/brand/anvispanel-wordmark.svg" alt="AnvisPanel" width="320">
+  </picture>
+</p>
+
 # AnvisPanel
 
 [![ci](https://github.com/shamshodbekdev/anvis-panel/actions/workflows/ci.yml/badge.svg)](https://github.com/shamshodbekdev/anvis-panel/actions/workflows/ci.yml)
