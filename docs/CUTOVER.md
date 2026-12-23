@@ -129,6 +129,9 @@ lasts as long as the old panel's licence.
   and Dovecot: delivery through the wrapper, then directly (a mailbox and an alias), undo byte
   for byte, a refused configuration never installed. Check afterwards with `exim -bt <a
   mailbox>` and one message to a test mailbox.
+- `anvis-cutover runtime` builds the accounts' image from `deploy/runtime` before any account
+  moves into a container (Phase 4): `anvis-runtime:<time>`, the runtime checks against it, then
+  the `latest` tag; a failed check leaves `latest` as it was.
 - `anvis-cutover retire` is the point of no return, after switch, finish and mail: it refuses
   while exim still uses the old panel's wrapper or anything outside the sites still reads
   `/usr/local/mgr5`; it gives the request-limit page to nginx (429, the old file with the DDoS

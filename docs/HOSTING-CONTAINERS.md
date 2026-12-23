@@ -44,7 +44,10 @@ Goals:
 ## 2. The image: `anvis-runtime`
 
 One image for every account (its layers are shared: on disk once, whatever the number of accounts), built
-by CI from `deploy/runtime/Dockerfile`, signed with the release, pulled by `anvisctl update`.
+from `deploy/runtime/Dockerfile` on the node by `anvis-cutover runtime`: tagged with the time,
+checked by `runtime-it` as an account gets it, and only then made `anvis-runtime:latest`, the
+agent's default (`--runtime-image`). The base comes from `mirror.gcr.io`. A registry with the
+signed image is for when there is more than one node.
 AlmaLinux 9 base, with:
 
 | What | Versions |

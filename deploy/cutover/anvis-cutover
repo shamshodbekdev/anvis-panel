@@ -20,6 +20,9 @@
 #   anvis-cutover retire                    after switch, finish and mail: the old panel's
 #                                           services, cron lines and packages (files kept) go and
 #                                           /usr/local/mgr5 is moved aside: no rollback after it
+#   anvis-cutover runtime                   builds the accounts' image (deploy/runtime) as
+#                                           anvis-runtime:<time>, runs its checks, then tags it
+#                                           anvis-runtime:latest; a failed check changes nothing
 #   anvis-cutover status
 #
 # What switch changes, and rollback puts back (kept in /var/lib/anvis-cutover, root only):
@@ -630,6 +633,25 @@ mail_reload() {
   if systemctl is-active --quiet exim.service 2>/dev/null; then systemctl reload exim.service; fi
 }
 
+# ---- the accounts' image ------------------------------------------------------------------
+RUNTIME_DIR=${ANVIS_CUTOVER_RUNTIME_DIR:-$HERE/../runtime}
+cmd_runtime() {
+  need_root
+  [ -f "$RUNTIME_DIR/Dockerfile" ] || die "no $RUNTIME_DIR/Dockerfile (run from the repository's deploy/cutover)"
+  command -v docker >/dev/null || die "docker is not installed"
+  local tag; tag="anvis-runtime:$(date -u +%Y%m%d%H%M%S)"
+  mkdir -p "$STATE"; chmod 0700 "$STATE"
+  say "building $tag"
+  docker build -q -t "$tag" "$RUNTIME_DIR" >/dev/null || die "the image did not build; anvis-runtime:latest unchanged"
+  if ! RUNTIME_IMAGE=$tag "$RUNTIME_DIR/runtime-it.sh" > "$STATE/runtime-checks.log" 2>&1; then
+    grep '^FAIL' "$STATE/runtime-checks.log" | head -20 >&2
+    die "$tag failed its checks ($STATE/runtime-checks.log); anvis-runtime:latest unchanged"
+  fi
+  docker tag "$tag" anvis-runtime:latest
+  say "anvis-runtime:latest is $tag ($(grep -c '^PASS' "$STATE/runtime-checks.log") checks passed)"
+  say "accounts already moved get it when their containers are re-created (anvis.container.leave, then move)"
+}
+
 cmd_status() {
   if [ -f "$STATE/switched" ]; then say "switched since $(cat "$STATE/switched")"; else say "not switched"; fi
   [ -f "$STATE/retired" ] && say "the old panel retired $(cat "$STATE/retired")"
@@ -646,6 +668,7 @@ case ${1:-} in
   finish) shift; cmd_finish "$@" ;;
   mail) shift; cmd_mail "$@" ;;
   retire) shift; cmd_retire "$@" ;;
+  runtime) shift; cmd_runtime "$@" ;;
   status) shift; cmd_status "$@" ;;
-  *) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

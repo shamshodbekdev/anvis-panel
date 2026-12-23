@@ -308,6 +308,26 @@ check("  the panel's nginx site is gone, nginx -t passes", not os.path.exists("/
 check("  AnvisPanel stopped", sh("systemctl", "is-active", "anvisd").returncode != 0 and sh("systemctl", "is-active", "anvis-agent").returncode != 0)
 check("a second rollback is refused", cut("rollback").returncode != 0)
 
+# ---- runtime: the accounts' image, checked before it is "latest" -------------------------------
+os.makedirs("/root/rt/bin", exist_ok=True)
+open("/root/rt/Dockerfile", "w").write("FROM scratch\n")
+open("/root/rt/bin/docker", "w").write('#!/bin/sh\necho "$*" >> /root/rt/docker.calls\n')
+open("/root/rt/runtime-it.sh", "w").write('#!/bin/sh\necho "PASS image $RUNTIME_IMAGE"\n[ ! -e /root/rt/fail ] || { echo "FAIL php"; exit 1; }\n')
+for f in ("/root/rt/bin/docker", "/root/rt/runtime-it.sh"):
+    os.chmod(f, 0o755)
+rt_env = {"ANVIS_CUTOVER_RUNTIME_DIR": "/root/rt", "PATH": "/root/rt/bin:" + os.environ["PATH"]}
+open("/root/rt/fail", "w").close()
+r = cut("runtime", **rt_env)
+calls = open("/root/rt/docker.calls").read()
+check("runtime: an image failing its checks is not made latest",
+      r.returncode != 0 and "FAIL php" in r.stderr and "build" in calls and "tag " not in calls, r.stdout + r.stderr + calls)
+os.remove("/root/rt/fail")
+r = cut("runtime", **rt_env)
+calls = open("/root/rt/docker.calls").read().splitlines()
+built = [c.split()[3] for c in calls if c.startswith("build")][-1]
+check("runtime: built, checked, then latest", r.returncode == 0 and calls[-1] == f"tag {built} anvis-runtime:latest"
+      and built.startswith("anvis-runtime:") and "1 checks passed" in r.stdout, r.stdout + r.stderr + str(calls))
+
 # ---- retire: the point of no return ---------------------------------------------------------
 r = cut("retire")
 check("retire before a switch is refused", r.returncode != 0 and "not switched" in r.stderr, r.stderr)
