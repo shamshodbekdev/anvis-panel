@@ -122,7 +122,12 @@ lasts as long as the old panel's licence.
   command = "/usr/libexec/dovecot/dovecot-lda -d $address_data"
   ```
 
-  Check with `exim -bt <a mailbox>` and one message to a test mailbox before and after
-  `systemctl reload exim`.
+  `anvis-cutover mail` makes exactly this change: it keeps the current exim.conf first, has exim
+  check the changed file (`exim -C … -bV`) before putting it in place, and reloads exim;
+  `anvis-cutover mail undo` puts the kept file back. A configuration it does not recognise (not
+  exactly one router with that transport) is left to be changed by hand. Tested with real exim
+  and Dovecot: delivery through the wrapper, then directly (a mailbox and an alias), undo byte
+  for byte, a refused configuration never installed. Check afterwards with `exim -bt <a
+  mailbox>` and one message to a test mailbox.
 - PHP-FPM per account, AnvisGuard enforcement and the CloudLinux conversion follow as their own
   steps (ROADMAP.md).

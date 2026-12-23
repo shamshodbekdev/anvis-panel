@@ -15,6 +15,8 @@
 #                                           sites' traffic log, the disabled page, Apache's ACME
 #                                           alias and proftpd's log move to AnvisPanel's places;
 #                                           lists what still reads it (a rollback undoes it)
+#   anvis-cutover mail [undo]               local mail delivered by Dovecot's LDA directly, not
+#                                           through the old panel's wrapper (exim checks first)
 #   anvis-cutover status
 #
 # What switch changes, and rollback puts back (kept in /var/lib/anvis-cutover, root only):
@@ -511,6 +513,57 @@ cmd_finish() {
   leftovers
 }
 
+# exim hands local mail to the old panel's wrapper around Dovecot's LDA; afterwards to the LDA
+# itself. exim refuses message data in a pipe's arguments, so the router (still root) takes the
+# address as the key of /etc/exim/passwd (untainted) into $address_data (docs/CUTOVER.md).
+EXIM_CONF=${ANVIS_CUTOVER_EXIM_CONF:-/etc/exim/exim.conf}
+LDA=${ANVIS_CUTOVER_LDA:-/usr/libexec/dovecot/dovecot-lda}
+cmd_mail() {
+  need_root
+  local keep="$STATE/mail/exim.conf"
+  if [ "${1:-}" = undo ]; then
+    [ -f "$keep" ] || die "mail: nothing to undo"
+    cp -p "$keep" "$EXIM_CONF" && rm -f "$keep"
+    mail_reload
+    ok "exim delivers through the old panel's wrapper again"
+    return 0
+  fi
+  [ -n "${1:-}" ] && die "mail: unknown $1"
+  local wrapper="$MGR/sbin/dovecot_lda"
+  if ! grep -qF -- "command = \"$wrapper\"" "$EXIM_CONF"; then
+    ok "exim does not use the old panel's wrapper"; return 0
+  fi
+  [ -x "$LDA" ] || die "no $LDA"
+  [ "$(grep -cE '^[[:space:]]*transport = dovecot_deliver_pipe[[:space:]]*$' "$EXIM_CONF")" = 1 ] ||
+    die "mail: not one router with transport = dovecot_deliver_pipe in $EXIM_CONF; change it by hand (docs/CUTOVER.md)"
+  install -d -m 0700 "$STATE/mail"
+  [ -f "$keep" ] || cp -p "$EXIM_CONF" "$keep"
+  local t; t=$(mktemp "$EXIM_CONF.XXXXXX")
+  # shellcheck disable=SC2016 # exim's own $-expansions, written as they are
+  awk -v wrapper="$wrapper" -v lda="$LDA" '
+    { line = $0 }
+    line ~ "^[[:space:]]*command = \"" wrapper "\"[[:space:]]*$" {
+      sub("\"" wrapper "\"", "\"" lda " -d $address_data\"", line)
+    }
+    { print line }
+    $0 ~ /^[[:space:]]*transport = dovecot_deliver_pipe[[:space:]]*$/ {
+      ind = $0; sub(/[^[:space:]].*/, "", ind)
+      print ind "address_data = ${lookup{$local_part@$domain}lsearch,ret=key{/etc/exim/passwd}}"
+    }' "$EXIM_CONF" > "$t"
+  chmod --reference="$EXIM_CONF" "$t"; chown --reference="$EXIM_CONF" "$t"
+  if ! exim -C "$t" -bV >/dev/null 2>&1; then
+    exim -C "$t" -bV 2>&1 | tail -3 >&2 || true
+    rm -f "$t"; die "exim refused the changed configuration; nothing changed"
+  fi
+  mv -f "$t" "$EXIM_CONF"
+  mail_reload
+  ok "exim delivers local mail through $LDA (anvis-cutover mail undo puts the wrapper back)"
+}
+
+mail_reload() {
+  if systemctl is-active --quiet exim.service 2>/dev/null; then systemctl reload exim.service; fi
+}
+
 cmd_status() {
   if [ -f "$STATE/switched" ]; then say "switched since $(cat "$STATE/switched")"; else say "not switched"; fi
   [ -f "$STATE/finished" ] && say "finished since $(cat "$STATE/finished"): the traffic log is AnvisPanel's own"
@@ -524,6 +577,7 @@ case ${1:-} in
   switch) shift; cmd_switch "$@" ;;
   rollback) shift; cmd_rollback "$@" ;;
   finish) shift; cmd_finish "$@" ;;
+  mail) shift; cmd_mail "$@" ;;
   status) shift; cmd_status "$@" ;;
-  *) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

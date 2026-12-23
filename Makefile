@@ -50,7 +50,7 @@ agent-web-it: agent-build ## web operations with real nginx + Apache, as root, i
 
 agent-mail-it: agent-build ## mail, FTP and MySQL operations with real exim, Dovecot, proftpd and MySQL 8, as root, in a Rocky Linux 9 container
 	docker run --rm -v $(CURDIR)/$(AGENT_BIN):/usr/sbin/anvis-agent:ro \
-	  -v $(CURDIR)/agent/tests/mail_it.py:/mit.py:ro rockylinux:9 sh -c '\
+	  -v $(CURDIR)/agent/tests/mail_it.py:/mit.py:ro -v $(CURDIR)/deploy/cutover/anvis-cutover:/anvis-cutover:ro rockylinux:9 sh -c '\
 	  dnf -q -y install epel-release dnf-plugins-core >/dev/null 2>&1 && dnf config-manager --set-enabled crb && dnf -q -y install --allowerasing python3 procps-ng util-linux openssl curl \
 	    mysql-server dovecot exim proftpd libcap >/dev/null 2>&1 && setcap -r /usr/libexec/mysqld && python3 /mit.py'
 

@@ -32,7 +32,7 @@ Status: ✅ done and tested in CI · 🟡 built, live step pending · 🔴 open.
 | Let's Encrypt for sites (`letsencrypt.check.update`, `acmesh.certs.update`) | anvisd's ACME client and renewal worker | ✅ | acme-it (Pebble) |
 | The panel's own certificate | `PanelRenewer` (12 h checks, 30 days ahead) | ✅ | Go tests, acme-it |
 | Mail domains, mailboxes, aliases, forwards, catch-all, DKIM keys | agent `mail.*` writing the same exim/dovecot maps | ✅ | mail-it (real exim, Dovecot) |
-| **Local mail delivery** (exim → `mgr5/sbin/dovecot_lda`) | exim → Dovecot's LDA directly (two lines, CUTOVER.md) | 🟡 **before 12-28** | mail-it (real delivery, aliases) |
+| **Local mail delivery** (exim → `mgr5/sbin/dovecot_lda`) | exim → Dovecot's LDA directly: `anvis-cutover mail` (undo: `mail undo`) | 🟡 **before 12-28** | mail-it (real exim + Dovecot: before, after, undo) |
 | DNS zones (PowerDNS, MySQL backend) | agent `dns.*` | ✅ | dns-it |
 | FTP accounts (proftpd `AuthUserFile`) | agent `ftp.*` | ✅ | mail-it |
 | MySQL databases and users, phpMyAdmin sign-in | agent `db.*`, `db.session.open` | ✅ | mail-it (MySQL 8) |
@@ -121,9 +121,10 @@ Undo: `anvis-cutover rollback`, any time before the old panel is removed.
 ### Phase 2 — mail off the old panel's wrapper (before Dec 28)
 
 Whether the old panel's delivery wrapper keeps working once its licence ends is not known, so
-it goes before. Change the two lines in exim (CUTOVER.md), `exim -bV` (configuration accepted),
+it goes before. `anvis-cutover mail` changes the two lines in exim (CUTOVER.md; exim checks the
+file before it is used),
 `exim -bt` for a mailbox and an alias, one message to a temporary mailbox delivered and read
-over IMAP, then removed. Undo: the saved exim.conf, `systemctl reload exim`.
+over IMAP, then removed. Undo: `anvis-cutover mail undo`.
 
 ### Phase 3 — detach from `/usr/local/mgr5` (Dec 26–27)
 
@@ -173,7 +174,7 @@ without issues; documentation and the platform's runbooks updated.
 
 | Gap | Needed by | Plan |
 |---|---|---|
-| `finish` moves every §3 file, not only the traffic log | Phase 3 | ✅ traffic log, disabled page (nginx and Apache), Apache's ACME alias, proftpd's log (cutover-it); the mail transport and the request-limit page still to come |
+| `finish` moves every §3 file, not only the traffic log | Phase 3 | ✅ traffic log, disabled page (nginx and Apache), Apache's ACME alias, proftpd's log (cutover-it); the mail transport by `anvis-cutover mail` (mail-it); the request-limit page: the site using it re-applied by AnvisPanel (its own limit zones replace the old include), then the old DDoS service stopped |
 | Package adoption (`--justdb` after copying) | Phase 3 | `anvis-cutover finish`, tested in cutover-it with stand-in packages |
 | Request-limit page without the old DDoS service | Phase 3 | the agent's limit zones; the one site using the old include re-applied |
 | Service watch (the old panel restarted crashed servers) | Phase 3 | ✅ `Restart=on-failure` drop-ins (`deploy/systemd/anvis-restart.conf`) for the node's servers: written by the installer and by `anvis-cutover finish`, removed by a rollback (install-it, cutover-it) |

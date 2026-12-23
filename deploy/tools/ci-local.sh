@@ -76,7 +76,7 @@ agent_job() {
   docker run --rm -v "$bin":/usr/sbin/anvis-agent:ro -v "$PWD/agent/tests/web_it.py":/wit.py:ro "$ROCKY" sh -c '
     dnf -q -y install python3 nginx httpd openssl procps-ng util-linux logrotate >/dev/null 2>&1 && python3 /wit.py'
   step "agent: mail, FTP and MySQL"
-  docker run --rm -v "$bin":/usr/sbin/anvis-agent:ro -v "$PWD/agent/tests/mail_it.py":/mit.py:ro "$ROCKY" sh -c '
+  docker run --rm -v "$bin":/usr/sbin/anvis-agent:ro -v "$PWD/agent/tests/mail_it.py":/mit.py:ro -v "$PWD/deploy/cutover/anvis-cutover":/anvis-cutover:ro "$ROCKY" sh -c '
     dnf -q -y install epel-release dnf-plugins-core >/dev/null 2>&1 && dnf config-manager --set-enabled crb &&
     dnf -q -y install --allowerasing python3 procps-ng util-linux openssl curl mysql-server dovecot exim proftpd libcap >/dev/null 2>&1 &&
     setcap -r /usr/libexec/mysqld && python3 /mit.py'

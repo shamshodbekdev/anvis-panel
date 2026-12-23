@@ -286,38 +286,74 @@ check("exim routes the mailbox (and its forward)", "local_delivery" in r and "ex
 check("exim routes the alias", "box@x.uz" in route("sales@x.uz"), route("sales@x.uz"))
 check("exim refuses an unknown user", "Unknown user" in route("nobody@x.uz"), route("nobody@x.uz"))
 
-# delivery through Dovecot's LDA, run as the mailbox's account, the way the previous panel's
-# exim configuration delivers (its transport calls a wrapper of its own; this is the command
-# that replaces it, docs/CUTOVER.md). exim refuses message data in a pipe's arguments: the router
-# (still root) takes the address as the key of /etc/exim/passwd (ret=key, untainted) into
-# $address_data; the sender reaches Dovecot as Return-Path
-# (as exim's own configuration: with -C it gives up root, and the pipe runs as another user)
+# delivery as the previous panel's exim configuration does it: a router with transport
+# dovecot_deliver_pipe, a pipe transport calling the panel's wrapper as the mailbox's account
+# (a stand-in here, which runs Dovecot's LDA the same way); then anvis-cutover mail moves it to
+# the LDA itself (docs/CUTOVER.md) and mail undo puts it back. exim runs this as its own
+# configuration: with -C it gives up root, and the pipe runs as another user.
+MGR = "/usr/local/mgr5"
+os.makedirs(f"{MGR}/sbin", exist_ok=True)
+open(f"{MGR}/sbin/dovecot_lda", "w").write('#!/bin/sh\necho "$LOCAL_PART@$DOMAIN" >> /tmp/wrapper.calls\n'
+                                           'exec /usr/libexec/dovecot/dovecot-lda -d "$LOCAL_PART@$DOMAIN"\n')
+os.chmod(f"{MGR}/sbin/dovecot_lda", 0o755)
+open("/tmp/wrapper.calls", "w").close(); os.chmod("/tmp/wrapper.calls", 0o666)
 open("/etc/exim/exim.conf", "w").write(open("/etc/exim/it.conf").read().replace(
-    "transport = local_delivery", "transport = lda\n  transport_home_directory = "
-    "${extract{4}{:}{${lookup{$local_part@$domain}lsearch{/etc/exim/passwd}}}}\n"
-    "  address_data = ${lookup{$local_part@$domain}lsearch,ret=key{/etc/exim/passwd}}") + """
-lda:
-  driver = pipe
-  environment = "HOME=$home"
-  command = "/usr/libexec/dovecot/dovecot-lda -d $address_data"
-  user = ${extract{1}{:}{${lookup{$local_part@$domain}lsearch{/etc/exim/passwd}}}}
-  group = ${extract{2}{:}{${lookup{$local_part@$domain}lsearch{/etc/exim/passwd}}}}
-  check_string = "From "
-  escape_string = ">From "
-  return_path_add
-  delivery_date_add
-  envelope_to_add
-  log_output
+    "local_users:\n  driver = accept\n  transport = local_delivery",
+    "procmail:\n\tno_verify\n\tdriver = accept\n\ttransport = dovecot_deliver_pipe\n\ttransport_home_directory = "
+    "${extract{4}{:}{${lookup{$local_part@$domain}lsearch{/etc/exim/passwd}}}}") + f"""
+\tdovecot_deliver_pipe:
+\t\tdriver = pipe
+\t\tenvironment = "HOME=$home"
+\t\tcommand = "{MGR}/sbin/dovecot_lda"
+\t\treturn_path_add
+\t\tdelivery_date_add
+\t\tenvelope_to_add
+\t\tcheck_string = "From "
+\t\tescape_string = ">From "
+\t\tuser = ${{extract{{1}}{{:}}{{${{lookup{{$local_part@$domain}}lsearch{{/etc/exim/passwd}}}}}}}}
+\t\tgroup = ${{extract{{2}}{{:}}{{${{lookup{{$local_part@$domain}}lsearch{{/etc/exim/passwd}}}}}}}}
 """)
+os.chmod("/etc/exim/exim.conf", 0o644)
 new = "/var/www/u1/data/email/x.uz/box/.maildir/new"
-for rcpt, subject in (("box@x.uz", "to the box"), ("sales@x.uz", "to its alias")):
+
+
+def deliver(rcpt, subject):
     r = sh("exim", "-odi", "-f", "sender@example.com", rcpt,
            input=f"From: sender@example.com\nTo: {rcpt}\nSubject: {subject}\n\nhello\n")
     got = [open(os.path.join(new, f)).read() for f in os.listdir(new)] if os.path.isdir(new) else []
-    check(f"Dovecot's LDA delivers {subject}", r.returncode == 0 and any(f"Subject: {subject}" in m for m in got),
-          r.stdout + r.stderr + sh("sh", "-c", "tail -n 8 /var/log/exim/*.log 2>&1").stdout)
+    return r.returncode == 0 and any(f"Subject: {subject}" in m for m in got), \
+        r.stdout + r.stderr + sh("sh", "-c", "tail -n 8 /var/log/exim/*.log 2>&1").stdout
+
+
+okd, why = deliver("box@x.uz", "through the wrapper")
+check("the previous panel's way: delivered through its wrapper", okd and "box@x.uz" in open("/tmp/wrapper.calls").read(), why)
+before = open("/etc/exim/exim.conf").read()
+cut = lambda *a: sh("/anvis-cutover", "mail", *a, env={**os.environ, "ANVIS_CUTOVER_STATE": "/tmp/cutover-state"})
+r = cut()
+conf = open("/etc/exim/exim.conf").read()
+check("anvis-cutover mail", r.returncode == 0 and f"{MGR}/sbin/dovecot_lda" not in conf
+      and 'command = "/usr/libexec/dovecot/dovecot-lda -d $address_data"' in conf
+      and "\ttransport = dovecot_deliver_pipe\n\taddress_data = ${lookup{$local_part@$domain}lsearch,ret=key{/etc/exim/passwd}}\n" in conf,
+      r.stdout + r.stderr + conf[-900:])
+open("/tmp/wrapper.calls", "w").close()
+for rcpt, subject in (("box@x.uz", "to the box"), ("sales@x.uz", "to its alias")):
+    okd, why = deliver(rcpt, subject)
+    check(f"  Dovecot's LDA delivers {subject}", okd, why)
+check("  without the wrapper", open("/tmp/wrapper.calls").read() == "")
 st = os.stat(new) if os.path.isdir(new) else None
 check("  into the mailbox, owned by its account", st is not None and st.st_uid == int(sh("id", "-u", "u1").stdout))
+r = cut()
+check("  a second run changes nothing", r.returncode == 0 and open("/etc/exim/exim.conf").read() == conf, r.stdout + r.stderr)
+r = cut("undo")
+check("mail undo: the configuration byte for byte", r.returncode == 0 and open("/etc/exim/exim.conf").read() == before, r.stdout + r.stderr)
+okd, why = deliver("box@x.uz", "through the wrapper again")
+check("  delivered through the wrapper again", okd and "box@x.uz" in open("/tmp/wrapper.calls").read(), why)
+# a configuration exim refuses is never put in place
+open("/etc/exim/exim.conf", "w").write(before.replace("begin transports", "begin transports\nbroken line here"))
+broken = open("/etc/exim/exim.conf").read()
+r = cut()
+check("a configuration exim refuses is not installed", r.returncode != 0 and open("/etc/exim/exim.conf").read() == broken, r.stdout + r.stderr)
+open("/etc/exim/exim.conf", "w").write(before)
 
 call("mail.box.set", account="u1", address="box@x.uz", hash=cram, quota_mb=100, suspended=True)
 check("suspended mailbox cannot sign in", sh("doveadm", "auth", "test", "box@x.uz", PW).returncode != 0)
