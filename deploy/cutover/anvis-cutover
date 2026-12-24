@@ -139,6 +139,9 @@ cmd_install() {
   install -d -m 0750 -o root -g anvis "$ETC"
   install -m 0644 "$HERE/../systemd/anvisd.service" "$HERE/../systemd/anvis-agent.service" "$UNITS/" 2>/dev/null ||
     die "the unit files are not next to this script (deploy/systemd)"
+  # the accounts' containers' firewall, applied whenever docker starts (enabled, not started here)
+  install -m 0755 "$HERE/../firewall/anvis-firewall" "$BIN/anvis-firewall"
+  install -m 0644 "$HERE/../systemd/anvis-firewall.service" "$UNITS/"
   local ip; ip=$(old_ip || true)
   if [ ! -f "$ETC/agent.env" ]; then
     { echo "# anvis-agent's arguments (see anvis-agent --help)"
@@ -170,6 +173,7 @@ cmd_install() {
     chmod 0640 "$ETC/anvisd.env"; chgrp anvis "$ETC/anvisd.env"
   fi
   systemctl daemon-reload
+  systemctl enable anvis-firewall.service >/dev/null 2>&1 || say "WARN  anvis-firewall.service could not be enabled"
   ok "installed; nothing started (anvis-cutover rehearse, then switch)"
 }
 

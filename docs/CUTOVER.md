@@ -8,7 +8,7 @@ that restores every file byte for byte.
 
 ```
 anvis-cutover preflight                  checks only
-anvis-cutover install <release>          programs, user, units, configuration; starts nothing
+anvis-cutover install <release>          programs, user, units (the containers' firewall enabled with docker), configuration; starts nothing
 anvis-cutover rehearse                   import + read-only panel on loopback; checks; removes it all
 anvis-cutover switch [-staff-env FILE]   the switch
 anvis-cutover rollback                   the old panel back

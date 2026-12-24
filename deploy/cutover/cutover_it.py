@@ -210,6 +210,11 @@ check("  the units verify", sh("systemd-analyze", "verify", "/etc/systemd/system
                                "/etc/systemd/system/anvis-agent.service").returncode == 0,
       sh("systemd-analyze", "verify", "/etc/systemd/system/anvisd.service", "/etc/systemd/system/anvis-agent.service").stderr)
 check("  nothing started", sh("systemctl", "is-active", "anvisd").returncode != 0 and panel("/") == "old panel")
+check("  the containers' firewall in place and enabled with docker, not started",
+      os.access("/usr/sbin/anvis-firewall", os.X_OK) and os.path.exists("/etc/systemd/system/anvis-firewall.service")
+      and sh("systemctl", "is-enabled", "anvis-firewall").returncode == 0
+      and sh("systemctl", "is-active", "anvis-firewall").returncode != 0,
+      sh("systemctl", "is-enabled", "anvis-firewall").stdout)
 # a test node: no Let's Encrypt, quotas or enforcement here
 open("/etc/anvis/anvisd.env", "a").write("ANVIS_ACME_DIRECTORY=off\nANVIS_QUOTA_MOUNT=off\nANVIS_GUARD=off\n")
 
