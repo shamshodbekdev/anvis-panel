@@ -115,6 +115,7 @@ Legend: **H** = hosting-service, **M** = mobile panel. `su` = called with `su=<a
 | `xosting.apply_limits` | H | `elid`; sets the plan's inode limit; returns `inodes`; `clear=yes` removes it |
 | `xosting.release_mysql` | H | `elid`; kills the account's MySQL connections, lifts DB restrictions; returns `mysql_users`, `restricted`, `killed` |
 | `webdomain.edit` (xosting zone guard) | H | with the xosting extension on: an account acting below administrator (also via `su=`) that saves a name or alias under the platform's zone (`xosting.net`) gets `value(name)`, unless the edited site already answers to it; administrators are not checked |
+| `webdomain.delete` (xosting zone guard) | H | with the xosting extension on: below administrator, deleting a site under the platform's zone (the hosting's free address, which could not be added back) gets `value(elid)` and nothing in the request is deleted; suspending it still works; administrators are not checked |
 
 ## 3. Not needed
 

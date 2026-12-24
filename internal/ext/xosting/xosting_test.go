@@ -83,6 +83,9 @@ func setup(t *testing.T) (*ispmgr.Server, *quotaAgent) {
 	srv.Handle("webdomain.edit", func(_ context.Context, c *ispmgr.Call) (*ispmgr.Doc, error) {
 		return ispmgr.Form("webdomain.edit", ispmgr.Field{Key: "done", Val: ispmgr.S(c.Req.Get("name"))}), nil
 	})
+	srv.Handle("webdomain.delete", func(_ context.Context, c *ispmgr.Call) (*ispmgr.Doc, error) {
+		return ispmgr.Form("webdomain.delete", ispmgr.Field{Key: "deleted", Val: ispmgr.S(c.Req.ElID)}), nil
+	})
 	(&Ext{Store: st, Agent: qa, Inodes: p, PerGB: per}).Register(srv)
 	return srv, qa
 }

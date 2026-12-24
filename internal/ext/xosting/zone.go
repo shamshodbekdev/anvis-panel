@@ -65,3 +65,25 @@ func (x *Ext) namesOf(ctx context.Context, c *ispmgr.Call) map[string]bool {
 	}
 	return out
 }
+
+// zoneDeleteGuard: the free address comes with the hosting and goes with it. A customer who
+// deleted it could not add it back (zoneGuard refuses names under the zone), so below the
+// administrator level a site under the zone is not deleted: it can be suspended, and the
+// customer's own domain added next to it. The platform (an administrator) still deletes it,
+// with the account when the hosting ends.
+func (x *Ext) zoneDeleteGuard(next ispmgr.Handler) ispmgr.Handler {
+	return func(ctx context.Context, c *ispmgr.Call) (*ispmgr.Doc, error) {
+		if c.Acting.Level >= ispmgr.LevelAdmin {
+			return next(ctx, c)
+		}
+		zone := x.zone()
+		for _, n := range strings.Split(c.Req.ElID, ",") {
+			n = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(n)), ".")
+			if n == zone || strings.HasSuffix(n, "."+zone) {
+				return nil, ispmgr.ErrValue("elid", n, n+": the free address under "+zone+
+					" comes with the hosting and cannot be deleted; suspend it if it should not answer, or add your own domain.")
+			}
+		}
+		return next(ctx, c)
+	}
+}

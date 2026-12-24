@@ -61,3 +61,40 @@ func TestZoneGuard(t *testing.T) {
 		t.Errorf("the refusal says why: %q", got)
 	}
 }
+
+func TestZoneDeleteGuard(t *testing.T) {
+	srv, _ := setup(t)
+	del := func(kv ...string) string {
+		f := url.Values{"func": {"webdomain.delete"}}
+		for i := 0; i+1 < len(kv); i += 2 {
+			f.Set(kv[i], kv[i+1])
+		}
+		d := apply(t, srv, f)
+		var e struct {
+			Type   string `json:"$type"`
+			Object string `json:"$object"`
+		}
+		_ = json.Unmarshal(d["error"], &e)
+		if e.Type == "" {
+			return ""
+		}
+		return e.Type + "(" + e.Object + ")"
+	}
+	cases := []struct {
+		what string
+		kv   []string
+		want string
+	}{
+		{"a customer deletes its free address", []string{"su", "uxs1", "elid", "xs5.xosting.net"}, "value(elid)"},
+		{"  in capitals, with the root dot", []string{"su", "uxs1", "elid", "XS5.Xosting.NET."}, "value(elid)"},
+		{"  among other sites (nothing is deleted)", []string{"su", "uxs1", "elid", "shop.uz, xs5.xosting.net"}, "value(elid)"},
+		{"the customer's own domain", []string{"su", "uxs1", "elid", "shop.uz"}, ""},
+		{"a look-alike domain is not the zone", []string{"su", "uxs1", "elid", "myxosting.net"}, ""},
+		{"the platform (an administrator) deletes it", []string{"elid", "xs5.xosting.net"}, ""},
+	}
+	for _, c := range cases {
+		if got := del(c.kv...); got != c.want {
+			t.Errorf("%s: want %q, got %q", c.what, c.want, got)
+		}
+	}
+}

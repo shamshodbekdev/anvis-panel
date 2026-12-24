@@ -47,6 +47,9 @@ func (x *Ext) Register(srv *ispmgr.Server) {
 	if !srv.Wrap("webdomain.edit", x.zoneGuard) {
 		panic("xosting: webdomain.edit must be registered before the extension")
 	}
+	if !srv.Wrap("webdomain.delete", x.zoneDeleteGuard) {
+		panic("xosting: webdomain.delete must be registered before the extension")
+	}
 }
 
 // LoadTSV reads a plans/resellers table: name in the first column, the value in the last;
