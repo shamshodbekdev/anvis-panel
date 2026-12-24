@@ -65,7 +65,11 @@ need_root() { [ "$(id -u)" = 0 ] || die "run as root"; }
 
 # The old panel's listening address, and the certificate, key and name it serves under its
 # host name (ihttpd.conf: listen { ip …; sni { domain_cert …; domain_key …; domains … } })
-old_ip() { awk '$1 == "ip" {print $2; exit}' "$MGR/etc/ihttpd.conf"; }
+# the server's address: the previous panel's, or (after retire) the one AnvisPanel was given
+old_ip() {
+  if [ -f "$MGR/etc/ihttpd.conf" ]; then awk '$1 == "ip" {print $2; exit}' "$MGR/etc/ihttpd.conf"
+  else sed -n 's/^ANVIS_SITE_IP=//p' "$ETC/anvisd.env" 2>/dev/null | head -1; fi
+}
 old_cert_domain() {
   awk '$1 == "domain_cert" {c=$2} $1 == "domain_key" {k=$2}
        $1 == "domains" && $2 !~ /^[0-9.:]+$/ && c != "" && k != "" {print c, k, $2; exit}' "$MGR/etc/ihttpd.conf"

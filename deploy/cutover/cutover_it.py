@@ -439,6 +439,9 @@ r = cut("rollback")
 check("  rollback refused from now on", r.returncode != 0 and "retired" in r.stderr, r.stderr)
 check("  status says so", "retired" in cut("status").stdout)
 check("  a second retire changes nothing", "retired already" in cut("retire").stdout)
+r = cut("install", "/work/rel", "-pubkey", key)
+check("  a later release installs without the previous panel's files", r.returncode == 0
+      and "No such file" not in r.stderr + r.stdout, r.stdout + r.stderr)
 
 log = open("/var/log/anvisd.service.log").read() if os.path.exists("/var/log/anvisd.service.log") else ""
 errors = [l for l in log.splitlines() if '"level":"ERROR"' in l]
