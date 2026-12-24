@@ -553,6 +553,18 @@ blacklist_page() {
 # the point of no return: the old panel's services, cron lines and packages go, its directory
 # is moved aside (not deleted). Only after switch, finish and mail, and when nothing outside
 # the sites reads the directory any more.
+# CageFS mounts of the old panel's directories (its webmail): commented out, so that the next
+# remount does not look for what is moved aside; the mounts in place keep working until then
+CAGEFS_MP=${ANVIS_CUTOVER_CAGEFS_MP:-/etc/cagefs/cagefs.mp}
+cagefs_mounts() {
+  [ -f "$CAGEFS_MP" ] && grep -qE "^[!@%]*$MGR(/|\$)" "$CAGEFS_MP" || return 0
+  local keep="$STATE/files$CAGEFS_MP"
+  install -d -m 0700 "$(dirname "$keep")"
+  [ -e "$keep" ] || cp -p "$CAGEFS_MP" "$keep"
+  sed -i -E "s|^([!@%]*$MGR(/.*)?)\$|#anvis-cutover# \1|" "$CAGEFS_MP"
+  ok "CageFS no longer mounts $MGR ($CAGEFS_MP; the old copy is in $STATE/files)"
+}
+
 cmd_retire() {
   need_root
   [ -f "$STATE/switched" ] || die "not switched"
@@ -580,6 +592,7 @@ cmd_retire() {
     rpm -e --justdb --nodeps --noscripts --notriggers "${pkgs[@]}"
     ok "out of the package database, their files kept: ${pkgs[*]}"
   fi
+  cagefs_mounts
   local to; to="$MGR.retired-$(date -u +%Y%m%d%H%M)"
   mv "$MGR" "$to"
   date -u +%FT%TZ > "$STATE/retired"

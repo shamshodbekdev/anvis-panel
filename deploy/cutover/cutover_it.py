@@ -405,8 +405,14 @@ open("/etc/nginx/modules-includes/nginx_proxy/nginx_proxy.conf", "w").write(f"lo
 BL = "/etc/nginx/vhosts-includes/blacklist-nginx.conf"
 open(BL, "w").write(f"\tlocation @blacklist {{\n\tproxy_redirect off ;\n\tproxy_pass http://unix:{MGR}/tmp/ddos.sock;\n"
                     f"\t\tproxy_set_header X_ISP_FIREWALLSEC {GUARD_SECRET};\n\t}}\n")
+os.makedirs("/etc/cagefs", exist_ok=True)
+open("/etc/cagefs/cagefs.mp", "w").write(f"/var/lib/mysql\n%{MGR}/www\n!/usr/share/zoneinfo\n")
 r = cut("retire")
 check("retire", r.returncode == 0, r.stdout + r.stderr)
+mp = open("/etc/cagefs/cagefs.mp").read()
+check("  CageFS no longer mounts its directory, the other mounts kept",
+      f"#anvis-cutover# %{MGR}/www" in mp and "\n/var/lib/mysql\n" in "\n" + mp and "!/usr/share/zoneinfo" in mp
+      and f"%{MGR}/www" in open("/var/lib/anvis-cutover/files/etc/cagefs/cagefs.mp").read(), mp)
 check("  a file nginx does not load is named, not counted", "unused /etc/nginx/modules-includes/nginx_proxy/nginx_proxy.conf" in r.stdout, r.stdout)
 check("  the request-limit page is nginx's own, the token never printed",
       "return 429;" in open(BL).read() and MGR not in open(BL).read() and GUARD_SECRET not in r.stdout + r.stderr

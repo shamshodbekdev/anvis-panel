@@ -155,7 +155,9 @@ lasts as long as the old panel's licence.
   service's token kept root-only), stops and disables `ihttpd` and `ispmanager-ddos`, deletes
   the cron lines the switch commented out, takes the `ispmanager*`/`coremanager*` packages out
   of the package database without removing their files (the database kept first as
-  `rpmdb-before-retire.tgz`) and moves the directory to `/usr/local/mgr5.retired-<time>`.
+  `rpmdb-before-retire.tgz`), comments out CageFS mounts of the directory in
+  `/etc/cagefs/cagefs.mp` (old copy kept) and moves the directory to
+  `/usr/local/mgr5.retired-<time>`. A file nginx does not load is named, not counted.
   `rollback` refuses from then on.
 - PHP-FPM per account, AnvisGuard enforcement and the CloudLinux conversion follow as their own
   steps (ROADMAP.md).
