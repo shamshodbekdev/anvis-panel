@@ -30,6 +30,10 @@ what=${1:-all}
 
 step() { printf '\n== %s\n' "$*"; }
 
+# dnf inside the test containers: a mirror that fails once is tried again quietly; the
+# last try is shown, so a step never stops without saying why
+INST='inst() { for i in 1 2; do dnf -q -y "$@" >/dev/null 2>&1 && return 0; sleep 5; done; dnf -y "$@"; }; '
+
 go_job() {
   step "go: gofmt, vet, test -race, build"
   docker run --rm -v "$PWD":/src -v anvis-gomod:/go/pkg/mod -w /src -e GOCACHE=/tmp/gocache \
@@ -52,7 +56,7 @@ agent_job() {
   # lints would only show up in CI.
   step "agent: update the stable toolchain"
   local c=anvis-rust-up-$$
-  docker run --name "$c" "$RUST_IMAGE" sh -c 'rustup update stable --no-self-update >/dev/null && rustc --version'
+  docker run --name "$c" "$RUST_IMAGE" sh -c "$INST"'rustup update stable --no-self-update >/dev/null && rustc --version'
   docker commit "$c" "$RUST_IMAGE" >/dev/null
   docker rm "$c" >/dev/null
   step "agent: fmt, clippy, test, static build"
@@ -66,33 +70,33 @@ agent_job() {
     cargo build -q --release --target x86_64-unknown-linux-musl'
   local bin="$TARGET/x86_64-unknown-linux-musl/release/anvis-agent"
   step "agent: integration"
-  docker run --rm -v "$bin":/usr/sbin/anvis-agent:ro -v "$PWD/agent/tests/integration.py":/it.py:ro "$ROCKY" sh -c '
-    dnf -q -y install python3 procps-ng util-linux >/dev/null 2>&1; groupadd -r anvisweb; useradd -r apache
+  docker run --rm -v "$bin":/usr/sbin/anvis-agent:ro -v "$PWD/agent/tests/integration.py":/it.py:ro "$ROCKY" sh -c "$INST"'
+    inst install python3 procps-ng util-linux; groupadd -r anvisweb; useradd -r apache
     mkdir -p /run/anvis /var/www; (/usr/sbin/anvis-agent --max-in-flight 64 2>/tmp/agent.log &); sleep 0.5; python3 /it.py'
   step "agent: nginx -t / httpd -t"
-  docker run --rm -v "$bin":/usr/sbin/anvis-agent:ro -v "$PWD/agent/tests/render_check.py":/rc.py:ro "$ROCKY" sh -c '
-    dnf -q -y install python3 nginx httpd openssl >/dev/null 2>&1 && python3 /rc.py'
+  docker run --rm -v "$bin":/usr/sbin/anvis-agent:ro -v "$PWD/agent/tests/render_check.py":/rc.py:ro "$ROCKY" sh -c "$INST"'
+    inst install python3 nginx httpd openssl && python3 /rc.py'
   step "agent: web operations"
-  docker run --rm -v "$bin":/usr/sbin/anvis-agent:ro -v "$PWD/agent/tests/web_it.py":/wit.py:ro "$ROCKY" sh -c '
-    dnf -q -y install python3 nginx httpd openssl procps-ng util-linux logrotate >/dev/null 2>&1 && python3 /wit.py'
+  docker run --rm -v "$bin":/usr/sbin/anvis-agent:ro -v "$PWD/agent/tests/web_it.py":/wit.py:ro "$ROCKY" sh -c "$INST"'
+    inst install python3 nginx httpd openssl procps-ng util-linux logrotate && python3 /wit.py'
   step "agent: mail, FTP and MySQL"
-  docker run --rm -v "$bin":/usr/sbin/anvis-agent:ro -v "$PWD/agent/tests/mail_it.py":/mit.py:ro -v "$PWD/deploy/cutover/anvis-cutover":/anvis-cutover:ro "$ROCKY" sh -c '
-    dnf -q -y install epel-release dnf-plugins-core >/dev/null 2>&1 && dnf config-manager --set-enabled crb &&
-    dnf -q -y install --allowerasing python3 procps-ng util-linux openssl curl mysql-server dovecot exim proftpd libcap >/dev/null 2>&1 &&
+  docker run --rm -v "$bin":/usr/sbin/anvis-agent:ro -v "$PWD/agent/tests/mail_it.py":/mit.py:ro -v "$PWD/deploy/cutover/anvis-cutover":/anvis-cutover:ro "$ROCKY" sh -c "$INST"'
+    inst install epel-release dnf-plugins-core && dnf config-manager --set-enabled crb &&
+    inst install --allowerasing python3 procps-ng util-linux openssl curl mysql-server dovecot exim proftpd libcap &&
     setcap -r /usr/libexec/mysqld && python3 /mit.py'
   step "agent: DNS"
-  docker run --rm -v "$bin":/usr/sbin/anvis-agent:ro -v "$PWD/agent/tests/dns_it.py":/dit.py:ro "$ROCKY" sh -c '
-    dnf -q -y install epel-release >/dev/null 2>&1 && dnf -q -y install python3 procps-ng mysql-server pdns bind-utils libcap >/dev/null 2>&1 &&
-    dnf -q -y --setopt=tsflags= install pdns-backend-mysql >/dev/null 2>&1 && setcap -r /usr/libexec/mysqld && python3 /dit.py'
+  docker run --rm -v "$bin":/usr/sbin/anvis-agent:ro -v "$PWD/agent/tests/dns_it.py":/dit.py:ro "$ROCKY" sh -c "$INST"'
+    inst install epel-release && inst install python3 procps-ng mysql-server pdns bind-utils libcap &&
+    inst --setopt=tsflags= install pdns-backend-mysql && setcap -r /usr/libexec/mysqld && python3 /dit.py'
   step "agent: cron"
-  docker run --rm -v "$bin":/usr/sbin/anvis-agent:ro -v "$PWD/agent/tests/cron_it.py":/cit.py:ro "$ROCKY" sh -c '
-    dnf -q -y install python3 cronie procps-ng util-linux >/dev/null 2>&1 && python3 /cit.py'
+  docker run --rm -v "$bin":/usr/sbin/anvis-agent:ro -v "$PWD/agent/tests/cron_it.py":/cit.py:ro "$ROCKY" sh -c "$INST"'
+    inst install python3 cronie procps-ng util-linux && python3 /cit.py'
   step "agent: file manager"
-  docker run --rm -v "$bin":/usr/sbin/anvis-agent:ro -v "$PWD/agent/tests/files_it.py":/fit.py:ro "$ROCKY" sh -c '
-    dnf -q -y install python3 zip unzip tar procps-ng util-linux >/dev/null 2>&1 && python3 /fit.py'
+  docker run --rm -v "$bin":/usr/sbin/anvis-agent:ro -v "$PWD/agent/tests/files_it.py":/fit.py:ro "$ROCKY" sh -c "$INST"'
+    inst install python3 zip unzip tar procps-ng util-linux && python3 /fit.py'
   step "agent: PostgreSQL"
-  docker run --rm -v "$bin":/usr/sbin/anvis-agent:ro -v "$PWD/agent/tests/pg_it.py":/pit.py:ro "$ROCKY" sh -c '
-    dnf -q -y install python3 postgresql-server postgresql procps-ng util-linux >/dev/null 2>&1 && python3 /pit.py'
+  docker run --rm -v "$bin":/usr/sbin/anvis-agent:ro -v "$PWD/agent/tests/pg_it.py":/pit.py:ro "$ROCKY" sh -c "$INST"'
+    inst install python3 postgresql-server postgresql procps-ng util-linux && python3 /pit.py'
   step "agent: panel pages in Chromium"
   docker run --rm -v "$PWD":/src -v anvis-gomod:/go/pkg/mod -w /src -e CGO_ENABLED=0 -e GOCACHE=/tmp/gocache \
     -e GOFLAGS=-buildvcs=false "$GO_IMAGE" go build -trimpath -o .bin/anvisd ./cmd/anvisd
