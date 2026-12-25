@@ -245,6 +245,26 @@ func (c *Client) SetQuota(ctx context.Context, name, mount string, blockHardKB, 
 		"block_hard_kb": blockHardKB, "inode_hard": inodeHard}, nil)
 }
 
+// LVE is an account's CloudLinux isolation: CageFS and its plan's LVE limits (0 = the
+// node's default).
+type LVE struct {
+	CageFS bool   `json:"cagefs"`
+	Speed  uint64 `json:"speed,omitempty"`   // % of one core
+	PmemMB uint64 `json:"pmem_mb,omitempty"` // physical memory
+	EP     uint64 `json:"ep,omitempty"`      // entry processes
+	Nproc  uint64 `json:"nproc,omitempty"`
+	IOKB   uint64 `json:"io_kb,omitempty"` // KB/s
+	IOPS   uint64 `json:"iops,omitempty"`
+}
+
+// ApplyLVE puts the account in CageFS (or out) and sets its LVE limits, on a node with
+// CloudLinux; elsewhere it changes nothing. remove: the account is being deleted.
+func (c *Client) ApplyLVE(ctx context.Context, name string, l LVE, remove bool) error {
+	args := map[string]any{"name": name, "remove": remove, "cagefs": l.CageFS, "speed": l.Speed,
+		"pmem_mb": l.PmemMB, "ep": l.EP, "nproc": l.Nproc, "io_kb": l.IOKB, "iops": l.IOPS}
+	return c.Call(ctx, "lve.apply", args, nil)
+}
+
 // GetQuota reads the account's quota record.
 func (c *Client) GetQuota(ctx context.Context, name, mount string) (Quota, error) {
 	var q Quota

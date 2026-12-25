@@ -63,6 +63,7 @@ type fakeUser struct {
 	locked   bool
 	blockKB  uint64
 	inodes   uint64
+	lve      agent.LVE
 }
 
 func newFakeAgent() *fakeAgent {
@@ -431,6 +432,19 @@ func (f *fakeAgent) DeleteDNSRecord(_ context.Context, zone string, id uint64) e
 	return &agent.Error{Op: "dns.record.delete", Code: agent.CodeNotFound, Message: "no record"}
 }
 
+// count is how many calls were noted as exactly call ("op name").
+func (f *fakeAgent) count(call string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, c := range f.calls {
+		if c == call {
+			n++
+		}
+	}
+	return n
+}
+
 func (f *fakeAgent) note(op, name string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -527,6 +541,22 @@ func (f *fakeAgent) SetQuota(_ context.Context, name, _ string, blockKB, inodes 
 	return nil
 }
 
+func (f *fakeAgent) ApplyLVE(_ context.Context, name string, l agent.LVE, remove bool) error {
+	op := "lve"
+	if remove {
+		op = "lve-remove"
+	}
+	if err := f.note(op, name); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if u := f.users[name]; u != nil {
+		u.lve = l
+	}
+	return nil
+}
+
 func (f *fakeAgent) GetQuota(_ context.Context, name, _ string) (agent.Quota, error) {
 	if err := f.note("quota.get", name); err != nil {
 		return agent.Quota{}, err
@@ -613,7 +643,9 @@ func TestCreateAccount(t *testing.T) {
 	e := newWriteEnv(t)
 	ctx := context.Background()
 	d := e.call(t, admin(), "user.edit", url.Values{"sok": {"ok"}, "name": {"uxs9"}, "passwd": {"New pw 1"},
-		"confirm": {"New pw 1"}, "preset": {"nano"}, "limit_webdomains": {"3"}})
+		"confirm": {"New pw 1"}, "preset": {"nano"}, "limit_webdomains": {"3"},
+		"limit_cl_cagefs": {"on"}, "limit_cl_cpu": {"50"}, "limit_cl_pmem": {"512"}, "limit_cl_maxentryprocs": {"8"},
+		"limit_cl_nproc": {"30"}, "limit_cl_io": {"512"}})
 	if d.Error != nil {
 		t.Fatalf("%+v", d.Error)
 	}
@@ -634,6 +666,10 @@ func TestCreateAccount(t *testing.T) {
 	u := e.agent.user("uxs9")
 	if u.password != "New pw 1" || u.blockKB != 2048*1024 || u.shell != "/bin/bash" {
 		t.Errorf("system %+v", u)
+	}
+	// CageFS and the plan's LVE limits (CloudLinux), from limit_cl_*
+	if want := (agent.LVE{CageFS: true, Speed: 50, PmemMB: 512, EP: 8, Nproc: 30, IOKB: 512}); u.lve != want {
+		t.Errorf("lve %+v", u.lve)
 	}
 	// the new account signs in
 	if d := e.call(t, "uxs9:New pw 1", "webdomain", nil); d.Error != nil {
@@ -760,6 +796,16 @@ func TestPasswordAndPresetChange(t *testing.T) {
 	if u := e.agent.user("uxs1"); u.blockKB != 4096*1024 || u.inodes != 200000 {
 		t.Errorf("quota %+v", u)
 	}
+	// a new LVE limit reaches the node; the same limits again do not call it
+	e.call(t, admin(), "user.edit", url.Values{"sok": {"ok"}, "elid": {"uxs1"}, "limit_cl_cpu": {"75"}})
+	if u := e.agent.user("uxs1"); u.lve.Speed != 75 {
+		t.Errorf("lve after change %+v", u.lve)
+	}
+	before := e.agent.count("lve uxs1")
+	e.call(t, admin(), "user.edit", url.Values{"sok": {"ok"}, "elid": {"uxs1"}, "limit_cl_cpu": {"75"}})
+	if n := e.agent.count("lve uxs1"); n != before {
+		t.Errorf("unchanged limits applied again (%d -> %d)", before, n)
+	}
 	// shell off → nologin
 	e.call(t, admin(), "user.edit", url.Values{"sok": {"ok"}, "elid": {"uxs1"}, "limit_shell": {"off"}})
 	if u := e.agent.user("uxs1"); u.shell != "/sbin/nologin" {
@@ -842,6 +888,9 @@ func TestDelete(t *testing.T) {
 	}
 	if e.agent.user("uxs9") != nil {
 		t.Error("system user left")
+	}
+	if e.agent.count("lve-remove uxs9") != 1 {
+		t.Error("its LVE and CageFS were not given back")
 	}
 	// missing: ok, like the panel
 	if d := e.call(t, admin(), "user.delete", url.Values{"elid": {"uxs9"}}); d.Error != nil {

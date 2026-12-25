@@ -36,6 +36,7 @@ pub struct Config {
     pub cron: crate::cron::CronConfig,
     pub container: crate::container::ContainerConfig,
     pub files: crate::files::FileConfig,
+    pub lve: crate::lve::LveConfig,
 }
 
 impl Default for Config {
@@ -92,6 +93,7 @@ impl Default for Config {
             cron: crate::cron::CronConfig::default(),
             container: crate::container::ContainerConfig::default(),
             files: crate::files::FileConfig::default(),
+            lve: crate::lve::LveConfig::default(),
         }
     }
 }
@@ -141,6 +143,7 @@ impl<S: Sys> Ops<S> {
             "account.delete" => self.delete(args(a)?),
             "quota.set" => self.quota_set(args(a)?),
             "quota.get" => self.quota_get(args(a)?),
+            "lve.apply" => self.lve_apply(args(a)?),
             "web.apply" => self.web_apply(args(a)?),
             "web.remove" => self.web_remove(args(a)?),
             "cert.selfsigned" => self.cert_selfsigned(args(a)?),

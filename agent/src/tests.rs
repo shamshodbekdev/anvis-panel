@@ -141,6 +141,7 @@ impl Sys for Fake {
         }
         let last = argv.last().unwrap().to_string();
         match argv[0] {
+            c if c.ends_with("/sbin/lvectl") || c.ends_with("/sbin/cagefsctl") => {}
             "/usr/sbin/useradd" => {
                 let uid = s.next_uid;
                 s.next_uid += 1;
@@ -371,6 +372,11 @@ fn setup() -> T {
         files: crate::files::FileConfig {
             spool: p("spool"),
             max_bytes: 1 << 20,
+        },
+        // CloudLinux's tools: absent unless a test puts them there
+        lve: crate::lve::LveConfig {
+            lvectl: p("sbin/lvectl"),
+            cagefsctl: p("sbin/cagefsctl"),
         },
         ftp: crate::ftp::FtpConfig {
             passwd: p("proftpd.passwd"),
@@ -3748,4 +3754,67 @@ fn sites_traffic_from_the_nginx_log() {
         t.call("web.traffic", json!({})).unwrap()["hosts"],
         json!({"c.uz": 2})
     );
+}
+
+#[test]
+fn lve_apply_sets_cagefs_and_plan_limits_only_where_cloudlinux_is() {
+    let t = setup();
+    t.call("account.ensure", json!({"name": "uxs1"})).unwrap();
+    let limits = json!({"name": "uxs1", "cagefs": true, "speed": 50, "pmem_mb": 512, "ep": 8,
+        "nproc": 30, "io_kb": 512});
+    // a node without CloudLinux: nothing runs, and the answer says so
+    let r = t.call("lve.apply", limits.clone()).unwrap();
+    assert_eq!(r, json!({"lve": false, "cagefs": false}));
+    let sbin = t.dir.path().join("sbin");
+    std::fs::create_dir_all(&sbin).unwrap();
+    std::fs::write(sbin.join("lvectl"), "").unwrap();
+    std::fs::write(sbin.join("cagefsctl"), "").unwrap();
+    let r = t.call("lve.apply", limits).unwrap();
+    assert_eq!(r, json!({"lve": true, "cagefs": true}));
+    let cmds = t.ops.sys.st().commands.clone();
+    let tool = |c: &str| c.split_once("/sbin/").map(|(_, rest)| rest.to_string());
+    let ran: Vec<String> = cmds
+        .iter()
+        .filter_map(|c| tool(c))
+        .filter(|c| c.starts_with("lvectl") || c.starts_with("cagefsctl"))
+        .collect();
+    assert_eq!(
+        ran,
+        [
+            "cagefsctl --enable uxs1",
+            "lvectl set-user uxs1 --speed=50% --pmem=512M --maxEntryProcs=8 --nproc=30 --io=512 --save-username"
+        ]
+    );
+    // CageFS off for an account whose plan says so; no limits given: none set
+    t.call("lve.apply", json!({"name": "uxs1"})).unwrap();
+    assert_eq!(
+        t.count(&format!(
+            "{} --disable uxs1",
+            sbin.join("cagefsctl").display()
+        )),
+        1
+    );
+    assert_eq!(
+        t.count(&format!("{} set-user", sbin.join("lvectl").display())),
+        1
+    );
+    // an account being deleted goes back to the defaults
+    t.call("lve.apply", json!({"name": "uxs1", "remove": true}))
+        .unwrap();
+    assert_eq!(
+        t.count(&format!(
+            "{} delete-user uxs1",
+            sbin.join("lvectl").display()
+        )),
+        1
+    );
+    assert_eq!(
+        t.count(&format!(
+            "{} --disable uxs1",
+            sbin.join("cagefsctl").display()
+        )),
+        2
+    );
+    // only managed accounts
+    assert_eq!(t.code("lve.apply", json!({"name": "root"})), Code::Refused);
 }

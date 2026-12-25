@@ -24,6 +24,7 @@ type NodeAgent interface {
 	Unlock(ctx context.Context, name string) error
 	DeleteAccount(ctx context.Context, name, quotaMount string) error
 	SetQuota(ctx context.Context, name, mount string, blockHardKB, inodeHard uint64) error
+	ApplyLVE(ctx context.Context, name string, l agent.LVE, remove bool) error
 	GetQuota(ctx context.Context, name, mount string) (agent.Quota, error)
 }
 
@@ -81,6 +82,20 @@ func (f *Funcs) setQuota(ctx context.Context, name string, l store.Limits) error
 		return nil
 	}
 	return f.Agent.SetQuota(ctx, name, f.quotaMount(), quotaKB(l), inodeLimit(l))
+}
+
+// lveOf reads an account's CloudLinux limits from its plan (limit_cl_*, as the previous
+// panel's presets name them).
+func lveOf(l store.Limits) agent.LVE {
+	n := func(k string) uint64 {
+		v, err := strconv.ParseUint(strings.TrimSpace(l[k]), 10, 32)
+		if err != nil {
+			return 0
+		}
+		return v
+	}
+	return agent.LVE{CageFS: l["limit_cl_cagefs"] == "on", Speed: n("limit_cl_cpu"), PmemMB: n("limit_cl_pmem"),
+		EP: n("limit_cl_maxentryprocs"), Nproc: n("limit_cl_nproc"), IOKB: n("limit_cl_io"), IOPS: n("limit_cl_iops")}
 }
 
 func (f *Funcs) audit(ctx context.Context, c *ispmgr.Call, action, target string, params map[string]string, err error) {
@@ -226,6 +241,9 @@ func (f *Funcs) userCreate(ctx context.Context, c *ispmgr.Call) (doc *ispmgr.Doc
 	if err := f.setQuota(ctx, name, limits); err != nil {
 		return nil, agentError(err, "name", name)
 	}
+	if err := f.Agent.ApplyLVE(ctx, name, lveOf(limits), false); err != nil {
+		return nil, agentError(err, "name", name)
+	}
 	err = f.Store.CreateAccount(ctx, store.Account{
 		Name: name, Level: ispmgr.LevelUser, Owner: owner, Preset: presetName,
 		UID: acc.UID, GID: acc.GID, Home: acc.Home, Shell: shell, Active: true, Limits: limits,
@@ -307,6 +325,11 @@ func (f *Funcs) userUpdate(ctx context.Context, c *ispmgr.Call) (doc *ispmgr.Doc
 	if quotaKB(limits) != quotaKB(a.Limits) || inodeLimit(limits) != inodeLimit(a.Limits) {
 		if err := f.setQuota(ctx, name, limits); err != nil {
 			return nil, agentError(err, "limit_quota", limits["limit_quota"])
+		}
+	}
+	if lveOf(limits) != lveOf(a.Limits) {
+		if err := f.Agent.ApplyLVE(ctx, name, lveOf(limits), false); err != nil {
+			return nil, agentError(err, "limit_cl_cpu", limits["limit_cl_cpu"])
 		}
 	}
 	if presetName != a.Preset || len(reqLimits) > 0 || a.Shell != "" {
@@ -467,6 +490,8 @@ func (f *Funcs) deleteAccount(ctx context.Context, c *ispmgr.Call, a store.Accou
 			return err
 		}
 	}
+	// its LVE and CageFS go back to the defaults (a failure here does not keep it)
+	_ = f.Agent.ApplyLVE(ctx, n, agent.LVE{}, true)
 	err = f.Agent.DeleteAccount(ctx, n, f.quotaMount())
 	if err == nil {
 		_, err = f.Store.DeleteAccount(ctx, n)
