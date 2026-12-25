@@ -93,6 +93,24 @@ def spoofed_signin(n):
 tries = [spoofed_signin(n) for n in range(1, 8)]
 check("  a client's own X-Real-IP is not believed: its failures count for its real address",
       tries[-1] == "throttle", tries)
+
+
+def direct_signin(n):
+    """a local program (not nginx) on anvisd's TCP port, naming another address each time"""
+    r = sh("runuser", "-u", "nobody", "--", "curl", "-s", "--max-time", "10", "-H", f"X-Real-IP: 198.51.100.{n}",
+           "--data", "func=auth&out=json&username=local-spoofer&password=wrong", "http://127.0.0.1:1600/ispmgr")
+    try:
+        return json.loads(r.stdout)["doc"]["error"]["$object"]
+    except (ValueError, KeyError):
+        return r.stdout[:200]
+
+
+tries = [direct_signin(n) for n in range(1, 8)]
+check("  a local program on anvisd's TCP port cannot name another address (only nginx's socket is believed)",
+      tries[-1] == "throttle", tries)
+env_ = open("/etc/anvis/anvisd.env").read()
+check("  nginx reaches anvisd on its own socket, as its own user",
+      "ANVIS_PROXY_SOCKET=/run/anvisd/http.sock" in env_ and os.path.exists("/run/anvisd/http.sock"), env_)
 r = json.loads(get("/ispmgr", {"func": "user.edit", "sok": "ok", "name": "itacc", "passwd": "It-acc-pw-1", "confirm": "It-acc-pw-1",
                                "auth": key, "out": "json"}))
 check("an account made through the agent", "error" not in r.get("doc", {}) and sh("id", "itacc").returncode == 0, r)

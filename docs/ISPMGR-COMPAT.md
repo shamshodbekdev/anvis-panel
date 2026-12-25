@@ -449,8 +449,10 @@ anywhere. The platform's clients sign in as staff without it, so they are not af
 
 Failed passwords and codes are counted per address and name (5) and per address (30) in 15 minutes; past that the
 pair or the address is refused for 15 minutes, its credentials not even checked (`auth`/`throttle` from `func=auth`,
-with the minutes left). The address is the peer's, or `X-Real-IP` from a trusted proxy (`ANVIS_TRUSTED_PROXIES`,
-loopback by default). Failures are logged (`sign-in failed`, `ip`, `user`) for fail2ban.
+with the minutes left). The address is the peer's, or `X-Real-IP` from a trusted proxy: on the
+proxy's own unix socket (`ANVIS_PROXY_SOCKET`) only from a peer running as `ANVIS_PROXY_USER` (the kernel says who,
+`SO_PEERCRED`), and the TCP port then believes no one's, so a local program cannot pose as another address; without
+that socket, from `ANVIS_TRUSTED_PROXIES` (loopback by default). The installer sets the socket up for nginx. Failures are logged (`sign-in failed`, `ip`, `user`) for fail2ban.
 
 ### Journal (milestone 7)
 

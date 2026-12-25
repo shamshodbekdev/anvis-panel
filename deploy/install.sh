@@ -186,6 +186,9 @@ TimeoutStopSec=30
 StateDirectory=anvis
 # nginx reads the ACME challenges under it; the database itself is 0600 (UMask)
 StateDirectoryMode=0755
+# nginx's socket to the panel (ANVIS_PROXY_SOCKET)
+RuntimeDirectory=anvisd
+RuntimeDirectoryMode=0755
 UMask=0077
 NoNewPrivileges=yes
 CapabilityBoundingSet=
@@ -288,6 +291,12 @@ panel() {
     } > "$ETC/anvisd.env"
     chmod 0640 "$ETC/anvisd.env"; chgrp anvis "$ETC/anvisd.env"
   fi
+  # nginx's own socket to anvisd: only there is its X-Real-IP believed (by its user, which
+  # the kernel names), and the TCP port then believes no one's: a local program reaching
+  # 127.0.0.1:1600 cannot pose as another address. Added to an earlier install's file too.
+  ngx_user=$(awk '$1 == "user" {sub(/;$/, "", $2); print $2; exit}' /etc/nginx/nginx.conf 2>/dev/null || true)
+  grep -q '^ANVIS_PROXY_SOCKET=' "$ETC/anvisd.env" || echo "ANVIS_PROXY_SOCKET=/run/anvisd/http.sock" >> "$ETC/anvisd.env"
+  grep -q '^ANVIS_PROXY_USER=' "$ETC/anvisd.env" || echo "ANVIS_PROXY_USER=${ngx_user:-nginx}" >> "$ETC/anvisd.env"
   # the panel's certificate: self-signed for a week, so anvisd orders a real one for the host
   # name at once (as soon as the name points here: it probes first)
   if [ ! -f "$ETC/tls/panel.crt" ]; then
@@ -312,7 +321,7 @@ server {
 	client_max_body_size 512m;
 	proxy_read_timeout 300s;
 	location / {
-		proxy_pass http://127.0.0.1:1600;
+		proxy_pass http://unix:/run/anvisd/http.sock;
 		proxy_set_header Host \$host:\$server_port;
 		proxy_set_header X-Real-IP \$remote_addr;  # never the client's own: the panel believes it
 		proxy_set_header X-Forwarded-For \$remote_addr;
