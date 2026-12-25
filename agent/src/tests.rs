@@ -746,6 +746,9 @@ fn delete_removes_everything_and_is_idempotent() {
     )
     .unwrap();
 
+    // CageFS's userdel hook leaves the account's lock file behind
+    std::fs::create_dir_all(t.dir.path().join("cagefs/45")).unwrap();
+    std::fs::write(t.dir.path().join("cagefs/45/uxs1.lock"), "").unwrap();
     let r = t
         .call(
             "account.delete",
@@ -753,6 +756,10 @@ fn delete_removes_everything_and_is_idempotent() {
         )
         .unwrap();
     assert_eq!(r["deleted"], true);
+    assert!(
+        !t.dir.path().join("cagefs/45/uxs1.lock").exists(),
+        "CageFS's lock left"
+    );
     assert!(!t.dir.path().join("uxs1").exists());
     assert!(outside.path().join("keep").exists(), "followed a symlink");
     let st = t.ops.sys.st();

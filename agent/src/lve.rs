@@ -109,7 +109,7 @@ impl<S: Sys> Ops<S> {
     /// Removes what CageFS keeps of a deleted account in every `<root>/<NN>/`: its lock
     /// file and its directory. A symbolic link is removed as a link, never followed; the
     /// name was checked by the caller (`must`), so it is one path component.
-    fn cagefs_leftovers(&self, name: &str) {
+    pub(crate) fn cagefs_leftovers(&self, name: &str) {
         let Ok(shards) = std::fs::read_dir(&self.cfg.lve.cagefs_root) else {
             return;
         };

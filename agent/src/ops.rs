@@ -418,6 +418,8 @@ impl<S: Sys> Ops<S> {
             .sys
             .run(&["/usr/bin/pkill", "-KILL", "-u", &a.name], None);
         self.sys.run(&["/usr/sbin/userdel", &a.name], None)?;
+        // CageFS's userdel hook leaves (or makes again) the account's lock file
+        self.cagefs_leftovers(&a.name);
         let top = self.cfg.home_base.join(&u.name);
         match fs::symlink_metadata(&top) {
             // remove_dir_all does not follow symlinks inside the tree
