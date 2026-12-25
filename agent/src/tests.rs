@@ -241,6 +241,8 @@ impl Sys for Fake {
             "/usr/sbin/runuser" => match argv[4] {
                 // runuser -u <account> -- /usr/bin/mkdir -p -- <dir>
                 "/usr/bin/mkdir" => std::fs::create_dir_all(&last).unwrap(),
+                // runuser -u <account> -- /usr/bin/tee -- <file>: stdin into the file
+                "/usr/bin/tee" => std::fs::write(&last, stdin.unwrap_or_default()).unwrap(),
                 // runuser -u <account> -- /usr/bin/ln -- <file> <link>
                 "/usr/bin/ln" => std::fs::hard_link(argv[6], argv[7]).unwrap(),
                 // runuser -u <account> -- /usr/bin/rm -rf --one-file-system -- <dir>
@@ -972,6 +974,21 @@ fn web_apply_writes_checks_and_reloads_once() {
         t.count("/usr/sbin/runuser -u u1 -- /usr/bin/mkdir -p -- "),
         1
     );
+    let page = t.read("u1/data/www/example.uz/index.html").unwrap();
+    assert!(
+        page.contains("<h1>example.uz</h1>"),
+        "a new site has a first page"
+    );
+    assert_eq!(t.count("/usr/sbin/runuser -u u1 -- /usr/bin/tee -- "), 1);
+    // an existing document root keeps what it holds
+    std::fs::write(
+        t.dir.path().join("u1/data/www/example.uz/index.html"),
+        "mine",
+    )
+    .unwrap();
+    t.call("web.apply", json!({ "site": site_json() })).unwrap();
+    assert_eq!(t.read("u1/data/www/example.uz/index.html").unwrap(), "mine");
+    assert_eq!(t.count("/usr/sbin/runuser -u u1 -- /usr/bin/tee -- "), 1);
     // log files: 0660, owned by the web user and the account's group, linked into data/logs
     assert_eq!(t.mode("logs/example.uz.access.log"), 0o660);
     assert_eq!(t.mode("logs"), 0o711);

@@ -479,6 +479,35 @@ impl<S: Sys> Ops<S> {
             ],
             None,
         )?;
+        // a new site answers with a page of its own until the account uploads one (only in
+        // the directory just made, written as the account)
+        let index = dir.join("index.html").display().to_string();
+        self.sys.run(
+            &[
+                &self.cfg.web.runuser,
+                "-u",
+                &site.account,
+                "--",
+                "/usr/bin/tee",
+                "--",
+                &index,
+            ],
+            Some(placeholder(&site.name).as_bytes()),
+        )?;
         Ok(())
     }
+}
+
+/// The first page of a new site. The name is a checked host name (letters, digits, dots,
+/// hyphens), so it goes into the page as it is.
+fn placeholder(name: &str) -> String {
+    format!(
+        "<!DOCTYPE html>\n<html lang=\"uz\">\n<head>\n<meta charset=\"utf-8\">\n\
+         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
+         <title>{name}</title>\n<style>body{{margin:0;min-height:100vh;display:grid;place-items:center;\
+         font:16px/1.5 system-ui,sans-serif;color:#1f2937;background:#f8fafc}}main{{text-align:center;padding:2rem}}\
+         h1{{font-size:1.6rem;margin:0 0 .5rem}}p{{margin:0;color:#64748b}}</style>\n</head>\n<body>\n<main>\n\
+         <h1>{name}</h1>\n<p>Sayt tayyor. Fayllaringizni <code>index.html</code> o'rniga yuklang.</p>\n\
+         </main>\n</body>\n</html>\n"
+    )
 }
