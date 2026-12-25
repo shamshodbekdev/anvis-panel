@@ -60,8 +60,13 @@ docker run -d --name "$NODE" --network "$NET" --network-alias anvis "${aliases[@
   -v "$AGENT_BIN:/usr/sbin/anvis-agent:ro" -v "$PWD/.bin/anvisd:/usr/sbin/anvisd:ro" \
   -v "$PWD/deploy/e2e/node.sh:/node.sh:ro" -v "$PWD/deploy/shadow/node-extra.sh:/node-extra.sh:ro" \
   -v "$PWD/deploy/shadow:/shadow:ro" -v "$WORK/bin:/mobile:ro" -v "$VOL:/run/shadow" "$ROCKY" bash /node.sh >/dev/null
-for _ in $(seq 600); do docker exec "$NODE" test -f /ready 2>/dev/null && break; sleep 1; done
-docker exec "$NODE" test -f /ready
+# ready, or stopped: a node that stopped while setting up says why (its log), not only that it is gone
+for _ in $(seq 600); do
+  docker exec "$NODE" test -f /ready 2>/dev/null && break
+  [ "$(docker inspect -f '{{.State.Running}}' "$NODE" 2>/dev/null)" = true ] || break
+  sleep 1
+done
+docker exec "$NODE" test -f /ready 2>/dev/null || { echo "the node did not get ready:"; docker logs --tail 40 "$NODE" 2>&1; exit 1; }
 
 status=0
 platform() {

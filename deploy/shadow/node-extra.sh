@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shadow run, on the node before the panel starts (called by deploy/e2e/node.sh): what the
+# Shadow run, on the node before the panel starts (sourced by deploy/e2e/node.sh): what the
 # live server has besides the panel. Runs as root inside the disposable container.
 set -e
 # two PHP builds where the panel looks for them; they answer the version probe only (the
@@ -8,7 +8,7 @@ for v in 7.4.33 8.3.14; do
   d=/opt/alt/php$(echo "$v" | cut -d. -f1,2 | tr -d .)/usr/bin
   mkdir -p "$d"; printf '#!/bin/sh\necho %s\n' "$v" > "$d/php"; chmod 755 "$d/php"
 done
-dnf -q -y install zip unzip tar >/dev/null 2>&1
+inst install zip unzip tar   # deploy/e2e/node.sh, which sources this file
 # the mobile panel's file agent, as on the live server: root, its socket readable by the
 # panel's group only
 groupadd -r mobilefs; useradd -r -M -s /sbin/nologin -G mobilefs mobile

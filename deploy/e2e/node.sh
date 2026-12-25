@@ -3,10 +3,15 @@
 # container): anvis-agent as root, anvisd as the unprivileged "anvis" user, two presets.
 # STAFF_PW comes from the environment. Never run it on a real server.
 set -e
-dnf -q -y install epel-release dnf-plugins-core >/dev/null 2>&1 && dnf config-manager --set-enabled crb
-dnf -q -y install --allowerasing python3 procps-ng util-linux zip unzip tar nginx httpd openssl \
-  mysql-server exim dovecot proftpd cronie pdns libcap >/dev/null 2>&1
-dnf -q -y --setopt=tsflags= install pdns-backend-mysql >/dev/null 2>&1
+# a mirror that does not answer once is asked again; the last try shows what failed
+inst() {
+  for _ in 1 2; do dnf -q -y "$@" >/dev/null 2>&1 && return 0; sleep 5; done
+  dnf -q -y "$@"
+}
+inst install epel-release dnf-plugins-core && dnf config-manager --set-enabled crb
+inst install --allowerasing python3 procps-ng util-linux zip unzip tar nginx httpd openssl \
+  mysql-server exim dovecot proftpd cronie pdns libcap
+inst --setopt=tsflags= install pdns-backend-mysql
 # MySQL for the databases and PowerDNS's tables (the agent writes zones there; no DNS
 # server needs to answer for the pages)
 setcap -r /usr/libexec/mysqld 2>/dev/null || true
@@ -31,7 +36,7 @@ mkdir -p /var/lib/anvis/acme-challenge
 printf 'location ^~ /.well-known/acme-challenge/ {\n\talias /var/lib/anvis/acme-challenge/;\n}\n' > /etc/nginx/vhosts-includes/letsencrypt.conf
 nginx && httpd
 # extra setup of a run that needs more on the node, before the panel starts (deploy/shadow)
-if [ -f /node-extra.sh ]; then bash /node-extra.sh; fi
+if [ -f /node-extra.sh ]; then . /node-extra.sh; fi   # sourced: it uses inst
 mkdir -p /run/anvis /var/www /var/lib/anvis; chown root:anvis /run/anvis; chmod 750 /run/anvis
 chown anvis /var/lib/anvis /var/lib/anvis/acme-challenge; chmod 755 /var/lib/anvis /var/lib/anvis/acme-challenge
 # SITE_IP=auto: sites listen on the container's own address, the one their names resolve to
