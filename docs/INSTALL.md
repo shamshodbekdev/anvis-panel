@@ -22,7 +22,7 @@ with quotas enabled is used for disk limits; the installer enables them when it 
 ## What the installer does
 
 1. **Checks** the system: AlmaLinux or Rocky Linux 9 on x86_64, at least 1 GB of memory, ports
-   80, 443 and 1500 free, no other control panel installed, a host name that is a full domain
+   80, 443 and 1455 free, no other control panel installed, a host name that is a full domain
    name. It stops with a clear message instead of guessing, before it changes anything.
 2. **Fetches the release** (the latest from GitHub, or `--release`) and checks the signature of
    its checksum list with the project's Ed25519 key carried in the script, then each file
@@ -35,7 +35,7 @@ with quotas enabled is used for disk limits; the installer enables them when it 
    agent; `/etc/logrotate.conf` includes the directory).
 4. **Installs AnvisPanel**: `anvisd`, `anvis-agent` and `anvisctl` into `/usr/sbin`, the
    `anvis` system user, the systemd units, `/etc/anvis/{anvisd,agent}.env`, and the panel's
-   nginx site on port 1500. Its certificate is self-signed for a week: as soon as the host name
+   nginx site on port 1455. Its certificate is self-signed for a week: as soon as the host name
    points to the server, the panel orders one from Let's Encrypt and renews it by itself.
 5. **Makes the first administrator**, `admin`, with a random password kept in
    `/root/anvis-admin-password` (0600), starts everything and prints the panel's address.

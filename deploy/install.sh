@@ -10,7 +10,7 @@
 # stack (nginx in front, Apache behind on 127.0.0.1:8080, PHP-FPM) in the layout AnvisPanel
 # manages, MariaDB (or MySQL) and fail2ban; then AnvisPanel itself from its signed release
 # (the signature is checked with the project's key before anything is used), its user, units
-# and the panel's site on port 1500; makes the first administrator and starts everything.
+# and the panel's site on port 1455; makes the first administrator and starts everything.
 # Run again, it changes nothing that is already in place.
 set -euo pipefail
 
@@ -21,7 +21,7 @@ BIN=/usr/sbin
 ETC=/etc/anvis
 LIB=/var/lib/anvis
 UNITS=/etc/systemd/system
-PANEL_PORT=1500
+PANEL_PORT=1455   # AnvisPanel's own port
 
 host="" db=mariadb release="" key=$RELEASE_KEY yes=0
 say() { printf '%s\n' "$*"; }

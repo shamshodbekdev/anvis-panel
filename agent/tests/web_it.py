@@ -177,7 +177,7 @@ os.makedirs("/etc/anvis/tls", mode=0o700, exist_ok=True)
 ossl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "5", "-subj", "/CN=panel.example.uz",
      "-addext", "subjectAltName=DNS:panel.example.uz", "-keyout", "/etc/anvis/tls/panel.key", "-out", "/etc/anvis/tls/panel.crt")
 open("/etc/nginx/conf.d/anvis-panel-it.conf", "w").write(
-    "server {\n  listen 127.0.0.1:1500 ssl;\n  server_name panel.example.uz;\n"
+    "server {\n  listen 127.0.0.1:1455 ssl;\n  server_name panel.example.uz;\n"
     "  ssl_certificate /etc/anvis/tls/panel.crt;\n  ssl_certificate_key /etc/anvis/tls/panel.key;\n"
     "  location / { return 200 \"panel\\n\"; }\n}\n")
 sh("nginx", "-s", "reload")
@@ -197,8 +197,8 @@ check("panel: the new certificate installed", r.get("ok") and r["result"]["chang
 check("  files 0600, the chain beside it", oct(os.stat("/etc/anvis/tls/panel.key").st_mode & 0o777) == "0o600"
       and open("/etc/anvis/tls/panel.crt").read().count("BEGIN CERTIFICATE") == 2)
 def panel_served():
-    v = sh("curl", "-s", "-m", "5", "--cacert", f"{ca}/root.crt", "--resolve", "panel.example.uz:1500:127.0.0.1",
-           "https://panel.example.uz:1500/")
+    v = sh("curl", "-s", "-m", "5", "--cacert", f"{ca}/root.crt", "--resolve", "panel.example.uz:1455:127.0.0.1",
+           "https://panel.example.uz:1455/")
     return v.stdout == "panel\n"
 check("  nginx serves it: verifies against the root", wait_for(panel_served, 10))
 r = call("panel.cert.info", within_days=30)

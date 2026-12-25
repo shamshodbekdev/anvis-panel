@@ -2,7 +2,7 @@
 # deploy/install.sh on a fresh Rocky Linux 9 container (systemd stood in by
 # deploy/tools/fake_systemctl.py): a release built and signed with a throw-away key. Checks
 # (deploy/tools/install_it.py): it refuses another panel and a release its key did not sign;
-# installs the stack and the panel, which answers on port 1500, signs the administrator in and
+# installs the stack and the panel, which answers on port 1455, signs the administrator in and
 # makes an account through the agent; a second run changes nothing.
 #
 # Needs docker and the static agent (as the agent job builds it).

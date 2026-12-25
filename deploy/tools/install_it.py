@@ -39,7 +39,7 @@ check("a release the key did not sign: refused", r.returncode != 0 and "does not
       and not os.path.exists("/usr/sbin/anvisd"), r.stdout + r.stderr)
 
 r = install("--pubkey", KEY)
-check("install", r.returncode == 0 and f"AnvisPanel is ready: https://{HOST}:1500/" in r.stdout, (r.returncode, r.stdout, r.stderr))
+check("install", r.returncode == 0 and f"AnvisPanel is ready: https://{HOST}:1455/" in r.stdout, (r.returncode, r.stdout, r.stderr))
 check("  the administrator's password kept for root", "/root/anvis-admin-password" in r.stdout and
       oct(os.stat("/root/anvis-admin-password").st_mode & 0o777) == "0o600")
 
@@ -48,13 +48,13 @@ ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE
 
 
 def get(path, data=None):
-    req = urllib.request.Request("https://127.0.0.1:1500" + path, data=urllib.parse.urlencode(data).encode() if data else None)
+    req = urllib.request.Request("https://127.0.0.1:1455" + path, data=urllib.parse.urlencode(data).encode() if data else None)
     with urllib.request.urlopen(req, context=ctx, timeout=10) as resp:
         return resp.read().decode()
 
 
-check("the panel answers on port 1500 through nginx", "ok" in get("/healthz").lower())
-cert = sh("sh", "-c", "openssl s_client -connect 127.0.0.1:1500 </dev/null 2>/dev/null | openssl x509 -noout -ext subjectAltName -enddate")
+check("the panel answers on port 1455 through nginx", "ok" in get("/healthz").lower())
+cert = sh("sh", "-c", "openssl s_client -connect 127.0.0.1:1455 </dev/null 2>/dev/null | openssl x509 -noout -ext subjectAltName -enddate")
 check("  its certificate names the host, self-signed for a week (so the panel orders a real one)",
       f"DNS:{HOST}" in cert.stdout, cert.stdout + cert.stderr)
 pw = re.search(r"^password (\S+)$", open("/root/anvis-admin-password").read(), re.M).group(1)
