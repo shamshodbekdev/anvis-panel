@@ -314,6 +314,7 @@ server {
 	location / {
 		proxy_pass http://127.0.0.1:1600;
 		proxy_set_header Host \$host:\$server_port;
+		proxy_set_header X-Real-IP \$remote_addr;  # never the client's own: the panel believes it
 		proxy_set_header X-Forwarded-For \$remote_addr;
 		proxy_set_header X-Forwarded-Proto https;
 		proxy_request_buffering off;

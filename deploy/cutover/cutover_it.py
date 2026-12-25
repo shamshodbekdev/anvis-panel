@@ -401,6 +401,19 @@ r = sh("curl", "-s", "-o", "/dev/null", "-w", "%{http_code}", "--max-time", "10"
 check("  and on its own port", r.stdout == "200", r.stdout + r.stderr)
 check("  and sends http there", public("panel.example", "http") == "301 https://panel.example/healthz",
       public("panel.example", "http"))
+
+
+def spoofed(n):
+    r = sh("curl", "-sk", "--max-time", "10", "--resolve", f"panel.example:1455:{IP}", "-H", f"X-Real-IP: 203.0.113.{n}",
+           "--data", "func=auth&out=json&username=spoofer&password=wrong", "https://panel.example:1455/ispmgr")
+    try:
+        return json.loads(r.stdout)["doc"]["error"]["$object"]
+    except (ValueError, KeyError):
+        return r.stdout[:200]
+
+
+tries = [spoofed(n) for n in range(1, 8)]
+check("  a client's own X-Real-IP is not believed (sign-in limits go by its real address)", tries[-1] == "throttle", tries)
 check("  a name without a site never gets the panel", public("shop.example") == "000 "
       and public("shop.example", "http") == "000 ", public("shop.example") + "|" + public("shop.example", "http"))
 

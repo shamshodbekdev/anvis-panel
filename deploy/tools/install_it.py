@@ -79,6 +79,20 @@ urllib.request.urlopen(urllib.request.Request(f"https://127.0.0.1:1455/ispmgr?fu
                        context=ctx, timeout=10).read()
 log_ = open("/var/log/nginx/anvis-panel.access.log").read()
 check("  the panel's log keeps paths, never their query (the session)", "/ispmgr" in log_ and key not in log_, log_[-400:])
+
+
+def spoofed_signin(n):
+    """a failed sign-in that claims to come from another address each time (X-Real-IP)"""
+    req = urllib.request.Request("https://127.0.0.1:1455/ispmgr", headers={"X-Real-IP": f"203.0.113.{n}"},
+                                 data=urllib.parse.urlencode({"func": "auth", "out": "json", "username": "spoofer",
+                                                              "password": "wrong"}).encode())
+    with urllib.request.urlopen(req, context=ctx, timeout=10) as resp:
+        return json.loads(resp.read()).get("doc", {}).get("error", {}).get("$object", "")
+
+
+tries = [spoofed_signin(n) for n in range(1, 8)]
+check("  a client's own X-Real-IP is not believed: its failures count for its real address",
+      tries[-1] == "throttle", tries)
 r = json.loads(get("/ispmgr", {"func": "user.edit", "sok": "ok", "name": "itacc", "passwd": "It-acc-pw-1", "confirm": "It-acc-pw-1",
                                "auth": key, "out": "json"}))
 check("an account made through the agent", "error" not in r.get("doc", {}) and sh("id", "itacc").returncode == 0, r)
