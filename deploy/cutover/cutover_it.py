@@ -133,6 +133,14 @@ def setup():
     # a site that loads the includes, as every site of the previous panel does
     open("/etc/nginx/conf.d/zz-includes.conf", "w").write(
         "server {\n\tlisten 127.0.0.3:80;\n\tserver_name includes.example;\n\tinclude /etc/nginx/vhosts-includes/*.conf;\n}\n")
+    # the panel's own name (public-site.conf), the only server on the address: the default for it
+    os.makedirs("/etc/letsencrypt/live/panel.example", exist_ok=True)
+    sh("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "90", "-subj", "/CN=panel.example",
+       "-keyout", "/etc/letsencrypt/live/panel.example/privkey.pem", "-out", "/etc/letsencrypt/live/panel.example/fullchain.pem")
+    # (Rocky 9's nginx 1.20 predates "http2 on;")
+    tpl = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "public-site.conf")).read().replace("    http2 on;\n", "")
+    open("/etc/nginx/conf.d/anvis-public.conf", "w").write(
+        tpl.replace("__HOST__", "panel.example").replace("listen __IP__:", "listen 127.0.0.5:"))
     os.makedirs("/etc/nginx/vhosts/uxsaaa", exist_ok=True)
     open("/etc/nginx/vhosts/uxsaaa/x.example.conf", "w").write(f"# {MGR}/www/x\n")
     # one of the previous panel's packages, owning a file outside its directory
@@ -379,6 +387,19 @@ check("a public URL that is not https:// is refused", r.returncode != 0 and "htt
       and not os.path.exists("/var/lib/anvis-cutover/switched"), r.stderr)
 r = cut("switch", "-staff-env", "/root/platform.env", "-public-url", "https://panel.example/")
 check("switch again, with the panel's new address", r.returncode == 0, r.stdout + r.stderr)
+
+
+def public(name, scheme="https"):
+    port = 443 if scheme == "https" else 80
+    return sh("curl", "-sk", "-o", "/dev/null", "-w", "%{http_code} %{redirect_url}", "--max-time", "10",
+              "--resolve", f"{name}:{port}:127.0.0.5", f"{scheme}://{name}/healthz").stdout
+
+
+check("  the panel answers on its own name", public("panel.example").startswith("200"), public("panel.example"))
+check("  and sends http there", public("panel.example", "http") == "301 https://panel.example/healthz",
+      public("panel.example", "http"))
+check("  a name without a site never gets the panel", public("shop.example") == "000 "
+      and public("shop.example", "http") == "000 ", public("shop.example") + "|" + public("shop.example", "http"))
 
 
 def answer(path, *more):
