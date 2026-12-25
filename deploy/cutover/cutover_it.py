@@ -414,6 +414,9 @@ def spoofed(n):
 
 tries = [spoofed(n) for n in range(1, 8)]
 check("  a client's own X-Real-IP is not believed (sign-in limits go by its real address)", tries[-1] == "throttle", tries)
+hdr = sh("curl", "-skI", "--max-time", "10", "--resolve", "panel.example:443:127.0.0.5", "https://panel.example/mancgi/dbadmin")
+check("  the public site sends no Referer on (dbadmin's address carries the session)",
+      "referrer-policy: no-referrer" in hdr.stdout.lower(), hdr.stdout)
 check("  a name without a site never gets the panel", public("shop.example") == "000 "
       and public("shop.example", "http") == "000 ", public("shop.example") + "|" + public("shop.example", "http"))
 
