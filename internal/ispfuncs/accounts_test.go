@@ -696,9 +696,9 @@ func TestCreateAccountErrors(t *testing.T) {
 		want string
 		msg  string
 	}{
-		{url.Values{"name": {"uxs1"}, "passwd": {"x"}, "preset": {"nano"}}, "exists/user", "User with 'uxs1' already exists"},
-		{url.Values{"name": {"uxs9"}, "passwd": {"x"}, "preset": {"nosuch"}}, "missed/preset", "Template with  'nosuch' does not exist "},
-		{url.Values{"name": {"Bad Name"}, "passwd": {"x"}, "preset": {"nano"}}, "value/name", ""},
+		{url.Values{"name": {"uxs1"}, "passwd": {"Long-pw-x"}, "preset": {"nano"}}, "exists/user", "User with 'uxs1' already exists"},
+		{url.Values{"name": {"uxs9"}, "passwd": {"Long-pw-x"}, "preset": {"nosuch"}}, "missed/preset", "Template with  'nosuch' does not exist "},
+		{url.Values{"name": {"Bad Name"}, "passwd": {"Long-pw-x"}, "preset": {"nano"}}, "value/name", ""},
 		{url.Values{"name": {"uxs9"}, "preset": {"nano"}}, "value/passwd", ""},
 	} {
 		tc.form.Set("sok", "ok")
@@ -722,7 +722,7 @@ func TestCreateAccountErrors(t *testing.T) {
 		t.Errorf("the system was touched %d times for refused requests", n)
 	}
 	// a hosting account cannot create accounts
-	d := e.call(t, "uxs1:uxs1 pw", "user.edit", url.Values{"sok": {"ok"}, "name": {"uxs9"}, "passwd": {"x"}})
+	d := e.call(t, "uxs1:uxs1 pw", "user.edit", url.Values{"sok": {"ok"}, "name": {"uxs9"}, "passwd": {"Long-pw-x"}})
 	if errOf(d) != "access/user" {
 		t.Errorf("account created an account: %s", errOf(d))
 	}
@@ -730,7 +730,7 @@ func TestCreateAccountErrors(t *testing.T) {
 
 func TestCreateFailureLeavesNoRecordAndRetryConverges(t *testing.T) {
 	e := newWriteEnv(t)
-	form := url.Values{"sok": {"ok"}, "name": {"uxs9"}, "passwd": {"pw"}, "preset": {"nano"}}
+	form := url.Values{"sok": {"ok"}, "name": {"uxs9"}, "passwd": {"Long-pw-1"}, "preset": {"nano"}}
 	e.agent.failNext = "quota:failed"
 	if d := e.call(t, admin(), "user.edit", form); d.Error == nil {
 		t.Fatal("a failed quota must fail the creation")
@@ -745,7 +745,7 @@ func TestCreateFailureLeavesNoRecordAndRetryConverges(t *testing.T) {
 		t.Errorf("after retry %+v", u)
 	}
 	e.agent.failNext = "ensure:refused" // a system user of that name that is not ours
-	d := e.call(t, admin(), "user.edit", url.Values{"sok": {"ok"}, "name": {"mysql"}, "passwd": {"pw"}})
+	d := e.call(t, admin(), "user.edit", url.Values{"sok": {"ok"}, "name": {"mysql"}, "passwd": {"Long-pw-1"}})
 	if errOf(d) != "exists/name" {
 		t.Errorf("refused name: %s", errOf(d))
 	}
@@ -753,7 +753,7 @@ func TestCreateFailureLeavesNoRecordAndRetryConverges(t *testing.T) {
 
 func TestResellerCreatesItsOwnClients(t *testing.T) {
 	e := newWriteEnv(t)
-	d := e.call(t, "res1:res1 pw", "user.edit", url.Values{"sok": {"ok"}, "name": {"rc1"}, "passwd": {"pw"}, "preset": {"nano"}})
+	d := e.call(t, "res1:res1 pw", "user.edit", url.Values{"sok": {"ok"}, "name": {"rc1"}, "passwd": {"Long-pw-1"}, "preset": {"nano"}})
 	if d.Error != nil {
 		t.Fatalf("%+v", d.Error)
 	}
@@ -811,7 +811,7 @@ func TestPasswordAndPresetChange(t *testing.T) {
 	if u := e.agent.user("uxs1"); u.shell != "/sbin/nologin" {
 		t.Errorf("shell %q", u.shell)
 	}
-	if d := e.call(t, admin(), "user.edit", url.Values{"sok": {"ok"}, "elid": {"ghost"}, "passwd": {"x"}}); errOf(d) != "value/elid" {
+	if d := e.call(t, admin(), "user.edit", url.Values{"sok": {"ok"}, "elid": {"ghost"}, "passwd": {"Long-pw-x"}}); errOf(d) != "value/elid" {
 		t.Errorf("unknown account: %s", errOf(d))
 	}
 	if d := e.call(t, admin(), "user.edit", url.Values{"sok": {"ok"}, "elid": {"uxs1"}, "preset": {"nosuch"}}); errOf(d) != "missed/preset" {
@@ -879,7 +879,7 @@ func TestSuspendResume(t *testing.T) {
 func TestDelete(t *testing.T) {
 	e := newWriteEnv(t)
 	ctx := context.Background()
-	e.call(t, admin(), "user.edit", url.Values{"sok": {"ok"}, "name": {"uxs9"}, "passwd": {"pw"}, "preset": {"nano"}})
+	e.call(t, admin(), "user.edit", url.Values{"sok": {"ok"}, "name": {"uxs9"}, "passwd": {"Long-pw-1"}, "preset": {"nano"}})
 	if d := e.call(t, admin(), "user.delete", url.Values{"elid": {"uxs9"}}); d.Error != nil {
 		t.Fatalf("%+v", d.Error)
 	}
@@ -916,7 +916,7 @@ func TestDelete(t *testing.T) {
 	}
 	before := e.agent.callCount("web.remove")
 	// sites go with their account
-	e.call(t, admin(), "user.edit", url.Values{"sok": {"ok"}, "name": {"uxs8"}, "passwd": {"pw"}, "preset": {"empty"}})
+	e.call(t, admin(), "user.edit", url.Values{"sok": {"ok"}, "name": {"uxs8"}, "passwd": {"Long-pw-1"}, "preset": {"empty"}})
 	for _, s := range []string{"s1.uz", "s2.uz"} {
 		if d := e.call(t, admin(), "webdomain.edit", url.Values{"sok": {"ok"}, "name": {s}, "owner": {"uxs8"}}); d.Error != nil {
 			t.Fatal(errOf(d))
@@ -932,7 +932,7 @@ func TestDelete(t *testing.T) {
 		t.Error("site records left")
 	}
 	// a site the node will not remove keeps the account
-	e.call(t, admin(), "user.edit", url.Values{"sok": {"ok"}, "name": {"uxs7"}, "passwd": {"pw"}, "preset": {"empty"}})
+	e.call(t, admin(), "user.edit", url.Values{"sok": {"ok"}, "name": {"uxs7"}, "passwd": {"Long-pw-1"}, "preset": {"empty"}})
 	e.call(t, admin(), "webdomain.edit", url.Values{"sok": {"ok"}, "name": {"s3.uz"}, "owner": {"uxs7"}})
 	e.agent.failNext = "web.remove:failed"
 	if d := e.call(t, admin(), "user.delete", url.Values{"elid": {"uxs7"}}); errOf(d) == "" {
@@ -1194,4 +1194,34 @@ func (f *fakeAgent) Upload(_ context.Context, account, path, spool string) (int6
 	}
 	t[path] = &fakeFile{data: data, mode: mode}
 	return int64(len(data)), nil
+}
+
+// Passwords the panel sets: at least MinPassword characters and never the name itself, for
+// accounts, resellers, mailboxes, FTP and database users. Signing in is not held to it.
+func TestWeakPasswordsAreRefused(t *testing.T) {
+	e := newWriteEnv(t)
+	u := "uxs1:uxs1 pw" // an older, shorter password still signs in
+	e.call(t, u, "emaildomain.edit", url.Values{"sok": {"ok"}, "name": {"x.uz"}})
+	for _, c := range []struct {
+		who, fn string
+		v       url.Values
+	}{
+		{admin(), "user.edit", url.Values{"sok": {"ok"}, "name": {"uxs9"}, "passwd": {"short"}, "preset": {"nano"}}},
+		{admin(), "user.edit", url.Values{"sok": {"ok"}, "name": {"uxs9longer"}, "passwd": {"UXS9LONGER"}, "preset": {"nano"}}},
+		{admin(), "user.edit", url.Values{"sok": {"ok"}, "elid": {"uxs1"}, "passwd": {"1234567"}}},
+		{admin(), "reseller.edit", url.Values{"sok": {"ok"}, "name": {"res9"}, "passwd": {"x"}, "preset": {"rstart"}}},
+		{u, "email.edit", url.Values{"sok": {"ok"}, "name": {"info"}, "domainname": {"x.uz"}, "passwd": {"123456"}}},
+		{u, "email.edit", url.Values{"sok": {"ok"}, "name": {"postmaster"}, "domainname": {"x.uz"}, "passwd": {"postmaster"}}},
+		{u, "ftp.user.edit", url.Values{"sok": {"ok"}, "name": {"deploy"}, "home": {"/"}, "passwd": {"qwerty"}}},
+		{u, "ftp.user.edit", url.Values{"sok": {"ok"}, "name": {"deploy2"}, "home": {"/"}, "passwd": {"deploy2"}}},
+		{u, "db.edit", url.Values{"sok": {"ok"}, "name": {"a"}, "username": {"a"}, "password": {"abc"}, "server": {"MySQL"}}},
+	} {
+		d := e.call(t, c.who, c.fn, c.v)
+		if d.Error == nil || d.Error.Type != "value" || (d.Error.Object != "passwd" && d.Error.Object != "password") {
+			t.Errorf("%s %v: %+v, want value/passwd", c.fn, c.v, d.Error)
+		}
+	}
+	if d := e.call(t, u, "email.edit", url.Values{"sok": {"ok"}, "name": {"info"}, "domainname": {"x.uz"}, "passwd": {"Mail-pw-ok"}}); d.Error != nil {
+		t.Fatalf("a good password: %+v", d.Error)
+	}
 }

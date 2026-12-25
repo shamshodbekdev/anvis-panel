@@ -196,6 +196,9 @@ func (f *Funcs) userCreate(ctx context.Context, c *ispmgr.Call) (doc *ispmgr.Doc
 	if password == "" {
 		return nil, ispmgr.ErrValue("passwd", "", "A password is required")
 	}
+	if err := weakPassword("passwd", password, name); err != nil {
+		return nil, err
+	}
 	if _, err := f.Store.Account(ctx, name); err == nil {
 		return nil, ispmgr.ErrExistsAs("user", "User", name)
 	} else if !errors.Is(err, store.ErrNotFound) {
@@ -268,6 +271,9 @@ func (f *Funcs) userUpdate(ctx context.Context, c *ispmgr.Call) (doc *ispmgr.Doc
 		return nil, ispmgr.ErrBadElid(name)
 	}
 	if pw := p.Get("passwd"); pw != "" {
+		if err := weakPassword("passwd", pw, name); err != nil {
+			return nil, err
+		}
 		changed["passwd"] = "changed"
 		if err := f.Agent.SetPassword(ctx, name, pw); err != nil {
 			return nil, agentError(err, "passwd", "")

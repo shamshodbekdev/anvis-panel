@@ -220,6 +220,9 @@ func (f *Funcs) resellerCreate(ctx context.Context, c *ispmgr.Call) (doc *ispmgr
 	if password == "" {
 		return nil, ispmgr.ErrValue("passwd", "", "A password is required")
 	}
+	if err := weakPassword("passwd", password, name); err != nil {
+		return nil, err
+	}
 	if _, _, err := f.Store.StaffRecord(ctx, name); err == nil {
 		return nil, ispmgr.ErrExistsAs("user", "User", name)
 	}
@@ -255,6 +258,9 @@ func (f *Funcs) resellerUpdate(ctx context.Context, c *ispmgr.Call, r store.Acco
 	changed := map[string]string{}
 	defer func() { f.audit(ctx, c, "reseller.edit", r.Name, changed, err) }()
 	if pw := p.Get("passwd"); pw != "" {
+		if err = weakPassword("passwd", pw, r.Name); err != nil {
+			return nil, err
+		}
 		changed["passwd"] = "changed"
 		if err = f.Store.SetPanelPassword(ctx, r.Name, pw); err != nil {
 			return nil, err

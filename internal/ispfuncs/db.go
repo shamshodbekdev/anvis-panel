@@ -324,6 +324,9 @@ func (f *Funcs) dbEdit(ctx context.Context, c *ispmgr.Call) (doc *ispmgr.Doc, er
 		if _, sent := p["confirm"]; sent && p.Get("confirm") != pw {
 			return nil, ispmgr.ErrValueAs("confirm", "Confirm", "", "Passwords do not match")
 		}
+		if err := weakPassword("password", pw, user); err != nil {
+			return nil, err
+		}
 		if hash, err = ops.hash(pw); err != nil {
 			return nil, err
 		}
@@ -488,6 +491,9 @@ func (f *Funcs) dbUsersEdit(ctx context.Context, c *ispmgr.Call) (doc *ispmgr.Do
 	}
 	hash := ""
 	if pw != "" {
+		if err := weakPassword("password", pw, user); err != nil {
+			return nil, err
+		}
 		if hash, err = ops.hash(pw); err != nil {
 			return nil, err
 		}

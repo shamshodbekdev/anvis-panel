@@ -111,7 +111,7 @@ func TestDatabaseChecks(t *testing.T) {
 	e := newWriteEnv(t)
 	ctx := context.Background()
 	u := "uxs1:uxs1 pw"
-	ok := url.Values{"sok": {"ok"}, "name": {"a"}, "username": {"a"}, "password": {"x"}}
+	ok := url.Values{"sok": {"ok"}, "name": {"a"}, "username": {"a"}, "password": {"Long-pw-x"}}
 	if d := e.call(t, u, "db.edit", ok); d.Error != nil {
 		t.Fatalf("%+v", d.Error)
 	}
@@ -119,14 +119,14 @@ func TestDatabaseChecks(t *testing.T) {
 		v    url.Values
 		want string
 	}{
-		{url.Values{"name": {"a-b"}, "password": {"x"}}, "value/name"},
-		{url.Values{"name": {"uxs1_" + strings.Repeat("x", 60)}, "password": {"x"}}, "value/name"},
-		{url.Values{"name": {"b"}, "username": {"uxs1_" + strings.Repeat("u", 28)}, "password": {"x"}}, "value/username"},
+		{url.Values{"name": {"a-b"}, "password": {"Long-pw-x"}}, "value/name"},
+		{url.Values{"name": {"uxs1_" + strings.Repeat("x", 60)}, "password": {"Long-pw-x"}}, "value/name"},
+		{url.Values{"name": {"b"}, "username": {"uxs1_" + strings.Repeat("u", 28)}, "password": {"Long-pw-x"}}, "value/username"},
 		{url.Values{"name": {"b"}, "username": {"b"}}, "value/password"},
-		{url.Values{"name": {"b"}, "password": {"x"}, "confirm": {"y"}}, "value/confirm"},
-		{url.Values{"name": {"b"}, "password": {"x"}, "server": {"Oracle"}}, "value/server"},
-		{url.Values{"name": {"b"}, "password": {"x"}, "charset": {"utf8; DROP"}}, "value/charset"},
-		{url.Values{"name": {"a"}, "username": {"z"}, "password": {"x"}}, "exists/db"},
+		{url.Values{"name": {"b"}, "password": {"Long-pw-x"}, "confirm": {"y"}}, "value/confirm"},
+		{url.Values{"name": {"b"}, "password": {"Long-pw-x"}, "server": {"Oracle"}}, "value/server"},
+		{url.Values{"name": {"b"}, "password": {"Long-pw-x"}, "charset": {"utf8; DROP"}}, "value/charset"},
+		{url.Values{"name": {"a"}, "username": {"z"}, "password": {"Long-pw-x"}}, "exists/db"},
 	} {
 		tc.v.Set("sok", "ok")
 		if d := e.call(t, u, "db.edit", tc.v); errOf(d) != tc.want {
@@ -135,11 +135,11 @@ func TestDatabaseChecks(t *testing.T) {
 	}
 	// another account's user name cannot be taken over
 	_ = e.st.PutDBUser(ctx, store.DBUser{Server: "MySQL", Name: "uxs1_other", Account: "uxs2"}, "")
-	if d := e.call(t, u, "db.edit", url.Values{"sok": {"ok"}, "name": {"c"}, "username": {"other"}, "password": {"x"}}); errOf(d) != "exists/db.users" {
+	if d := e.call(t, u, "db.edit", url.Values{"sok": {"ok"}, "name": {"c"}, "username": {"other"}, "password": {"Long-pw-x"}}); errOf(d) != "exists/db.users" {
 		t.Errorf("takeover: %s", errOf(d))
 	}
 	_, _ = e.st.UpdateAccount(ctx, "uxs1", func(a *store.Account) error { a.Limits["limit_db"] = "2"; return nil })
-	if d := e.call(t, u, "db.edit", url.Values{"sok": {"ok"}, "name": {"d"}, "password": {"x"}}); errOf(d) != "limit/limit_db" {
+	if d := e.call(t, u, "db.edit", url.Values{"sok": {"ok"}, "name": {"d"}, "password": {"Long-pw-x"}}); errOf(d) != "limit/limit_db" {
 		t.Errorf("limit: %s", errOf(d)) // uxs1_wp (fixture) and uxs1_a
 	}
 	_, _ = e.st.UpdateAccount(ctx, "uxs2", func(a *store.Account) error { a.Active = true; return nil })
@@ -149,7 +149,7 @@ func TestDatabaseChecks(t *testing.T) {
 	// the node refusing leaves no record
 	_, _ = e.st.UpdateAccount(ctx, "uxs1", func(a *store.Account) error { a.Limits["limit_db"] = ""; return nil })
 	e.agent.failNext = "db.user.set:failed"
-	if d := e.call(t, u, "db.edit", url.Values{"sok": {"ok"}, "name": {"e"}, "password": {"x"}}); d.Error == nil {
+	if d := e.call(t, u, "db.edit", url.Values{"sok": {"ok"}, "name": {"e"}, "password": {"Long-pw-x"}}); d.Error == nil {
 		t.Fatal("agent failure ignored")
 	}
 	if _, err := e.st.DatabaseOwner(ctx, "MySQL", "uxs1_e"); err == nil {
@@ -163,7 +163,7 @@ func TestDatabaseChecks(t *testing.T) {
 func TestDatabasesFollowTheAccount(t *testing.T) {
 	e := newWriteEnv(t)
 	u := "uxs1:uxs1 pw"
-	e.call(t, u, "db.edit", url.Values{"sok": {"ok"}, "name": {"a"}, "password": {"x"}})
+	e.call(t, u, "db.edit", url.Values{"sok": {"ok"}, "name": {"a"}, "password": {"Long-pw-x"}})
 	e.call(t, admin(), "user.suspend", url.Values{"elid": {"uxs1"}})
 	if e.agent.dbHosts["uxs1_a"] != "dsbl_localhost" {
 		t.Error("not suspended")

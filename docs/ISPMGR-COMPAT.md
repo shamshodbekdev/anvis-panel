@@ -447,6 +447,10 @@ A name with two-factor sign-in on cannot use `authinfo=user:password`: a passwor
 anywhere. The platform's clients sign in as staff without it, so they are not affected. A one-time key
 (`session.newkey`) is not asked for a code: the billing system made it for a customer it has signed in.
 
+A password the panel sets (`user.edit`, `reseller.edit`, `email.edit`, `ftp.user.edit`, `db.edit`, `db.users.edit`)
+has at least 8 characters and is not the name it guards (`value/passwd`, `value/password`); signing in is not held
+to it, so older passwords keep working.
+
 Failed passwords and codes are counted per address and name (5) and per address (30) in 15 minutes; past that the
 pair or the address is refused for 15 minutes, its credentials not even checked (`auth`/`throttle` from `func=auth`,
 with the minutes left). The address is the peer's, or `X-Real-IP` from a trusted proxy: on the

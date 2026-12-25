@@ -18,7 +18,7 @@ import (
 func TestDBAdminSignInForm(t *testing.T) {
 	e := newWriteEnv(t)
 	ctx := context.Background()
-	e.call(t, "uxs1:uxs1 pw", "db.edit", url.Values{"sok": {"ok"}, "name": {"shop"}, "password": {"x"}})
+	e.call(t, "uxs1:uxs1 pw", "db.edit", url.Values{"sok": {"ok"}, "name": {"shop"}, "password": {"Long-pw-x"}})
 	now := time.Unix(0x60000000, 0)
 	h := &DBAdmin{Funcs: e.funcs, PMAURL: "https://node.example/pma/index.php?route=/", Now: func() time.Time { return now }}
 	get := func(sid, pair string) *httptest.ResponseRecorder {

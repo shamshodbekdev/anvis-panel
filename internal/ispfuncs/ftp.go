@@ -134,6 +134,9 @@ func (f *Funcs) ftpUserEdit(ctx context.Context, c *ispmgr.Call) (doc *ispmgr.Do
 		if _, sent := p["confirm"]; sent && p.Get("confirm") != pw {
 			return nil, ispmgr.ErrValueAs("confirm", "Confirm", "", "Passwords do not match")
 		}
+		if err := weakPassword("passwd", pw, u.Name, acc.Name); err != nil {
+			return nil, err
+		}
 		if u.Hash, err = pwhash.SHA512Crypt(pw); err != nil {
 			return nil, err
 		}

@@ -156,7 +156,7 @@ func TestAccountCacheAndSuspension(t *testing.T) {
 		t.Fatal("suspended account signed in from the cache")
 	}
 	e.call(t, admin(), "user.resume", url.Values{"elid": {"uxs1"}})
-	e.call(t, admin(), "user.edit", url.Values{"sok": {"ok"}, "elid": {"uxs1"}, "passwd": {"new one"}})
+	e.call(t, admin(), "user.edit", url.Values{"sok": {"ok"}, "elid": {"uxs1"}, "passwd": {"a new one"}})
 	if d := e.call(t, "uxs1:uxs1 pw", "webdomain", nil); d.Error == nil {
 		t.Fatal("old password signed in from the cache")
 	}

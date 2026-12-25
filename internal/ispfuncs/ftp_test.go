@@ -75,19 +75,19 @@ func TestFTPChecks(t *testing.T) {
 	e := newWriteEnv(t)
 	ctx := context.Background()
 	u := "uxs1:uxs1 pw"
-	if d := e.call(t, u, "ftp.user.edit", url.Values{"sok": {"ok"}, "name": {"ft1"}, "home": {"/"}, "passwd": {"x"}}); d.Error != nil {
+	if d := e.call(t, u, "ftp.user.edit", url.Values{"sok": {"ok"}, "name": {"ft1"}, "home": {"/"}, "passwd": {"Long-pw-x"}}); d.Error != nil {
 		t.Fatalf("%+v", d.Error)
 	}
 	for _, tc := range []struct {
 		v    url.Values
 		want string
 	}{
-		{url.Values{"name": {"X"}, "home": {"/"}, "passwd": {"x"}}, "value/name"},
-		{url.Values{"name": {"ft2"}, "home": {"/../uxs2"}, "passwd": {"x"}}, "value/home"},
-		{url.Values{"name": {"ft2"}, "home": {""}, "passwd": {"x"}}, "value/home"},
+		{url.Values{"name": {"X"}, "home": {"/"}, "passwd": {"Long-pw-x"}}, "value/name"},
+		{url.Values{"name": {"ft2"}, "home": {"/../uxs2"}, "passwd": {"Long-pw-x"}}, "value/home"},
+		{url.Values{"name": {"ft2"}, "home": {""}, "passwd": {"Long-pw-x"}}, "value/home"},
 		{url.Values{"name": {"ft2"}, "home": {"/"}}, "value/passwd"},
-		{url.Values{"name": {"ft2"}, "home": {"/"}, "passwd": {"x"}, "confirm": {"y"}}, "value/confirm"},
-		{url.Values{"name": {"ft1"}, "home": {"/"}, "passwd": {"x"}}, "exists/ftp.user"},
+		{url.Values{"name": {"ft2"}, "home": {"/"}, "passwd": {"Long-pw-x"}, "confirm": {"y"}}, "value/confirm"},
+		{url.Values{"name": {"ft1"}, "home": {"/"}, "passwd": {"Long-pw-x"}}, "exists/ftp.user"},
 	} {
 		tc.v.Set("sok", "ok")
 		if d := e.call(t, u, "ftp.user.edit", tc.v); errOf(d) != tc.want {
@@ -95,7 +95,7 @@ func TestFTPChecks(t *testing.T) {
 		}
 	}
 	_, _ = e.st.UpdateAccount(ctx, "uxs1", func(a *store.Account) error { a.Limits["limit_ftp_users"] = "1"; return nil })
-	if d := e.call(t, u, "ftp.user.edit", url.Values{"sok": {"ok"}, "name": {"ft2"}, "home": {"/"}, "passwd": {"x"}}); errOf(d) != "limit/limit_ftp_users" {
+	if d := e.call(t, u, "ftp.user.edit", url.Values{"sok": {"ok"}, "name": {"ft2"}, "home": {"/"}, "passwd": {"Long-pw-x"}}); errOf(d) != "limit/limit_ftp_users" {
 		t.Errorf("limit: %s", errOf(d))
 	}
 	// another account cannot see or touch it

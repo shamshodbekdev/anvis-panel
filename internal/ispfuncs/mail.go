@@ -375,6 +375,9 @@ func (f *Funcs) emailEdit(ctx context.Context, c *ispmgr.Call) (doc *ispmgr.Doc,
 		if has("confirm") && p.Get("confirm") != pw {
 			return nil, ispmgr.ErrValueAs("confirm", "Confirm", "", "Passwords do not match")
 		}
+		if err := weakPassword("passwd", pw, b.Name, b.Name+"@"+b.Domain); err != nil {
+			return nil, err
+		}
 		b.Hash = pwhash.CRAMMD5(pw)
 	}
 	if create || has("maxsize") {

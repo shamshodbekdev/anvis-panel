@@ -39,7 +39,7 @@ func TestMySQLLimitsFollowThePlan(t *testing.T) {
 		return e.call(t, admin(), fn, v)
 	}
 	// no limits in the plan: nothing set
-	if d := su("db.edit", url.Values{"sok": {"ok"}, "name": {"a"}, "username": {"a"}, "password": {"Db-pw-1"}, "server": {"MySQL"}}); d.Error != nil {
+	if d := su("db.edit", url.Values{"sok": {"ok"}, "name": {"a"}, "username": {"a"}, "password": {"Db-pw-001"}, "server": {"MySQL"}}); d.Error != nil {
 		t.Fatalf("%+v", d.Error)
 	}
 	if e.agent.called("db.limits uxs1") {
@@ -56,7 +56,7 @@ func TestMySQLLimitsFollowThePlan(t *testing.T) {
 	}
 	// a new user too
 	e.agent.dbLimits = nil
-	if d := su("db.edit", url.Values{"sok": {"ok"}, "name": {"b"}, "username": {"b"}, "password": {"Db-pw-2"}, "server": {"MySQL"}}); d.Error != nil {
+	if d := su("db.edit", url.Values{"sok": {"ok"}, "name": {"b"}, "username": {"b"}, "password": {"Db-pw-002"}, "server": {"MySQL"}}); d.Error != nil {
 		t.Fatalf("%+v", d.Error)
 	}
 	if got := e.agent.dbLimits["uxs1"]; got != want {

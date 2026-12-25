@@ -112,15 +112,15 @@ func TestMailChecks(t *testing.T) {
 		{"emaildomain.edit", url.Values{"name": {"not a domain"}}, "value/name"},
 		{"emaildomain.edit", url.Values{"name": {"y.uz"}, "defaction": {"bounce"}}, "value/defaction"},
 		{"emaildomain.edit", url.Values{"name": {"y.uz"}, "defaction": {"redir_email"}, "redirval": {"nope"}}, "value/redirval"},
-		{"email.edit", url.Values{"name": {"b"}, "domainname": {"other.uz"}, "passwd": {"x"}}, "value/domainname"},
-		{"email.edit", url.Values{"name": {"B c"}, "domainname": {"x.uz"}, "passwd": {"x"}}, "value/name"},
+		{"email.edit", url.Values{"name": {"b"}, "domainname": {"other.uz"}, "passwd": {"Long-pw-x"}}, "value/domainname"},
+		{"email.edit", url.Values{"name": {"B c"}, "domainname": {"x.uz"}, "passwd": {"Long-pw-x"}}, "value/name"},
 		{"email.edit", url.Values{"name": {"b"}, "domainname": {"x.uz"}}, "value/passwd"},
-		{"email.edit", url.Values{"name": {"b"}, "domainname": {"x.uz"}, "passwd": {"x"}, "confirm": {"y"}}, "value/confirm"},
-		{"email.edit", url.Values{"name": {"b"}, "domainname": {"x.uz"}, "passwd": {"x"}, "aliases": {"a"}}, "exists/email"},
-		{"email.edit", url.Values{"name": {"b"}, "domainname": {"x.uz"}, "passwd": {"x"}, "aliases": {"bad alias!"}}, "value/aliases"},
-		{"email.edit", url.Values{"name": {"b"}, "domainname": {"x.uz"}, "passwd": {"x"}, "forward": {"x@"}}, "value/forward"},
-		{"email.edit", url.Values{"name": {"a"}, "domainname": {"x.uz"}, "passwd": {"x"}}, "exists/email"},
-		{"email.edit", url.Values{"name": {"b"}, "domainname": {"x.uz"}, "passwd": {"x"}, "maxsize": {"-1"}}, "value/maxsize"},
+		{"email.edit", url.Values{"name": {"b"}, "domainname": {"x.uz"}, "passwd": {"Long-pw-x"}, "confirm": {"y"}}, "value/confirm"},
+		{"email.edit", url.Values{"name": {"b"}, "domainname": {"x.uz"}, "passwd": {"Long-pw-x"}, "aliases": {"a"}}, "exists/email"},
+		{"email.edit", url.Values{"name": {"b"}, "domainname": {"x.uz"}, "passwd": {"Long-pw-x"}, "aliases": {"bad alias!"}}, "value/aliases"},
+		{"email.edit", url.Values{"name": {"b"}, "domainname": {"x.uz"}, "passwd": {"Long-pw-x"}, "forward": {"x@"}}, "value/forward"},
+		{"email.edit", url.Values{"name": {"a"}, "domainname": {"x.uz"}, "passwd": {"Long-pw-x"}}, "exists/email"},
+		{"email.edit", url.Values{"name": {"b"}, "domainname": {"x.uz"}, "passwd": {"Long-pw-x"}, "maxsize": {"-1"}}, "value/maxsize"},
 	} {
 		tc.v.Set("sok", "ok")
 		if d := e.call(t, u, tc.fn, tc.v); errOf(d) != tc.want {
@@ -146,7 +146,7 @@ func TestMailChecks(t *testing.T) {
 		return nil
 	})
 	if d := e.call(t, u, "email.edit", url.Values{"sok": {"ok"}, "name": {"b"}, "domainname": {"x.uz"},
-		"passwd": {"x"}}); errOf(d) != "limit/limit_emails" {
+		"passwd": {"Long-pw-x"}}); errOf(d) != "limit/limit_emails" {
 		t.Errorf("mailbox limit: %s", errOf(d))
 	}
 	if d := e.call(t, u, "emaildomain.edit", url.Values{"sok": {"ok"}, "name": {"y.uz"}}); errOf(d) != "limit/limit_emaildomains" {
@@ -156,7 +156,7 @@ func TestMailChecks(t *testing.T) {
 	e.agent.failNext = "mail.box.set:failed"
 	_, _ = e.st.UpdateAccount(ctx, "uxs1", func(a *store.Account) error { a.Limits["limit_emails"] = ""; return nil })
 	if d := e.call(t, u, "email.edit", url.Values{"sok": {"ok"}, "name": {"c"}, "domainname": {"x.uz"},
-		"passwd": {"x"}}); d.Error == nil {
+		"passwd": {"Long-pw-x"}}); d.Error == nil {
 		t.Fatal("agent failure ignored")
 	}
 	if _, _, err := e.st.Mailbox(ctx, "c@x.uz"); err == nil {
@@ -168,8 +168,8 @@ func TestMailFollowsSuspensions(t *testing.T) {
 	e := newWriteEnv(t)
 	u := "uxs1:uxs1 pw"
 	e.call(t, u, "emaildomain.edit", url.Values{"sok": {"ok"}, "name": {"x.uz"}})
-	e.call(t, u, "email.edit", url.Values{"sok": {"ok"}, "name": {"a"}, "domainname": {"x.uz"}, "passwd": {"pw-1"}})
-	e.call(t, u, "email.edit", url.Values{"sok": {"ok"}, "name": {"b"}, "domainname": {"x.uz"}, "passwd": {"pw-2"}})
+	e.call(t, u, "email.edit", url.Values{"sok": {"ok"}, "name": {"a"}, "domainname": {"x.uz"}, "passwd": {"Mail-pw-1"}})
+	e.call(t, u, "email.edit", url.Values{"sok": {"ok"}, "name": {"b"}, "domainname": {"x.uz"}, "passwd": {"Mail-pw-2"}})
 	susp := func(addr string) bool { return e.agent.boxes[addr].Suspended }
 
 	e.call(t, u, "email.suspend", url.Values{"elid": {"a@x.uz"}})
@@ -194,7 +194,7 @@ func TestMailFollowsSuspensions(t *testing.T) {
 		t.Fatalf("after resume: %+v %+v", e.agent.mail["x.uz"], e.agent.boxes)
 	}
 	e.call(t, u, "email.resume", url.Values{"elid": {"a@x.uz"}})
-	if susp("a@x.uz") || e.agent.boxes["a@x.uz"].Hash != pwhash.CRAMMD5("pw-1") {
+	if susp("a@x.uz") || e.agent.boxes["a@x.uz"].Hash != pwhash.CRAMMD5("Mail-pw-1") {
 		t.Fatal("resume must write the kept hash back")
 	}
 	// deleting the account takes its mail first (its database and zone, from the

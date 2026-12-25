@@ -155,10 +155,10 @@ func TestResellerOnlyByAdmin(t *testing.T) {
 			t.Errorf("%s by a hosting account: %s", fn, errOf(d))
 		}
 	}
-	if d := e.call(t, admin(), "reseller.edit", url.Values{"sok": {"ok"}, "name": {"billing"}, "passwd": {"x"}}); errOf(d) != "exists/user" {
+	if d := e.call(t, admin(), "reseller.edit", url.Values{"sok": {"ok"}, "name": {"billing"}, "passwd": {"Long-pw-x"}}); errOf(d) != "exists/user" {
 		t.Error("a reseller named as staff", errOf(d))
 	}
-	if d := e.call(t, admin(), "reseller.edit", url.Values{"sok": {"ok"}, "name": {"Bad Name"}, "passwd": {"x"}}); errOf(d) != "value/name" {
+	if d := e.call(t, admin(), "reseller.edit", url.Values{"sok": {"ok"}, "name": {"Bad Name"}, "passwd": {"Long-pw-x"}}); errOf(d) != "value/name" {
 		t.Error(errOf(d))
 	}
 	if d := e.call(t, admin(), "reseller.suspend", url.Values{"elid": {"uxs1"}}); errOf(d) != "missed/elid" {
