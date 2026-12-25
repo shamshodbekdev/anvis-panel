@@ -105,6 +105,13 @@ def direct_signin(n):
         return r.stdout[:200]
 
 
+if os.path.isdir("/etc/fail2ban/jail.d"):
+    flt = open("/etc/fail2ban/filter.d/anvisd.conf").read()
+    rx = re.search(r"^failregex = (.+)$", flt, re.M).group(1).replace("<HOST>", r"(?P<host>[0-9a-f.:]+)")
+    line = '{"time":"t","level":"WARN","msg":"sign-in failed","component":"auth","ip":"198.51.100.4","user":"x","check":"password"}'
+    m = re.search(rx, line)
+    check("  fail2ban's filter finds the address of a failed sign-in", bool(m) and m.group("host") == "198.51.100.4", rx)
+    check("  and its jail watches both ports", "port     = 443,1455" in open("/etc/fail2ban/jail.d/92-anvisd.local").read())
 tries = [direct_signin(n) for n in range(1, 8)]
 check("  a local program on anvisd's TCP port cannot name another address (only nginx's socket is believed)",
       tries[-1] == "throttle", tries)

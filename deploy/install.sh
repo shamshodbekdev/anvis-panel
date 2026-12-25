@@ -128,6 +128,28 @@ EOF
     ok "SELinux: nginx may reach the panel"
   fi
   svc "$dbsvc"; svc php-fpm; svc httpd; svc nginx
+  if [ -d /etc/fail2ban/jail.d ]; then
+    # the panel's failed sign-ins (anvisd's JSON log): anvisd refuses a name after 5 and an
+    # address after 30 itself; this bans an address spraying names, recidive repeat offenders
+    cat > /etc/fail2ban/filter.d/anvisd.conf <<'EOF'
+# AnvisPanel's failed sign-ins (install.sh)
+[Definition]
+failregex = "msg":"sign-in failed".*"ip":"<HOST>"
+ignoreregex =
+journalmatch = _SYSTEMD_UNIT=anvisd.service
+EOF
+    cat > /etc/fail2ban/jail.d/92-anvisd.local <<EOF
+# AnvisPanel's sign-ins (install.sh): 443 for browsers, $PANEL_PORT for programs
+[anvisd]
+enabled  = true
+backend  = systemd
+filter   = anvisd
+port     = 443,$PANEL_PORT
+maxretry = 10
+findtime = 15m
+bantime  = 1h
+EOF
+  fi
   systemctl list-unit-files fail2ban.service >/dev/null 2>&1 && svc fail2ban || true
   ok "services running"
 }
@@ -294,9 +316,17 @@ panel() {
   # nginx's own socket to anvisd: only there is its X-Real-IP believed (by its user, which
   # the kernel names), and the TCP port then believes no one's: a local program reaching
   # 127.0.0.1:1600 cannot pose as another address. Added to an earlier install's file too.
-  ngx_user=$(awk '$1 == "user" {sub(/;$/, "", $2); print $2; exit}' /etc/nginx/nginx.conf 2>/dev/null || true)
-  grep -q '^ANVIS_PROXY_SOCKET=' "$ETC/anvisd.env" || echo "ANVIS_PROXY_SOCKET=/run/anvisd/http.sock" >> "$ETC/anvisd.env"
-  grep -q '^ANVIS_PROXY_USER=' "$ETC/anvisd.env" || echo "ANVIS_PROXY_USER=${ngx_user:-nginx}" >> "$ETC/anvisd.env"
+  # Under SELinux (enforcing) nginx may not connect to another service's socket: there it
+  # stays on TCP, and the installer says so.
+  upstream=unix:/run/anvisd/http.sock
+  if command -v getenforce >/dev/null && [ "$(getenforce)" = Enforcing ]; then
+    upstream=127.0.0.1:1600
+    say "note  SELinux enforcing: nginx reaches the panel on 127.0.0.1:1600 (local programs there can name any address)"
+  else
+    ngx_user=$(awk '$1 == "user" {sub(/;$/, "", $2); print $2; exit}' /etc/nginx/nginx.conf 2>/dev/null || true)
+    grep -q '^ANVIS_PROXY_SOCKET=' "$ETC/anvisd.env" || echo "ANVIS_PROXY_SOCKET=/run/anvisd/http.sock" >> "$ETC/anvisd.env"
+    grep -q '^ANVIS_PROXY_USER=' "$ETC/anvisd.env" || echo "ANVIS_PROXY_USER=${ngx_user:-nginx}" >> "$ETC/anvisd.env"
+  fi
   # the panel's certificate: self-signed for a week, so anvisd orders a real one for the host
   # name at once (as soon as the name points here: it probes first)
   if [ ! -f "$ETC/tls/panel.crt" ]; then
@@ -321,7 +351,7 @@ server {
 	client_max_body_size 512m;
 	proxy_read_timeout 300s;
 	location / {
-		proxy_pass http://unix:/run/anvisd/http.sock;
+		proxy_pass http://$upstream;
 		proxy_set_header Host \$host:\$server_port;
 		proxy_set_header X-Real-IP \$remote_addr;  # never the client's own: the panel believes it
 		proxy_set_header X-Forwarded-For \$remote_addr;
