@@ -28,6 +28,9 @@ func TestDBAdminSignInForm(t *testing.T) {
 	}
 	sid, _ := e.st.CreateSession(ctx, "uxs1", "account")
 	w := get(sid, "uxs1_shop->MySQL")
+	if w.Header().Get("Referrer-Policy") != "no-referrer" {
+		t.Error("the session in the address would go on as the Referer:", w.Header())
+	}
 	if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}

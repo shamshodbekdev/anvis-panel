@@ -55,6 +55,9 @@ var dbAdminPage = template.Must(template.New("dbadmin").Parse(`<!DOCTYPE html>
 func (h *DBAdmin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	// the address carries the session (auth=): the form's post to phpMyAdmin must not send
+	// it on as the Referer (into phpMyAdmin's and the web server's logs)
+	w.Header().Set("Referrer-Policy", "no-referrer")
 	if r.Method != http.MethodGet && r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
