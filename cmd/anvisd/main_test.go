@@ -210,6 +210,32 @@ func TestTrustedProxies(t *testing.T) {
 	}
 }
 
+func TestProxySocket(t *testing.T) {
+	t.Setenv("ANVIS_TRUSTED_PROXIES", "")
+	t.Setenv("ANVIS_PROXY_SOCKET", "/run/anvisd/http.sock")
+	t.Setenv("ANVIS_PROXY_USER", "4242")
+	c, err := loadConfig()
+	if err != nil || c.proxySocket != "/run/anvisd/http.sock" || c.proxyUID != 4242 {
+		t.Fatal(c.proxySocket, c.proxyUID, err)
+	}
+	if c.proxies == nil || len(c.proxies) != 0 {
+		t.Fatal("with the proxy's socket, TCP believes no one's X-Real-IP:", c.proxies)
+	}
+	t.Setenv("ANVIS_TRUSTED_PROXIES", "10.0.0.0/8")
+	if c, _ := loadConfig(); len(c.proxies) != 1 {
+		t.Fatal("an explicit list stays", c.proxies)
+	}
+	t.Setenv("ANVIS_PROXY_USER", "no-such-user-here")
+	if _, err := loadConfig(); err == nil || !strings.Contains(err.Error(), "ANVIS_PROXY_USER") {
+		t.Fatal(err)
+	}
+	t.Setenv("ANVIS_PROXY_USER", "4242")
+	t.Setenv("ANVIS_PROXY_SOCKET", "run/http.sock")
+	if _, err := loadConfig(); err == nil || !strings.Contains(err.Error(), "ANVIS_PROXY_SOCKET") {
+		t.Fatal(err)
+	}
+}
+
 func TestNameServers(t *testing.T) {
 	t.Setenv("ANVIS_DNS_NS", "NS1.example.net., ns2.example.net")
 	c, err := loadConfig()

@@ -16,6 +16,7 @@ import (
 	"net/netip"
 	"os"
 	"os/signal"
+	"os/user"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -57,6 +58,11 @@ type config struct {
 	spool string
 	// reverse proxies whose X-Real-IP names the caller (default: loopback)
 	proxies []netip.Prefix
+	// the reverse proxy's own unix socket ("" = none) and the user it runs as: on it, only
+	// that user's X-Real-IP is believed, and TCP then believes no one's (default) — a local
+	// program reaching the TCP port cannot name another address
+	proxySocket string
+	proxyUID    int
 	// the name servers new DNS zones are delegated to (none: no zones are made)
 	nameServers []string
 	// AnvisGuard's usage sampler (observe mode); ANVIS_GUARD=off stops it
@@ -126,6 +132,20 @@ func loadConfig() (config, error) {
 		}
 		c.proxies = p
 	}
+	if v := os.Getenv("ANVIS_PROXY_SOCKET"); v != "" {
+		if !strings.HasPrefix(v, "/") || strings.Contains(v, "..") {
+			return c, fmt.Errorf("ANVIS_PROXY_SOCKET: %q must be an absolute path", v)
+		}
+		name := env("ANVIS_PROXY_USER", "nginx")
+		uid, err := lookupUID(name)
+		if err != nil {
+			return c, fmt.Errorf("ANVIS_PROXY_USER: %w", err)
+		}
+		c.proxySocket, c.proxyUID = v, uid
+		if os.Getenv("ANVIS_TRUSTED_PROXIES") == "" {
+			c.proxies = []netip.Prefix{}
+		}
+	}
 	for _, ns := range strings.FieldsFunc(os.Getenv("ANVIS_DNS_NS"), func(r rune) bool { return r == ',' || r == ' ' }) {
 		ns = strings.TrimSuffix(strings.ToLower(ns), ".")
 		if !validHost(ns) {
@@ -153,6 +173,18 @@ func loadConfig() (config, error) {
 		return c, fmt.Errorf("ANVIS_LISTEN=%s is not a loopback address (set ANVIS_ALLOW_PUBLIC_LISTEN=1 to allow)", c.listen)
 	}
 	return c, nil
+}
+
+// lookupUID: a user's id, from its name or as a number.
+func lookupUID(name string) (int, error) {
+	if n, err := strconv.Atoi(name); err == nil && n >= 0 {
+		return n, nil
+	}
+	u, err := user.Lookup(name)
+	if err != nil {
+		return 0, err
+	}
+	return strconv.Atoi(u.Uid)
 }
 
 func env(key, def string) string {
@@ -532,7 +564,26 @@ func main() {
 		go run(ctx)
 	}
 
-	errc := make(chan error, 1)
+	errc := make(chan error, 2)
+	if cfg.proxySocket != "" {
+		_ = os.Remove(cfg.proxySocket)
+		l, err := net.Listen("unix", cfg.proxySocket)
+		if err != nil {
+			log.Error("proxy socket", "err", err)
+			os.Exit(1)
+		}
+		// anyone may connect: the kernel says who the peer is, and only the proxy's user
+		// is believed about the caller's address
+		if err := os.Chmod(cfg.proxySocket, 0o666); err != nil {
+			log.Error("proxy socket", "err", err)
+			os.Exit(1)
+		}
+		srv.ConnContext = ispmgr.ProxyConnContext(cfg.proxyUID)
+		go func() {
+			log.Info("anvisd proxy socket", "path", cfg.proxySocket, "proxy_uid", cfg.proxyUID)
+			errc <- srv.Serve(l)
+		}()
+	}
 	go func() {
 		log.Info("anvisd listening", "addr", cfg.listen, "version", version)
 		errc <- srv.ListenAndServe()
