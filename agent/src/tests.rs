@@ -377,6 +377,7 @@ fn setup() -> T {
         lve: crate::lve::LveConfig {
             lvectl: p("sbin/lvectl"),
             cagefsctl: p("sbin/cagefsctl"),
+            cagefs_root: p("cagefs"),
         },
         ftp: crate::ftp::FtpConfig {
             passwd: p("proftpd.passwd"),
@@ -3798,9 +3799,25 @@ fn lve_apply_sets_cagefs_and_plan_limits_only_where_cloudlinux_is() {
         t.count(&format!("{} set-user", sbin.join("lvectl").display())),
         1
     );
-    // an account being deleted goes back to the defaults
+    // an account being deleted goes back to the defaults, and CageFS keeps nothing of it
+    let cage = t.dir.path().join("cagefs");
+    for d in ["01", "47"] {
+        std::fs::create_dir_all(cage.join(d)).unwrap();
+    }
+    std::fs::write(cage.join("47/uxs1.lock"), "").unwrap();
+    std::fs::create_dir_all(cage.join("47/uxs1/etc")).unwrap();
+    std::fs::write(cage.join("47/uxs10.lock"), "").unwrap();
+    let outside = t.dir.path().join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("keep"), "").unwrap();
+    std::os::unix::fs::symlink(&outside, cage.join("01/uxs1")).unwrap();
     t.call("lve.apply", json!({"name": "uxs1", "remove": true}))
         .unwrap();
+    assert!(!cage.join("47/uxs1.lock").exists());
+    assert!(!cage.join("47/uxs1").exists());
+    assert!(cage.join("01/uxs1").symlink_metadata().is_err());
+    assert!(outside.join("keep").exists(), "a link is never followed");
+    assert!(cage.join("47/uxs10.lock").exists(), "only that account's");
     assert_eq!(
         t.count(&format!(
             "{} delete-user uxs1",

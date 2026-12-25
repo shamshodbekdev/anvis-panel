@@ -14,6 +14,9 @@ use std::path::Path;
 pub struct LveConfig {
     pub lvectl: String,
     pub cagefsctl: String,
+    /// CageFS's per-account state: `<root>/<NN>/<name>` and `<name>.lock`, which
+    /// `cagefsctl --disable` leaves behind.
+    pub cagefs_root: String,
 }
 
 impl Default for LveConfig {
@@ -21,6 +24,7 @@ impl Default for LveConfig {
         LveConfig {
             lvectl: "/usr/sbin/lvectl".into(),
             cagefsctl: "/usr/sbin/cagefsctl".into(),
+            cagefs_root: "/var/cagefs".into(),
         }
     }
 }
@@ -61,6 +65,7 @@ impl<S: Sys> Ops<S> {
                     .sys
                     .run(&[&self.cfg.lve.cagefsctl, "--disable", &a.name], None);
             }
+            self.cagefs_leftovers(&a.name);
             if lve {
                 let _ = self
                     .sys
@@ -97,5 +102,36 @@ impl<S: Sys> Ops<S> {
             }
         }
         Ok(json!({"lve": lve, "cagefs": cage}))
+    }
+}
+
+impl<S: Sys> Ops<S> {
+    /// Removes what CageFS keeps of a deleted account in every `<root>/<NN>/`: its lock
+    /// file and its directory. A symbolic link is removed as a link, never followed; the
+    /// name was checked by the caller (`must`), so it is one path component.
+    fn cagefs_leftovers(&self, name: &str) {
+        let Ok(shards) = std::fs::read_dir(&self.cfg.lve.cagefs_root) else {
+            return;
+        };
+        for shard in shards.flatten() {
+            let dir = shard.path();
+            if !shard.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                continue;
+            }
+            let lock = dir.join(format!("{name}.lock"));
+            if lock.symlink_metadata().is_ok() {
+                let _ = std::fs::remove_file(&lock);
+            }
+            let own = dir.join(name);
+            match own.symlink_metadata() {
+                Ok(m) if m.is_dir() => {
+                    let _ = std::fs::remove_dir_all(&own);
+                }
+                Ok(_) => {
+                    let _ = std::fs::remove_file(&own);
+                }
+                Err(_) => {}
+            }
+        }
     }
 }
