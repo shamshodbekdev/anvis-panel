@@ -752,6 +752,7 @@ cmd_old_port() {
     [ -f "$STATE/retired" ] || die "old-port off: only after retire (a rollback needs the old address)"
     if [ ! -f "$NGINX_SITE" ]; then ok "the old port is closed already"; return 0; fi
     local url host
+    # shellcheck disable=SC2016 # nginx's own $request_uri, matched literally
     url=$(sed -n 's/.*return 301 \(https:\/\/[^$]*\)\$request_uri;.*/\1/p' "$NGINX_SITE" | head -1)
     host=${url#https://}; host=${host%%[:/]*}
     [ -n "$host" ] || die "old-port off: the old port sends browsers nowhere (switch -public-url): there is no other address"
