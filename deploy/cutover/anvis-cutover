@@ -25,6 +25,9 @@
 #   anvis-cutover runtime                   builds the accounts' image (deploy/runtime) as
 #                                           anvis-runtime:<time>, runs its checks, then tags it
 #                                           anvis-runtime:latest; a failed check changes nothing
+#   anvis-cutover old-port off|on [-force]  after retire: the old panel's port (1500) closed, once
+#                                           programs use AnvisPanel's own (1455, public-site.conf);
+#                                           refused while a program still called it in the last hour
 #   anvis-cutover status
 #
 # What switch changes, and rollback puts back (kept in /var/lib/anvis-cutover, root only):
@@ -42,6 +45,8 @@ set -euo pipefail
 MGR=${ANVIS_CUTOVER_MGR:-/usr/local/mgr5}
 STATE=${ANVIS_CUTOVER_STATE:-/var/lib/anvis-cutover}
 NGINX_SITE=/etc/nginx/conf.d/anvis-panel.conf
+OLD_PORT_LOG=${ANVIS_CUTOVER_OLD_PORT_LOG:-/var/log/nginx/anvis-old-port.log}
+PANEL_PORT=${ANVIS_CUTOVER_PANEL_PORT:-1455}
 LE_INCLUDE=/etc/nginx/vhosts-includes/letsencrypt.conf
 BIN=/usr/sbin
 ETC=/etc/anvis
@@ -303,6 +308,8 @@ server {
 	ssl_protocols TLSv1.2 TLSv1.3;
 	client_max_body_size 512m;
 	proxy_read_timeout 300s;
+	# who still calls the old port (old-port off reads it)
+	access_log $OLD_PORT_LOG;
 	location = /healthz {
 		proxy_pass http://127.0.0.1:1600;
 	}
@@ -720,9 +727,63 @@ cmd_runtime() {
   say "accounts already moved get it when their containers are re-created (anvis.container.leave, then move)"
 }
 
+# old_port_callers LOG: requests other than /healthz in the last hour (nginx's combined format)
+old_port_callers() {
+  [ -s "$1" ] || return 0
+  python3 -I - "$1" <<'PY'
+import datetime, re, sys
+since = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=1)
+for line in open(sys.argv[1], errors="replace"):
+    m = re.match(r'(\S+) \S+ \S+ \[([^\]]+)\] "\S+ (\S+)', line)
+    if not m or m.group(3).split("?")[0] == "/healthz":
+        continue
+    if datetime.datetime.strptime(m.group(2), "%d/%b/%Y:%H:%M:%S %z") >= since:
+        print(m.group(1))
+PY
+}
+
+cmd_old_port() {
+  need_root
+  local what=${1:-} force=""
+  [ "${2:-}" = -force ] && force=1
+  local kept="$STATE/files$NGINX_SITE"
+  case $what in
+  off)
+    [ -f "$STATE/retired" ] || die "old-port off: only after retire (a rollback needs the old address)"
+    if [ ! -f "$NGINX_SITE" ]; then ok "the old port is closed already"; return 0; fi
+    local url host
+    url=$(sed -n 's/.*return 301 \(https:\/\/[^$]*\)\$request_uri;.*/\1/p' "$NGINX_SITE" | head -1)
+    host=${url#https://}; host=${host%%[:/]*}
+    [ -n "$host" ] || die "old-port off: the old port sends browsers nowhere (switch -public-url): there is no other address"
+    curl -fsSk -o /dev/null --max-time 10 --resolve "$host:$PANEL_PORT:127.0.0.1" "https://$host:$PANEL_PORT/healthz" ||
+      die "old-port off: AnvisPanel does not answer on https://$host:$PANEL_PORT (deploy/cutover/public-site.conf)"
+    local callers; callers=$(old_port_callers "$OLD_PORT_LOG" | sort | uniq -c | sort -rn)
+    if [ -n "$callers" ] && [ -z "$force" ]; then
+      say "$callers"
+      die "old-port off: programs above called the old port in the last hour; move them to https://$host:$PANEL_PORT first (or -force)"
+    fi
+    install -d -m 0700 "$(dirname "$kept")"
+    mv "$NGINX_SITE" "$kept"
+    if ! nginx -t >/dev/null 2>&1; then mv "$kept" "$NGINX_SITE"; die "nginx refused the configuration without the old port: nothing changed"; fi
+    systemctl reload nginx
+    ok "the old port is closed; AnvisPanel answers on https://$host:$PANEL_PORT (old-port on: open it again)"
+    ;;
+  on)
+    if [ -f "$NGINX_SITE" ]; then ok "the old port is open already"; return 0; fi
+    [ -f "$kept" ] || die "old-port on: no closed old port to open"
+    mv "$kept" "$NGINX_SITE"
+    if ! nginx -t >/dev/null 2>&1; then mv "$NGINX_SITE" "$kept"; die "nginx refused the old port's site: nothing changed"; fi
+    systemctl reload nginx
+    ok "the old port answers again"
+    ;;
+  *) die "old-port off|on [-force]" ;;
+  esac
+}
+
 cmd_status() {
   if [ -f "$STATE/switched" ]; then say "switched since $(cat "$STATE/switched")"; else say "not switched"; fi
   [ -f "$STATE/retired" ] && say "the old panel retired $(cat "$STATE/retired")"
+  [ -f "$NGINX_SITE" ] || [ ! -f "$STATE/files$NGINX_SITE" ] || say "the old port is closed (old-port on opens it)"
   [ -f "$STATE/finished" ] && say "finished since $(cat "$STATE/finished"): the traffic log is AnvisPanel's own"
   local u; for u in ihttpd anvis-agent anvisd; do printf '%-12s %s\n' "$u" "$(systemctl is-active "$u.service" 2>/dev/null || true)"; done
 }
@@ -738,5 +799,6 @@ case ${1:-} in
   retire) shift; cmd_retire "$@" ;;
   runtime) shift; cmd_runtime "$@" ;;
   status) shift; cmd_status "$@" ;;
-  *) sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  old-port) shift; cmd_old_port "$@" ;;
+  *) sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

@@ -396,6 +396,9 @@ def public(name, scheme="https"):
 
 
 check("  the panel answers on its own name", public("panel.example").startswith("200"), public("panel.example"))
+r = sh("curl", "-s", "-o", "/dev/null", "-w", "%{http_code}", "--max-time", "10", "-k",
+       "--resolve", f"panel.example:1455:{IP}", "https://panel.example:1455/healthz")
+check("  and on its own port", r.stdout == "200", r.stdout + r.stderr)
 check("  and sends http there", public("panel.example", "http") == "301 https://panel.example/healthz",
       public("panel.example", "http"))
 check("  a name without a site never gets the panel", public("shop.example") == "000 "
@@ -463,6 +466,33 @@ check("  a second retire changes nothing", "retired already" in cut("retire").st
 r = cut("install", "/work/rel", "-pubkey", key)
 check("  a later release installs without the previous panel's files", r.returncode == 0
       and "No such file" not in r.stderr + r.stdout, r.stdout + r.stderr)
+
+# the old port closes once programs use the panel's own (1455)
+r = cut("old-port", "off")
+check("old-port off is refused while a program called the old port in the last hour",
+      r.returncode != 0 and "last hour" in r.stderr and os.path.exists("/etc/nginx/conf.d/anvis-panel.conf"), r.stdout + r.stderr)
+r = cut("old-port", "off", "-force")
+check("old-port off -force", r.returncode == 0 and not os.path.exists("/etc/nginx/conf.d/anvis-panel.conf"), r.stdout + r.stderr)
+
+
+def until(cond, tries=75):
+    """cond() polled until true (nginx lets a port go, or takes it, a moment after a reload)"""
+    for _ in range(tries):
+        if cond():
+            return True
+        time.sleep(0.2)
+    return False
+
+
+check("  the old port no longer answers", until(lambda: answer("/healthz").startswith("000")), answer("/healthz"))
+check("  the panel answers on its own port", public("panel.example").startswith("200") and sh(
+    "curl", "-sk", "-o", "/dev/null", "-w", "%{http_code}", "--resolve", f"panel.example:1455:{IP}",
+    "https://panel.example:1455/healthz").stdout == "200")
+check("  status says so", "old port is closed" in cut("status").stdout)
+check("  a second off changes nothing", "closed already" in cut("old-port", "off").stdout)
+r = cut("old-port", "on")
+check("old-port on opens it again", r.returncode == 0 and os.path.exists("/etc/nginx/conf.d/anvis-panel.conf"), r.stdout + r.stderr)
+check("  the old port answers again", until(lambda: answer("/healthz").startswith("200")), answer("/healthz"))
 
 log = open("/var/log/anvisd.service.log").read() if os.path.exists("/var/log/anvisd.service.log") else ""
 errors = [l for l in log.splitlines() if '"level":"ERROR"' in l]

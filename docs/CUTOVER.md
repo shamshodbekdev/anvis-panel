@@ -84,6 +84,15 @@ address as before. Serve the new name with `deploy/cutover/public-site.conf` (it
 first, as the file says). Then run the platform's end-to-end
 suites against it (temporary test accounts, removed afterwards).
 
+AnvisPanel's own port is **1455** (`public-site.conf` listens there too, for programs and
+browsers). Once the switch is final (`retire`), move every program from the old address:port
+(1500) to `https://<new name>:1455`. A name behind a CDN (Cloudflare and the like do not pass
+port 1455) is reached on the server directly: an `/etc/hosts` line on it, and
+`extra_hosts: ["<name>:host-gateway"]` for containers. The old port logs who still calls it
+(`/var/log/nginx/anvis-old-port.log`); `anvis-cutover old-port off` closes it, refused while
+a program called it in the last hour (`-force` closes it anyway) or while AnvisPanel does not
+answer on 1455. `old-port on` opens it again.
+
 `deploy/cutover/sites-check.py compare /root/sites-before.json` after the switch, after
 `mail` and `finish`, and after anything else that touches the sites: it names each site that
 answers otherwise (a dynamic page may change within bounds, see `move-accounts.py`) and exits 1.
