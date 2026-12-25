@@ -105,6 +105,7 @@ Legend: **H** = hosting-service, **M** = mobile panel. `su` = called with `su=<a
 | `session.newkey` | H | `username`, `key`: registers a one-time login key (administrator, or a reseller for its own client; unknown account: `missed`/`users`; key: 32-256 of `A-Za-z0-9_-`) ✅ |
 | `auth` | browser | `username`, `key`: see *One-time sign-in* below ✅ |
 | `su` | M | `elid=<account>`: returns a session of that account as `auth` (`{"$id": <id>, "$": <id>}`); administrator or the account's reseller, never a suspended account ✅ |
+| `whoami` | tests | the account the call acts as (after `su=`) and its level: `user`, `level` (16 account, 24 reseller, 30 administrator) ✅ |
 | `logon` | M | `auth=<session id>`: the mobile panel closes the `su` session with it; AnvisPanel ends that session ✅ |
 | `GET /mancgi/dbadmin` | M | `auth=<su session>`, `elid=<db>->MySQL`: an HTML page whose `<input>`s `pma_username`, `pma_password`, `server` sign in to phpMyAdmin (cookie auth). See *phpMyAdmin sign-in* below ✅ |
 

@@ -231,9 +231,18 @@ func principalOf(a store.Account) ispmgr.Principal {
 	return ispmgr.Principal{Name: a.Name, Level: a.Level, Owner: a.Owner}
 }
 
-// Register adds func=auth (no credentials needed: it checks its own) and func=logout.
+// Register adds func=auth (no credentials needed: it checks its own), func=logout and
+// func=whoami.
 func (a *Auth) Register(srv *ispmgr.Server) {
 	srv.HandlePublic("auth", a.SignIn)
 	srv.Handle("logout", a.SignOut)
+	srv.Handle("whoami", whoami)
 	a.registerTwoFactor(srv)
+}
+
+// whoami names the account a call acts as (after su=) and its level, as func=auth does.
+func whoami(_ context.Context, c *ispmgr.Call) (*ispmgr.Doc, error) {
+	return ispmgr.Form("whoami",
+		ispmgr.Field{Key: "user", Val: ispmgr.S(c.Acting.Name)},
+		ispmgr.Field{Key: "level", Val: ispmgr.S(strconv.Itoa(c.Acting.Level))}), nil
 }

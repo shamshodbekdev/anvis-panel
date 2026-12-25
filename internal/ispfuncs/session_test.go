@@ -30,10 +30,19 @@ func TestSessionSignInAndOut(t *testing.T) {
 	if l := withSession(id, "webdomain", nil); l.Error != nil || len(l.Elem) != 3 {
 		t.Fatalf("session call: %s %d", errOf(l), len(l.Elem))
 	}
+	if w := withSession(id, "whoami", nil); formValue(w, "user") != "uxs1" || formValue(w, "level") != "16" {
+		t.Errorf("whoami: %v", w.raw)
+	}
 	// staff, who may act for an account
 	_, sid := signIn("billing", staffPW)
 	if l := withSession(sid, "webdomain", url.Values{"su": {"uxs1"}}); l.Error != nil || len(l.Elem) != 3 {
 		t.Fatalf("staff su: %s", errOf(l))
+	}
+	if w := withSession(sid, "whoami", url.Values{"su": {"uxs1"}}); formValue(w, "user") != "uxs1" {
+		t.Errorf("whoami after su: %v", w.raw)
+	}
+	if w := withSession(sid, "whoami", nil); formValue(w, "user") != "billing" || formValue(w, "level") != "30" {
+		t.Errorf("staff whoami: %v", w.raw)
 	}
 	// the same answer for a wrong password, an unknown user, a suspended account
 	for _, c := range [][2]string{{"uxs1", "wrong"}, {"nobody", "x"}, {"uxs2", "uxs2 pw"}, {"uxs1", ""}} {
