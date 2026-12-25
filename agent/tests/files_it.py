@@ -164,6 +164,7 @@ os.chown(f"{H1}/evil.tar.gz", u1.pw_uid, u1.pw_gid)
 r = call("file.extract", account="u1", path="/evil.tar.gz", to="/evil-tar")
 check("tar with '..': nothing outside the target", not os.path.exists(f"{H2}/tar-pwned.txt")
       and not os.path.exists("/var/www/u2/tar-pwned.txt"), r)
+check("  the account is told the archive is at fault, not the server", code(r) == "invalid", r)
 
 # an archive the account cannot read is not unpacked by root on its behalf
 r = call("file.extract", account="u1", path="/u2file", to="/x")

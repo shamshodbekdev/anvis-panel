@@ -470,7 +470,18 @@ fn extract(home: &Path, path: &str, to: &str) -> Result<Value, OpError> {
             "path: a .zip, .tar, .tar.gz, .tar.bz2 or .tar.xz archive",
         ));
     };
-    tool(home, &argv)?;
+    // the tool refusing members is about the archive the account gave, not the server:
+    // the account is told so (and the panel does not log it as its own failure)
+    tool(home, &argv).map_err(|e| {
+        if e.message.contains(" exited with ") {
+            invalid(
+                "path: some members were not unpacked (names or links leading out of the folder, \
+                 files that already exist, or a damaged archive)",
+            )
+        } else {
+            e
+        }
+    })?;
     Ok(json!({}))
 }
 
