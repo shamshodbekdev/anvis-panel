@@ -295,6 +295,8 @@ nginx_site() { # IP CERT KEY [PUBLIC_URL]
   fi
   cat <<EOF
 # AnvisPanel on the previous panel's address (anvis-cutover switch; removed by rollback)
+# the path without its query: programs send sessions (auth=) and one-time keys (key=) there
+log_format anvis_old_port '\$remote_addr - - [\$time_local] "\$request_method \$uri \$server_protocol" \$status \$body_bytes_sent "\$http_user_agent"';
 map "\$request_method:\$arg_out\$arg_authinfo\$arg_auth" \$anvis_browser {
 	default 0;
 	"GET:" 1;
@@ -311,7 +313,7 @@ server {
 	client_max_body_size 512m;
 	proxy_read_timeout 300s;
 	# who still calls the old port (old-port off reads it)
-	access_log $OLD_PORT_LOG;
+	access_log $OLD_PORT_LOG anvis_old_port;
 	location = /healthz {
 		proxy_pass http://127.0.0.1:1600;
 	}

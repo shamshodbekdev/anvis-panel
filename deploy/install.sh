@@ -297,6 +297,8 @@ panel() {
   fi
   cat > /etc/nginx/conf.d/anvis-panel.conf <<EOF
 # AnvisPanel on port $PANEL_PORT (install.sh)
+# the path without its query: programs send sessions (auth=) and one-time keys (key=) there
+log_format anvis_panel '\$remote_addr - - [\$time_local] "\$request_method \$uri \$server_protocol" \$status \$body_bytes_sent "\$http_user_agent"';
 server {
 	listen $PANEL_PORT ssl;
 	server_name _;
@@ -306,6 +308,7 @@ server {
 	# forward secrecy and AEAD only (nginx's default list keeps CBC with SHA-1)
 	ssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305;
 	ssl_session_tickets off;
+	access_log /var/log/nginx/anvis-panel.access.log anvis_panel;
 	client_max_body_size 512m;
 	proxy_read_timeout 300s;
 	location / {

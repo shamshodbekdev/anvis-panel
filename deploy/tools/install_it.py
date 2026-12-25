@@ -75,6 +75,10 @@ pw = re.search(r"^password (\S+)$", open("/root/anvis-admin-password").read(), r
 auth = json.loads(get("/ispmgr", {"func": "auth", "username": "admin", "password": pw, "out": "json"}))
 key = auth.get("doc", {}).get("auth", {}).get("$id") or auth.get("doc", {}).get("auth", {}).get("$")
 check("the administrator signs in", bool(key), auth)
+urllib.request.urlopen(urllib.request.Request(f"https://127.0.0.1:1455/ispmgr?func=whoami&out=json&auth={key}"),
+                       context=ctx, timeout=10).read()
+log_ = open("/var/log/nginx/anvis-panel.access.log").read()
+check("  the panel's log keeps paths, never their query (the session)", "/ispmgr" in log_ and key not in log_, log_[-400:])
 r = json.loads(get("/ispmgr", {"func": "user.edit", "sok": "ok", "name": "itacc", "passwd": "It-acc-pw-1", "confirm": "It-acc-pw-1",
                                "auth": key, "out": "json"}))
 check("an account made through the agent", "error" not in r.get("doc", {}) and sh("id", "itacc").returncode == 0, r)

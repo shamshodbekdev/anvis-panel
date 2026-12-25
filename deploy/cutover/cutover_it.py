@@ -420,6 +420,9 @@ check("  and one using a session (auth=)", answer("/mancgi/dbadmin?auth=s1&elid=
       answer("/mancgi/dbadmin?auth=s1&elid=x"))
 check("  and one posting", answer("/ispmgr", "--data", "func=whoami&out=json")[:3] not in ("301", "000"),
       answer("/ispmgr", "--data", "func=whoami&out=json"))
+log_ = open("/var/log/nginx/anvis-old-port.log").read()
+check("  its log keeps paths, never their query (sessions, one-time keys)",
+      "/ispmgr" in log_ and "key=k1" not in log_ and "auth=s1" not in log_, log_[-600:])
 r = cut("retire")
 check("retire before finish is refused", r.returncode != 0 and "finish first" in r.stderr, r.stderr)
 check("finish again", cut("finish").returncode == 0)
