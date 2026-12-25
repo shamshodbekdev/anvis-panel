@@ -57,6 +57,20 @@ check("the panel answers on port 1455 through nginx", "ok" in get("/healthz").lo
 cert = sh("sh", "-c", "openssl s_client -connect 127.0.0.1:1455 </dev/null 2>/dev/null | openssl x509 -noout -ext subjectAltName -enddate")
 check("  its certificate names the host, self-signed for a week (so the panel orders a real one)",
       f"DNS:{HOST}" in cert.stdout, cert.stdout + cert.stderr)
+
+
+def cipher(name):
+    """the cipher the panel agrees to when offered only <name> (empty: refused); @SECLEVEL=0
+    so that the client's own policy is not what refuses"""
+    r = sh("sh", "-c", f"openssl s_client -connect 127.0.0.1:1455 -tls1_2 -cipher '{name}:@SECLEVEL=0' </dev/null 2>/dev/null")
+    m = re.search(r"Cipher is (\S+)", r.stdout)
+    return "" if not m or m.group(1) == "(NONE)" else m.group(1)
+
+
+check("  TLS 1.2 with forward secrecy and AEAD", cipher("ECDHE-RSA-AES128-GCM-SHA256") == "ECDHE-RSA-AES128-GCM-SHA256",
+      cipher("ECDHE-RSA-AES128-GCM-SHA256"))
+check("  never CBC with SHA-1", cipher("ECDHE-RSA-AES128-SHA") == "" and cipher("AES128-SHA") == "",
+      cipher("ECDHE-RSA-AES128-SHA") + cipher("AES128-SHA"))
 pw = re.search(r"^password (\S+)$", open("/root/anvis-admin-password").read(), re.M).group(1)
 auth = json.loads(get("/ispmgr", {"func": "auth", "username": "admin", "password": pw, "out": "json"}))
 key = auth.get("doc", {}).get("auth", {}).get("$id") or auth.get("doc", {}).get("auth", {}).get("$")

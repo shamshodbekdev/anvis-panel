@@ -303,6 +303,9 @@ server {
 	ssl_certificate $ETC/tls/panel.crt;
 	ssl_certificate_key $ETC/tls/panel.key;
 	ssl_protocols TLSv1.2 TLSv1.3;
+	# forward secrecy and AEAD only (nginx's default list keeps CBC with SHA-1)
+	ssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305;
+	ssl_session_tickets off;
 	client_max_body_size 512m;
 	proxy_read_timeout 300s;
 	location / {
