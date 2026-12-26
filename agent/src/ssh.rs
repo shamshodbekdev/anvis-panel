@@ -35,6 +35,10 @@ pub struct Hello {
     pub command: Option<String>,
     #[serde(default)]
     pub term: Option<String>,
+    /// A cron job (cron-shell), not an SSH session: its own count of sessions, and a job
+    /// that ran is not logged (one a minute would bury the sign-ins).
+    #[serde(default)]
+    pub cron: bool,
 }
 
 /// The request line, checked: a command of at most 64 KiB without NUL, a plain TERM.
@@ -101,23 +105,32 @@ fn is_sftp(c: &str) -> bool {
         || (c.starts_with('/') && c.ends_with("/sftp-server"))
 }
 
-fn sessions() -> &'static Mutex<HashMap<u32, usize>> {
-    static S: OnceLock<Mutex<HashMap<u32, usize>>> = OnceLock::new();
+fn sessions() -> &'static Mutex<HashMap<(u32, bool), usize>> {
+    static S: OnceLock<Mutex<HashMap<(u32, bool), usize>>> = OnceLock::new();
     S.get_or_init(Default::default)
 }
 
-/// Counts a session of `uid` while it lives; refused past MAX_SESSIONS.
-pub struct Slot(u32);
+/// Cron jobs of one account running at once through the gate.
+pub const MAX_CRON_JOBS: usize = 20;
+
+/// Counts a session of `uid` while it lives; refused past MAX_SESSIONS (SSH) or
+/// MAX_CRON_JOBS (cron), each counted on its own.
+pub struct Slot((u32, bool));
 
 impl Slot {
+    #[cfg(test)]
     pub fn take(uid: u32) -> Option<Slot> {
+        Self::take_kind(uid, false)
+    }
+
+    pub fn take_kind(uid: u32, cron: bool) -> Option<Slot> {
         let mut m = sessions().lock().unwrap_or_else(|e| e.into_inner());
-        let n = m.entry(uid).or_insert(0);
-        if *n >= MAX_SESSIONS {
+        let n = m.entry((uid, cron)).or_insert(0);
+        if *n >= if cron { MAX_CRON_JOBS } else { MAX_SESSIONS } {
             return None;
         }
         *n += 1;
-        Some(Slot(uid))
+        Some(Slot((uid, cron)))
     }
 }
 
@@ -293,12 +306,13 @@ impl<S: Sys + Send + Sync + 'static> Server<S> {
                 );
             }
         }
-        let Some(_slot) = Slot::take(uid) else {
-            return refuse(
-                &mut conn,
-                &format!("at most {MAX_SESSIONS} sessions at once"),
-                &name,
-            );
+        let Some(_slot) = Slot::take_kind(uid, hello.cron) else {
+            let max = if hello.cron {
+                MAX_CRON_JOBS
+            } else {
+                MAX_SESSIONS
+            };
+            return refuse(&mut conn, &format!("at most {max} at once"), &name);
         };
         let [stdin, stdout, stderr]: [OwnedFd; 3] = match fds.try_into() {
             Ok(a) => a,
@@ -359,7 +373,9 @@ impl<S: Sys + Send + Sync + 'static> Server<S> {
             Ok(st) => st.code().unwrap_or_else(|| 128 + st.signal().unwrap_or(0)),
             Err(e) => return refuse(&mut conn, &format!("docker: {e}"), &name),
         };
-        audit(&name, true, if tty { "shell" } else { "command" });
+        if !hello.cron {
+            audit(&name, true, if tty { "shell" } else { "command" });
+        }
         reply(&mut conn, serde_json::json!({"exit": code}));
         // the window-size reader holds a copy of the connection: end it for both
         let _ = conn.shutdown(std::net::Shutdown::Both);
@@ -386,6 +402,26 @@ pub fn enter(socket: &str) -> ! {
         "command": std::env::var("SSH_ORIGINAL_COMMAND").ok().filter(|c| !c.is_empty()),
         "term": std::env::var("TERM").ok().filter(|t| !t.is_empty()),
     });
+    session(socket, hello)
+}
+
+/// cron-shell: cronie runs every job of an account in its container as `SHELL -c COMMAND`
+/// (the agent's crontab names this as SHELL); the job runs there through the gate.
+pub fn cron_shell(socket: &str, args: &[String]) -> ! {
+    let cmd = match args {
+        [c, cmd] if c == "-c" => cmd.clone(),
+        _ => {
+            eprintln!("usage: cron-shell -c COMMAND");
+            std::process::exit(2)
+        }
+    };
+    session(
+        socket,
+        serde_json::json!({"tty": false, "command": cmd, "cron": true}),
+    )
+}
+
+fn session(socket: &str, hello: serde_json::Value) -> ! {
     let fail = |msg: &str| -> ! {
         eprintln!("anvis: {msg}");
         std::process::exit(1)

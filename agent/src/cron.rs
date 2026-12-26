@@ -19,12 +19,16 @@ use std::path::PathBuf;
 pub struct CronConfig {
     /// cronie's per-user crontab directory.
     pub spool: String,
+    /// The SHELL of an account in its container: a link to the agent, which runs each job
+    /// there through the SSH gate (ssh::cron_shell).
+    pub shell: String,
 }
 
 impl Default for CronConfig {
     fn default() -> Self {
         CronConfig {
             spool: "/var/spool/cron".into(),
+            shell: "/usr/libexec/anvis/cron-shell".into(),
         }
     }
 }
@@ -59,6 +63,9 @@ pub struct SetArgs {
     /// The account is suspended: no job runs, every one is kept commented out.
     #[serde(default)]
     pub suspended: bool,
+    /// The account lives in its container: every job runs there (SHELL is the cron shell).
+    #[serde(default)]
+    pub container: bool,
 }
 
 #[derive(Deserialize)]
@@ -141,12 +148,17 @@ fn one_line(s: &str) -> bool {
 }
 
 /// The crontab text for these jobs.
-pub fn render(jobs: &[Job], suspended: bool) -> Result<String, OpError> {
+/// The crontab; with `shell`, every job runs through it (an account in its container). A job
+/// line always starts with its schedule, so no job can set SHELL again.
+pub fn render(jobs: &[Job], suspended: bool, shell: Option<&str>) -> Result<String, OpError> {
     if jobs.len() > MAX_JOBS {
         return Err(invalid(format!("more than {MAX_JOBS} cron jobs")));
     }
     let mut out =
         String::from("# Written by AnvisPanel: changes made here are replaced.\nMAILTO=\"\"\n");
+    if let Some(sh) = shell {
+        out += &format!("SHELL={sh}\n");
+    }
     for (i, j) in jobs.iter().enumerate() {
         let when = schedule(&j.schedule)
             .ok_or_else(|| invalid(format!("job {}: invalid schedule {:?}", i + 1, j.schedule)))?;
@@ -180,7 +192,8 @@ impl<S: Sys> Ops<S> {
 
     pub(crate) fn cron_set(&self, a: SetArgs) -> OpResult {
         let u = self.must(&a.account)?;
-        let text = render(&a.jobs, a.suspended)?;
+        let shell = a.container.then_some(self.cfg.cron.shell.as_str());
+        let text = render(&a.jobs, a.suspended, shell)?;
         let dir = PathBuf::from(&self.cfg.cron.spool);
         match std::fs::symlink_metadata(&dir) {
             Ok(m) if m.is_dir() => {}
@@ -224,4 +237,26 @@ impl<S: Sys> Ops<S> {
         }
         Ok(json!({}))
     }
+}
+
+/// Makes `path` a link to the running agent (root's directory, 0755), so that cronie can run
+/// it as a moved account's SHELL.
+pub fn ensure_shell_link(path: &str) -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| format!("cron shell: {e}"))?;
+    let p = std::path::Path::new(path);
+    if std::fs::read_link(p).ok().as_deref() == Some(exe.as_path()) {
+        return Ok(());
+    }
+    if let Some(dir) = p.parent() {
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o755)
+            .create(dir)
+            .map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    let tmp = p.with_extension("anvis-tmp");
+    let _ = std::fs::remove_file(&tmp);
+    std::os::unix::fs::symlink(&exe, &tmp)
+        .and_then(|_| std::fs::rename(&tmp, p))
+        .map_err(|e| format!("{path}: {e}"))
 }

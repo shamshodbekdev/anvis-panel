@@ -15,7 +15,7 @@ import (
 
 // CronAgent writes an account's crontab on the node.
 type CronAgent interface {
-	SetCron(ctx context.Context, account string, jobs []agent.CronJob, suspended bool) error
+	SetCron(ctx context.Context, account string, jobs []agent.CronJob, suspended, inContainer bool) error
 	RemoveCron(ctx context.Context, account string) error
 }
 
@@ -71,13 +71,18 @@ func (f *Funcs) cronJobOf(ctx context.Context, c *ispmgr.Call, elid string) (sto
 	return j, acc, nil
 }
 
-// writeCron writes the account's crontab as jobs would make it.
-func writeCron(ctx context.Context, ca CronAgent, acc store.Account, jobs []store.CronJob) error {
+// writeCron writes the account's crontab as jobs would make it: in its container, if it
+// lives in one.
+func (f *Funcs) writeCron(ctx context.Context, ca CronAgent, acc store.Account, jobs []store.CronJob) error {
+	in, err := f.Store.InContainer(ctx, acc.Name)
+	if err != nil {
+		return err
+	}
 	out := make([]agent.CronJob, 0, len(jobs))
 	for _, j := range jobs {
 		out = append(out, agent.CronJob{Schedule: j.Schedule, Command: j.Command, Description: j.Description, Active: j.Active})
 	}
-	return ca.SetCron(ctx, acc.Name, out, !acc.Active)
+	return ca.SetCron(ctx, acc.Name, out, !acc.Active, in)
 }
 
 // changeCron writes the crontab with one job added, replaced (same id) or removed
@@ -104,7 +109,7 @@ func (f *Funcs) changeCron(ctx context.Context, acc store.Account, j store.CronJ
 	if j.ID == 0 {
 		next = append(next, j)
 	}
-	if err := writeCron(ctx, ca, acc, next); err != nil {
+	if err := f.writeCron(ctx, ca, acc, next); err != nil {
 		return j, err
 	}
 	switch {
@@ -118,7 +123,7 @@ func (f *Funcs) changeCron(ctx context.Context, acc store.Account, j store.CronJ
 	if err != nil {
 		// the store refused: put the node back to what it shows
 		if back, e := f.Store.CronJobs(ctx, acc.Name); e == nil {
-			_ = writeCron(ctx, ca, acc, back)
+			_ = f.writeCron(ctx, ca, acc, back)
 		}
 	}
 	return j, err
@@ -282,7 +287,7 @@ func (f *Funcs) setAccountCron(ctx context.Context, acc store.Account) error {
 	if err != nil {
 		return err
 	}
-	return writeCron(ctx, ca, acc, jobs)
+	return f.writeCron(ctx, ca, acc, jobs)
 }
 
 // removeAccountCron removes an account's crontab (before the account goes).

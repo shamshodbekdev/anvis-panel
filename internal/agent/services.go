@@ -164,12 +164,13 @@ type CronJob struct {
 }
 
 // SetCron writes the account's whole crontab; a suspended account's jobs are kept
-// commented out.
-func (c *Client) SetCron(ctx context.Context, account string, jobs []CronJob, suspended bool) error {
+// commented out. An account in its container (inContainer) has every job run there.
+func (c *Client) SetCron(ctx context.Context, account string, jobs []CronJob, suspended, inContainer bool) error {
 	if jobs == nil {
 		jobs = []CronJob{}
 	}
-	return c.Call(ctx, "cron.set", map[string]any{"account": account, "jobs": jobs, "suspended": suspended}, nil)
+	return c.Call(ctx, "cron.set", map[string]any{"account": account, "jobs": jobs, "suspended": suspended,
+		"container": inContainer}, nil)
 }
 
 // RemoveCron removes the account's crontab.

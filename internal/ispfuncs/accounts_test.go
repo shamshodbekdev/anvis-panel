@@ -194,11 +194,12 @@ func (f *fakeAgent) MailDKIM(_ context.Context, domain string, bits int) (agent.
 }
 
 type fakeCrontab struct {
-	jobs      []agent.CronJob
-	suspended bool
+	jobs        []agent.CronJob
+	suspended   bool
+	inContainer bool
 }
 
-func (f *fakeAgent) SetCron(_ context.Context, account string, jobs []agent.CronJob, suspended bool) error {
+func (f *fakeAgent) SetCron(_ context.Context, account string, jobs []agent.CronJob, suspended, inContainer bool) error {
 	if err := f.note("cron.set", account); err != nil {
 		return err
 	}
@@ -212,7 +213,7 @@ func (f *fakeAgent) SetCron(_ context.Context, account string, jobs []agent.Cron
 			return &agent.Error{Op: "cron.set", Code: "invalid", Message: "invalid job"}
 		}
 	}
-	f.crontabs[account] = fakeCrontab{jobs: jobs, suspended: suspended}
+	f.crontabs[account] = fakeCrontab{jobs: jobs, suspended: suspended, inContainer: inContainer}
 	return nil
 }
 

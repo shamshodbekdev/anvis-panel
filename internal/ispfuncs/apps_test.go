@@ -257,6 +257,10 @@ func TestRedisAndTheMoveIntoAContainer(t *testing.T) {
 		a.Limits["limit_cl_cpu"], a.Limits["limit_cl_pmem"], a.Limits["limit_cl_nproc"], a.Limits["limit_shell"] = "150", "768", "60", "on"
 		return nil
 	})
+	if d := as("scheduler.edit", url.Values{"sok": {"ok"}, "command": {"php a.php"}, "schedule_type": {"type_expert"},
+		"active": {"on"}, "input_min": {"5"}, "input_hour": {"*"}, "input_dmonth": {"*"}, "input_month": {"*"}, "input_dweek": {"*"}}); d.Error != nil {
+		t.Fatalf("%+v", d.Error)
+	}
 	e.agent.failNext = "container.ensure:failed"
 	if d := e.call(t, admin(), "anvis.container.move", url.Values{"elid": {"uxs1"}}); d.Error == nil {
 		t.Fatal("a failed move reported done")
@@ -277,6 +281,17 @@ func TestRedisAndTheMoveIntoAContainer(t *testing.T) {
 	// in its container CageFS is off (sshd would run the SSH gate inside the cage)
 	if l := e.agent.users["uxs1"].lve; l.CageFS || l.Speed != 150 {
 		t.Fatalf("LVE in the container: %+v", l)
+	}
+	// and its cron jobs run there
+	if ct := e.agent.crontabs["uxs1"]; !ct.inContainer || len(ct.jobs) != 1 {
+		t.Fatalf("crontab after the move: %+v", ct)
+	}
+	if d := as("scheduler.edit", url.Values{"sok": {"ok"}, "command": {"php b.php"}, "schedule_type": {"type_expert"},
+		"active": {"on"}, "input_min": {"5"}, "input_hour": {"*"}, "input_dmonth": {"*"}, "input_month": {"*"}, "input_dweek": {"*"}}); d.Error != nil {
+		t.Fatalf("%+v", d.Error)
+	}
+	if ct := e.agent.crontabs["uxs1"]; !ct.inContainer || len(ct.jobs) != 2 {
+		t.Fatalf("a new job of a moved account: %+v", ct)
 	}
 	_, _ = e.st.UpdateAccount(ctx, "uxs1", func(a *store.Account) error { a.Limits["limit_cl_cagefs"] = "on"; return nil })
 	if d := e.call(t, admin(), "user.edit", url.Values{"sok": {"ok"}, "elid": {"uxs1"}, "limit_cl_cpu": {"150"}, "limit_cl_pmem": {"700"}}); d.Error != nil {
@@ -340,6 +355,9 @@ func TestRedisAndTheMoveIntoAContainer(t *testing.T) {
 	}
 	if !e.agent.users["uxs1"].lve.CageFS {
 		t.Fatal("back on the node without its plan's CageFS")
+	}
+	if ct := e.agent.crontabs["uxs1"]; ct.inContainer || len(ct.jobs) != 2 {
+		t.Fatalf("crontab back on the node: %+v", ct)
 	}
 	if n, _ := e.st.CountApps(ctx, "uxs1"); n == 0 {
 		t.Fatal("the apps were lost")

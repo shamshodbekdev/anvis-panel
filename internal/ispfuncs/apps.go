@@ -63,8 +63,12 @@ func (f *Funcs) syncContainer(ctx context.Context, acc store.Account) (string, e
 	if err != nil {
 		return action, err
 	}
+	// its cron jobs run in the container too (cronie on the node hands them to the gate)
+	if err := f.setAccountCron(ctx, acc); err != nil {
+		return action, err
+	}
 	// the container is the account's cage: CageFS would only hide the SSH gate from its
-	// sign-ins (sshd runs ForceCommand inside the cage)
+	// sign-ins and cron jobs (both run their shell inside the cage)
 	if err := f.Agent.ApplyLVE(ctx, acc.Name, lveFor(acc.Limits, true), false); err != nil {
 		return action, err
 	}
@@ -701,8 +705,10 @@ func (f *Funcs) containerLeave(ctx context.Context, c *ispmgr.Call) (*ispmgr.Doc
 					err = ca.RemoveContainer(ctx, acc.Name)
 				}
 				if err == nil {
-					// back on the node: CageFS as its plan has it
-					err = f.Agent.ApplyLVE(ctx, acc.Name, lveFor(acc.Limits, false), false)
+					// back on the node: its cron jobs run there, CageFS as its plan has it
+					if err = f.setAccountCron(ctx, acc); err == nil {
+						err = f.Agent.ApplyLVE(ctx, acc.Name, lveFor(acc.Limits, false), false)
+					}
 				}
 			}
 		}
@@ -746,6 +752,8 @@ func (f *Funcs) containerMove(ctx context.Context, c *ispmgr.Call) (*ispmgr.Doc,
 			// not marked moved when it did not move; sites back to the node's own PHP
 			_ = f.Store.UnmarkInContainer(ctx, acc.Name)
 			_ = f.reapplySitesAll(ctx, acc)
+			_ = f.setAccountCron(ctx, acc)
+			_ = f.Agent.ApplyLVE(ctx, acc.Name, lveFor(acc.Limits, false), false)
 		}
 		f.audit(ctx, c, "anvis.container.move", acc.Name, map[string]string{"action": action}, err)
 		if err != nil {

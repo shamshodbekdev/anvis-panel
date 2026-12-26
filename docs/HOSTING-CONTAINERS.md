@@ -128,7 +128,11 @@ The host's sshd keeps its own rules for root and everyone else (root key-only). 
 plan has shell access are in the group `anvis-ssh` (`ssh.access`), and
 [`deploy/ssh/anvis-ssh.conf`](../deploy/ssh/anvis-ssh.conf) (installed in `sshd_config.d`) lets
 them sign in with the password set in the panel, or a key, with
-`ForceCommand /usr/sbin/anvis-agent ssh-enter` and no forwarding of any kind. An account in its
+`ForceCommand /usr/sbin/anvis-agent ssh-enter` and no forwarding of any kind. Cron jobs of an account in its container run there the same way: the agent writes
+`SHELL=/usr/libexec/anvis/cron-shell` into its crontab (a link to the agent, made when it starts;
+a job line always begins with its schedule, so a job cannot set SHELL again), and cronie's
+`cron-shell -c COMMAND` hands the job to the gate (its own count, 20 at once, and not logged when
+it ran). An account in its
 container has CageFS off (sshd would run the gate inside the cage, where it is not); leaving the
 container turns it on again as the plan says. A server can send every other non-administrator
 through the same gate with a second `Match User *,!root,!<admins>` block: the gate refuses an

@@ -272,7 +272,7 @@ func TestServiceHelpersSendTheOperationsFields(t *testing.T) {
 	must(c.OpenDBSession(ctx, "u1", "u1_S00000001ABCD", "*00", "u1_a"))
 	swept, err := c.SweepDBSessions(ctx, time.Unix(2, 0))
 	must(err)
-	must(c.SetCron(ctx, "u1", nil, true))
+	must(c.SetCron(ctx, "u1", nil, true, false))
 	must(c.RemoveCron(ctx, "u1"))
 	for op, want := range map[string]string{
 		"mail.domain.set":    "account,catchall,name",
@@ -291,7 +291,7 @@ func TestServiceHelpersSendTheOperationsFields(t *testing.T) {
 		"db.sizes":           "account",
 		"db.session.open":    "account,db,hash,name",
 		"db.session.sweep":   "before",
-		"cron.set":           "account,jobs,suspended",
+		"cron.set":           "account,container,jobs,suspended",
 		"cron.remove":        "account",
 	} {
 		if k := keys(op); k != want {

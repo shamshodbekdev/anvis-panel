@@ -53,6 +53,14 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some("file-helper") {
         std::process::exit(files::helper_main());
     }
+    // cronie runs a moved account's jobs as `cron-shell -c COMMAND` (a link to the agent)
+    let argv: Vec<String> = std::env::args().collect();
+    if argv
+        .first()
+        .is_some_and(|a| a.rsplit('/').next() == Some("cron-shell"))
+    {
+        ssh::cron_shell(ssh::SOCKET, &argv[1..]);
+    }
     if std::env::args().nth(1).as_deref() == Some("ssh-enter") {
         let socket = std::env::args()
             .nth(2)
@@ -118,6 +126,14 @@ fn main() {
     // SAFETY: geteuid has no preconditions.
     if unsafe { libc::geteuid() } != 0 {
         die("anvis-agent must run as root");
+    }
+
+    // the cron shell named in moved accounts' crontabs: a link to this program
+    if let Err(e) = cron::ensure_shell_link(&cfg.cron.shell) {
+        server::log(&format!(
+            r#""event":"warn","detail":{}"#,
+            serde_json::Value::from(e)
+        ));
     }
 
     let _ = std::fs::remove_file(&socket);

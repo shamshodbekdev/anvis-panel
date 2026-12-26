@@ -362,7 +362,10 @@ fn setup() -> T {
             reload_delay_ms: 0,
             ..Default::default()
         },
-        cron: crate::cron::CronConfig { spool: p("cron") },
+        cron: crate::cron::CronConfig {
+            spool: p("cron"),
+            shell: "/usr/libexec/anvis/cron-shell".into(),
+        },
         container: crate::container::ContainerConfig {
             io_device: "/dev/vda".into(),
             image: "anvis-runtime:1".into(),
@@ -2286,6 +2289,49 @@ fn crontab_in_the_previous_panels_layout() {
 }
 
 #[test]
+fn a_moved_accounts_jobs_run_in_its_container() {
+    let t = cron_setup();
+    let jobs = json!([{"schedule": "* * * * *", "command": "SHELL=/bin/bash php x.php"}]);
+    t.call(
+        "cron.set",
+        json!({"account": "u1", "jobs": jobs, "container": true}),
+    )
+    .unwrap();
+    // SHELL is the cron shell, and a job's own text cannot change it: it is after its schedule
+    assert_eq!(
+        read(&t, "cron/u1"),
+        "# Written by AnvisPanel: changes made here are replaced.\nMAILTO=\"\"\n\
+         SHELL=/usr/libexec/anvis/cron-shell\n\
+         * * * * *\tSHELL=/bin/bash php x.php\n"
+    );
+    // back on the node: cronie's own shell
+    t.call("cron.set", json!({"account": "u1", "jobs": jobs}))
+        .unwrap();
+    assert!(!read(&t, "cron/u1").contains("SHELL=/usr"));
+}
+
+#[test]
+fn cron_jobs_through_the_gate_are_counted_apart_from_ssh() {
+    use crate::ssh::{MAX_CRON_JOBS, MAX_SESSIONS, Slot, parse_hello};
+    let h = parse_hello(br#"{"tty":false,"command":"php x.php","cron":true}"#).unwrap();
+    assert!(h.cron && h.command.as_deref() == Some("php x.php"));
+    assert!(!parse_hello(br#"{"command":"ls"}"#).unwrap().cron);
+    let ssh: Vec<_> = (0..MAX_SESSIONS)
+        .map(|_| Slot::take(434343).unwrap())
+        .collect();
+    assert!(Slot::take(434343).is_none());
+    // SSH sessions all taken: cron jobs still run, up to their own number
+    let cron: Vec<_> = (0..MAX_CRON_JOBS)
+        .map(|_| Slot::take_kind(434343, true).unwrap())
+        .collect();
+    assert!(Slot::take_kind(434343, true).is_none());
+    drop(ssh);
+    assert!(Slot::take(434343).is_some());
+    drop(cron);
+    assert!(Slot::take_kind(434343, true).is_some());
+}
+
+#[test]
 fn cron_schedules_cronie_accepts() {
     use crate::cron::schedule;
     for ok in [
@@ -3478,7 +3524,8 @@ fn ssh_access_and_the_gate_request() {
         Hello {
             tty: true,
             command: None,
-            term: Some("xterm-256color".into())
+            term: Some("xterm-256color".into()),
+            cron: false,
         }
     );
     for bad in [

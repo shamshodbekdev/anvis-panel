@@ -198,6 +198,14 @@ check("  known there by its name", len(out) > 3 and out[3] == a, out)
 check("  nothing of the host or the other account", f"{b}" not in r.stdout and "AGENT" not in r.stdout, r.stdout)
 r = ssh(a, "exit 7")
 check("the command's exit status comes back", r.returncode == 7, r.returncode)
+# cron: cronie runs a moved account's jobs as SHELL=/usr/libexec/anvis/cron-shell -c COMMAND
+cron = lambda u, c: subprocess.run(["setpriv", f"--reuid={u.pw_uid}", f"--regid={u.pw_gid}", "--clear-groups",
+                                    "/usr/libexec/anvis/cron-shell", "-c", c], capture_output=True, text=True, timeout=60)
+r = cron(ua, "id -u; hostname; exit 3")
+check("a cron job runs in the account's container", r.returncode == 3 and r.stdout.split() == [str(ua.pw_uid), inspect(f"anvis-{a}")["Config"]["Hostname"]],
+      (r.returncode, r.stdout, r.stderr))
+check("  the cron shell takes only -c COMMAND",
+      subprocess.run(["setpriv", f"--reuid={ua.pw_uid}", "/usr/libexec/anvis/cron-shell", "x"], capture_output=True).returncode == 2)
 r = ssh(a, tty=True, inp="tty; stty size >/dev/null; echo TTY-$((6*7))\nexit 3\n")
 check("an interactive terminal", r.returncode == 3 and "/dev/pts/" in r.stdout and "TTY-42" in r.stdout, (r.returncode, r.stdout[-300:], r.stderr))
 
