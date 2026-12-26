@@ -35,6 +35,17 @@ pub struct ContainerConfig {
     /// The mail gate's directory on the host (agent/src/mailgate.rs), mounted read-only at
     /// /run/anvis-mail where the image's sendmail knocks. Empty: none.
     pub mail_dir: String,
+    /// LXCFS's mount: when <lxcfs>/proc/meminfo is there, /proc's memory, CPU time, uptime and
+    /// load files in the container come from it, so they show the account's limits and not the
+    /// server's. Empty: none.
+    pub lxcfs: String,
+    /// The server's /proc/cpuinfo, from which each container gets one of its own: as many
+    /// processors as its CPU limit, without the hypervisor flag or the virtual model's name.
+    pub host_cpuinfo: String,
+    /// sysfs directories covered by an empty tmpfs in the container (those the server has):
+    /// the machine's firmware identity, its disks and its virtual devices are not the
+    /// account's to read.
+    pub masked: Vec<String>,
 }
 
 impl Default for ContainerConfig {
@@ -49,6 +60,19 @@ impl Default for ContainerConfig {
             tmp_mb: 256,
             state_dir: "/var/lib/anvis/accounts".into(),
             mail_dir: String::new(),
+            lxcfs: "/var/lib/lxcfs".into(),
+            host_cpuinfo: "/proc/cpuinfo".into(),
+            masked: [
+                "/sys/devices/virtual/dmi",
+                "/sys/hypervisor",
+                "/sys/block",
+                "/sys/class/block",
+                "/sys/bus/virtio",
+                "/sys/bus/pci",
+                "/sys/devices/pci0000:00",
+            ]
+            .map(String::from)
+            .to_vec(),
         }
     }
 }
@@ -311,6 +335,7 @@ impl<S: Sys> Ops<S> {
         for f in ["passwd", "group"] {
             fixed.push(format!("--volume={}:/etc/{f}:ro", state.join(f).display()));
         }
+        fixed.extend(self.private_view(&state, &a.limits)?);
         if a.limits.io_kbps > 0 && !c.io_device.is_empty() {
             fixed.push(format!(
                 "--device-read-bps={}:{}kb",
@@ -612,6 +637,119 @@ fn digest(parts: &[&str]) -> String {
         }
     }
     format!("{h:016x}")
+}
+
+impl<S: Sys> Ops<S> {
+    /// What the account sees of the machine: its own processors, memory and uptime, and
+    /// nothing of the server's hardware. The cpuinfo is written in place (the container keeps
+    /// the same file when a new CPU limit is applied without making it again).
+    fn private_view(
+        &self,
+        state: &std::path::Path,
+        limits: &Limits,
+    ) -> Result<Vec<String>, OpError> {
+        let c = &self.cfg.container;
+        let mut v = Vec::new();
+        if let Ok(host) = std::fs::read_to_string(&c.host_cpuinfo) {
+            let n = limits.cpu.div_ceil(100).max(1) as usize;
+            let path = state.join("cpuinfo");
+            write_in_place(&path, clean_cpuinfo(&host, n).as_bytes())?;
+            v.push(format!("--volume={}:/proc/cpuinfo:ro", path.display()));
+            // nproc and OpenMP count the processors they may use from this, not the server's
+            v.push(format!("--env=OMP_NUM_THREADS={n}"));
+        }
+        let lx = std::path::Path::new(&c.lxcfs);
+        if !c.lxcfs.is_empty() && lx.join("proc/meminfo").exists() {
+            for f in ["meminfo", "stat", "uptime", "loadavg", "diskstats", "swaps"] {
+                let p = lx.join("proc").join(f);
+                if p.exists() {
+                    v.push(format!("--volume={}:/proc/{f}:ro", p.display()));
+                }
+            }
+            let online = lx.join("sys/devices/system/cpu/online");
+            if online.exists() {
+                v.push(format!(
+                    "--volume={}:/sys/devices/system/cpu/online:ro",
+                    online.display()
+                ));
+            }
+        }
+        for d in &c.masked {
+            if std::path::Path::new(d).is_dir() {
+                v.push(format!(
+                    "--mount=type=tmpfs,destination={d},tmpfs-size=4096,tmpfs-mode=0555"
+                ));
+            }
+        }
+        Ok(v)
+    }
+}
+
+/// The server's /proc/cpuinfo for a container with `n` processors: the first `n` of them,
+/// numbered as one package, without the hypervisor flag, and the model's name without the
+/// virtual machine's words ("AMD EPYC-Genoa Processor" is "AMD EPYC Processor").
+pub(crate) fn clean_cpuinfo(host: &str, n: usize) -> String {
+    let mut out = String::new();
+    let blocks = host.split("\n\n").filter(|b| b.contains("processor"));
+    for (i, b) in blocks.take(n).enumerate() {
+        for line in b.lines() {
+            let (k, val) = match line.split_once(':') {
+                Some((k, val)) => (k.trim_end(), val.trim()),
+                None => continue,
+            };
+            let val = match k {
+                "processor" | "core id" | "apicid" | "initial apicid" => i.to_string(),
+                "physical id" => "0".into(),
+                "siblings" | "cpu cores" => n.to_string(),
+                "model name" => clean_model(val),
+                "flags" => val
+                    .split_whitespace()
+                    .filter(|f| *f != "hypervisor")
+                    .collect::<Vec<_>>()
+                    .join(" "),
+                _ => val.to_string(),
+            };
+            out.push_str(&format!("{k}\t: {val}\n"));
+        }
+        out.push('\n');
+    }
+    out
+}
+
+fn clean_model(m: &str) -> String {
+    let words: Vec<String> = m
+        .split_whitespace()
+        .filter(|w| !w.starts_with('('))
+        .filter(|w| {
+            !["qemu", "kvm", "virtual", "common", "tcg"].contains(&w.to_ascii_lowercase().as_str())
+        })
+        .map(|w| {
+            // a virtual CPU model's name: "EPYC-Genoa", "Skylake-Server-v2"
+            match w.split_once('-') {
+                Some((head, _)) if head.chars().all(|c| c.is_ascii_alphanumeric()) => head.into(),
+                _ => w.into(),
+            }
+        })
+        .collect();
+    if words.is_empty() {
+        "Processor".into()
+    } else {
+        words.join(" ")
+    }
+}
+
+/// A file the container has mounted: rewritten in the same inode, so it sees the change.
+fn write_in_place(path: &std::path::Path, data: &[u8]) -> Result<(), OpError> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o644)
+        .open(path)
+        .and_then(|mut f| f.write_all(data))
+        .map_err(|e| failed(format!("{}: {e}", path.display())))
 }
 
 /// The agent's own file (root's, 0644), replaced at once.

@@ -367,6 +367,9 @@ fn setup() -> T {
             io_device: "/dev/vda".into(),
             image: "anvis-runtime:1".into(),
             state_dir: p("accounts"),
+            lxcfs: p("lxcfs"),
+            host_cpuinfo: p("cpuinfo"),
+            masked: vec![p("sys/dmi"), p("sys/none")],
             ..Default::default()
         },
         files: crate::files::FileConfig {
@@ -3037,6 +3040,127 @@ fn the_mysql_version_as_the_server_reports_it() {
 }
 
 // ---- the account's container ---------------------------------------------------------
+
+const HOST_CPUINFO: &str = "processor\t: 0\nvendor_id\t: AuthenticAMD\nmodel name\t: AMD EPYC-Genoa Processor\nphysical id\t: 3\nsiblings\t: 8\ncore id\t: 5\ncpu cores\t: 8\nflags\t\t: fpu sse2 hypervisor avx\n\nprocessor\t: 1\nmodel name\t: AMD EPYC-Genoa Processor\nflags\t\t: fpu hypervisor\n\nprocessor\t: 2\nmodel name\t: AMD EPYC-Genoa Processor\nflags\t\t: fpu\n\n";
+
+#[test]
+fn cpuinfo_shows_the_accounts_processors_and_no_virtual_machine() {
+    let c = crate::container::clean_cpuinfo(HOST_CPUINFO, 2);
+    assert_eq!(c.matches("processor\t:").count(), 2, "{c}");
+    assert!(!c.contains("hypervisor") && !c.contains("Genoa"), "{c}");
+    assert!(c.contains("model name\t: AMD EPYC Processor\n"), "{c}");
+    assert!(
+        c.contains("physical id\t: 0\n") && c.contains("siblings\t: 2\n"),
+        "{c}"
+    );
+    assert!(
+        c.contains("cpu cores\t: 2\n") && c.contains("core id\t: 0\n"),
+        "{c}"
+    );
+    assert!(c.contains("flags\t: fpu sse2 avx\n"), "{c}");
+    // more than the server has: all of them
+    assert_eq!(
+        crate::container::clean_cpuinfo(HOST_CPUINFO, 9)
+            .matches("processor\t:")
+            .count(),
+        3
+    );
+    let m =
+        |s: &str| crate::container::clean_cpuinfo(&format!("processor : 0\nmodel name : {s}\n"), 1);
+    assert!(m("Intel Xeon Processor (Cascadelake)").contains(": Intel Xeon Processor\n"));
+    assert!(m("QEMU Virtual CPU version 2.5+").contains(": CPU version 2.5+\n"));
+    assert!(m("Common KVM processor").contains(": processor\n"));
+}
+
+#[test]
+fn the_container_sees_its_own_limits_and_not_the_server() {
+    let t = setup();
+    let p = |s: &str| t.dir.path().join(s);
+    std::fs::write(p("cpuinfo"), HOST_CPUINFO).unwrap();
+    for f in [
+        "proc/meminfo",
+        "proc/uptime",
+        "sys/devices/system/cpu/online",
+    ] {
+        std::fs::create_dir_all(p("lxcfs").join(f).parent().unwrap()).unwrap();
+        std::fs::write(p("lxcfs").join(f), "x").unwrap();
+    }
+    std::fs::create_dir_all(p("sys/dmi")).unwrap();
+    t.call("account.ensure", json!({"name": "u1"})).unwrap();
+    let lim =
+        |cpu: u32| json!({"account": "u1", "limits": {"cpu": cpu, "memory_mb": 512, "nproc": 50}});
+    t.call("container.ensure", lim(150)).unwrap();
+    let run = t
+        .ops
+        .sys
+        .st()
+        .commands
+        .iter()
+        .find(|c| c.contains("docker run"))
+        .unwrap()
+        .clone();
+    let state = p("accounts/u1");
+    let lx = p("lxcfs");
+    for want in [
+        format!(
+            "--volume={}:/proc/cpuinfo:ro",
+            state.join("cpuinfo").display()
+        ),
+        format!(
+            "--volume={}:/proc/meminfo:ro",
+            lx.join("proc/meminfo").display()
+        ),
+        format!(
+            "--volume={}:/proc/uptime:ro",
+            lx.join("proc/uptime").display()
+        ),
+        format!(
+            "--volume={}:/sys/devices/system/cpu/online:ro",
+            lx.join("sys/devices/system/cpu/online").display()
+        ),
+        format!(
+            "--mount=type=tmpfs,destination={},tmpfs-size=4096,tmpfs-mode=0555",
+            p("sys/dmi").display()
+        ),
+    ] {
+        assert!(run.contains(&want), "{want} not in {run}");
+    }
+    // what LXCFS does not offer and what the server does not have are left out
+    assert!(
+        !run.contains("/proc/loadavg") && !run.contains("sys/none"),
+        "{run}"
+    );
+    let info = std::fs::read_to_string(state.join("cpuinfo")).unwrap();
+    assert_eq!(info.matches("processor").count(), 2, "{info}");
+    assert!(run.contains("--env=OMP_NUM_THREADS=2"), "{run}");
+    // a new CPU limit with as many processors is applied in place, in the same file
+    let ino =
+        |f: &std::path::Path| std::os::unix::fs::MetadataExt::ino(&std::fs::metadata(f).unwrap());
+    let before = ino(&state.join("cpuinfo"));
+    assert_eq!(
+        t.call("container.ensure", lim(200)).unwrap()["action"],
+        "updated"
+    );
+    assert_eq!(ino(&state.join("cpuinfo")), before);
+    // fewer processors: a new container that counts them
+    assert_eq!(
+        t.call("container.ensure", lim(100)).unwrap()["action"],
+        "recreated"
+    );
+    let info = std::fs::read_to_string(state.join("cpuinfo")).unwrap();
+    assert_eq!(info.matches("processor").count(), 1, "{info}");
+    let run = t
+        .ops
+        .sys
+        .st()
+        .commands
+        .iter()
+        .rev()
+        .find(|c| c.contains("docker run"))
+        .unwrap()
+        .clone();
+    assert!(run.contains("--env=OMP_NUM_THREADS=1"), "{run}");
+}
 
 #[test]
 fn container_made_updated_and_recreated() {
