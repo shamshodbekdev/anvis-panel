@@ -24,7 +24,8 @@
 #                                           /usr/local/mgr5 is moved aside: no rollback after it
 #   anvis-cutover runtime                   builds the accounts' image (deploy/runtime) as
 #                                           anvis-runtime:<time>, runs its checks, then tags it
-#                                           anvis-runtime:latest; a failed check changes nothing
+#                                           anvis-runtime:latest; a failed check changes nothing;
+#                                           installs LXCFS for the containers' own /proc view
 #   anvis-cutover old-port off|on [-force]  after retire: the old panel's port (1500) closed, once
 #                                           programs use AnvisPanel's own (1455, public-site.conf);
 #                                           refused while a program still called it in the last hour
@@ -734,8 +735,21 @@ cmd_runtime() {
     die "$tag failed its checks ($STATE/runtime-checks.log); anvis-runtime:latest unchanged"
   fi
   docker tag "$tag" anvis-runtime:latest
+  lxcfs_setup
   say "anvis-runtime:latest is $tag ($(grep -c '^PASS' "$STATE/runtime-checks.log") checks passed)"
   say "accounts already moved get it when their containers are re-created (anvis.container.leave, then move)"
+}
+
+# LXCFS: the containers' free, top, uptime and /proc show the account's own limits, not the
+# server's (agent/src/container.rs mounts its files when it runs). EPEL's package.
+lxcfs_setup() {
+  if ! command -v lxcfs >/dev/null; then
+    dnf -q -y install lxcfs >/dev/null 2>&1 || { say "note  lxcfs not installed: containers see the server's memory and CPUs"; return 0; }
+  fi
+  install -d -m 0755 /etc/systemd/system/lxcfs.service.d
+  install -m 0644 "$HERE/../systemd/lxcfs-anvis.conf" /etc/systemd/system/lxcfs.service.d/anvis.conf
+  systemctl daemon-reload
+  systemctl enable --now lxcfs.service >/dev/null 2>&1 || say "WARN  lxcfs.service did not start"
 }
 
 # old_port_callers LOG: requests other than /healthz in the last hour (nginx's combined format)

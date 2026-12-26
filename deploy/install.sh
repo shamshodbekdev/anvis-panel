@@ -245,7 +245,7 @@ UNIT
 [Unit]
 Description=AnvisPanel node agent
 Documentation=https://github.com/shamshodbekdev/anvis-panel
-After=network-online.target
+After=network-online.target lxcfs.service
 Wants=network-online.target
 
 [Service]

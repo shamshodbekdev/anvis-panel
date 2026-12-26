@@ -73,6 +73,7 @@ follow the account's defaults (`/var/www/<account>/.anvis/env`), changeable with
 | Reaching other accounts or host services over the network | Own network namespace on the `anvis-hosting` network (bridge `anvis0`) with inter-container traffic off; `deploy/firewall/anvis-firewall` (unit `anvis-firewall.service`, after Docker): nothing on the host from the bridge (`INPUT` → `ANVIS-IN`), no SMTP to the world on port 25 and no metadata address (`DOCKER-USER` → `ANVIS-FWD`); databases only through their sockets; Docker's own DNS answers inside the namespace. Tested in a throw-away namespace (`make firewall-it`) |
 | Sending spam | Outgoing port 25 closed; mail goes through the host's exim with the account's SMTP limits: the image's `sendmail` (PHP's `mail()`, cron, scripts) is `anvis-sendmail`, which hands the message to the agent's mail gate (`--mail-dir /run/anvis-mail`, mounted read-only into every container). The agent takes the account from the socket's peer credentials and runs the host's sendmail as that account, with only `-t`, `-i`, `-f`/`-r`, `-F` and recipients let through (at most 100), a message of at most 30 MiB, five at once per account. Tested in `container-it` |
 | A fork bomb, a stuck bot | `pids.max`; anvis-init restarts crashed apps with back-off and stops a crash loop |
+| Learning what the server is (its CPUs, memory, uptime, hardware, that it is a virtual machine) | The account sees its plan, not the machine: `/proc/meminfo`, `stat`, `uptime`, `loadavg`, `diskstats` and `swaps` come from LXCFS (`--enable-cfs --enable-loadavg`, set up by `anvis-cutover runtime`), so `free`, `top` and `uptime` show the container's memory limit, CPU time and age; `/proc/cpuinfo` is the agent's own per container — as many processors as the CPU limit, the model without the virtual machine's words, no `hypervisor` flag — and `OMP_NUM_THREADS` is that number (`nproc`, OpenMP); the DMI identity, block devices, virtio and PCI buses in `/sys` are covered by empty read-only tmpfs. Left: the `CPUID` instruction (what `lscpu` calls "Hypervisor vendor") and the device names in `/proc/mounts` cannot be hidden from a program |
 
 Limits (the plan's fields, as with LVE):
 
@@ -84,7 +85,7 @@ Limits (the plan's fields, as with LVE):
 | `limit_cl_nproc` | `--pids-limit` |
 | `limit_cl_maxentryprocs` | PHP-FPM `pm.max_children` per pool |
 
-Changed limits apply at once (`docker update`), without a restart.
+Changed limits apply at once (`docker update`), without a restart; a CPU limit with a different number of whole processors makes the container again, so that its `/proc/cpuinfo` and `OMP_NUM_THREADS` count them.
 
 ### What runs in the container: anvis-init
 
