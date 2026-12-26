@@ -274,6 +274,17 @@ func TestRedisAndTheMoveIntoAContainer(t *testing.T) {
 	if c.limits != (agent.ContainerLimits{CPU: 150, MemoryMB: 768, NProc: 60}) || c.suspended || !e.agent.ssh["uxs1"] {
 		t.Fatalf("%+v ssh=%v", c, e.agent.ssh)
 	}
+	// in its container CageFS is off (sshd would run the SSH gate inside the cage)
+	if l := e.agent.users["uxs1"].lve; l.CageFS || l.Speed != 150 {
+		t.Fatalf("LVE in the container: %+v", l)
+	}
+	_, _ = e.st.UpdateAccount(ctx, "uxs1", func(a *store.Account) error { a.Limits["limit_cl_cagefs"] = "on"; return nil })
+	if d := e.call(t, admin(), "user.edit", url.Values{"sok": {"ok"}, "elid": {"uxs1"}, "limit_cl_cpu": {"150"}, "limit_cl_pmem": {"700"}}); d.Error != nil {
+		t.Fatalf("%+v", d.Error)
+	}
+	if l := e.agent.users["uxs1"].lve; l.CageFS {
+		t.Fatalf("a new plan turned CageFS on in the container: %+v", l)
+	}
 	// its PHP site now runs on the container's FPM of its version
 	if b := e.agent.sites["a.uz"].Backend; b.Kind != "php" || b.Handler != "container" || b.Version != "74" {
 		t.Fatalf("a.uz after the move: %+v", b)
@@ -326,6 +337,9 @@ func TestRedisAndTheMoveIntoAContainer(t *testing.T) {
 	}
 	if b := e.agent.sites["a.uz"].Backend; b.Kind != "php" || b.Handler == "container" {
 		t.Fatalf("a.uz after leaving: %+v", b)
+	}
+	if !e.agent.users["uxs1"].lve.CageFS {
+		t.Fatal("back on the node without its plan's CageFS")
 	}
 	if n, _ := e.st.CountApps(ctx, "uxs1"); n == 0 {
 		t.Fatal("the apps were lost")

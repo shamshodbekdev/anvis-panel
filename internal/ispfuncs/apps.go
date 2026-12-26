@@ -63,6 +63,11 @@ func (f *Funcs) syncContainer(ctx context.Context, acc store.Account) (string, e
 	if err != nil {
 		return action, err
 	}
+	// the container is the account's cage: CageFS would only hide the SSH gate from its
+	// sign-ins (sshd runs ForceCommand inside the cage)
+	if err := f.Agent.ApplyLVE(ctx, acc.Name, lveFor(acc.Limits, true), false); err != nil {
+		return action, err
+	}
 	return action, ca.SetSSHAccess(ctx, acc.Name, acc.Limits["limit_shell"] == "on" && acc.Active)
 }
 
@@ -694,6 +699,10 @@ func (f *Funcs) containerLeave(ctx context.Context, c *ispmgr.Call) (*ispmgr.Doc
 			if err == nil {
 				if err = ca.SetSSHAccess(ctx, acc.Name, false); err == nil {
 					err = ca.RemoveContainer(ctx, acc.Name)
+				}
+				if err == nil {
+					// back on the node: CageFS as its plan has it
+					err = f.Agent.ApplyLVE(ctx, acc.Name, lveFor(acc.Limits, false), false)
 				}
 			}
 		}

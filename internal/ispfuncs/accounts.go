@@ -98,6 +98,16 @@ func lveOf(l store.Limits) agent.LVE {
 		EP: n("limit_cl_maxentryprocs"), Nproc: n("limit_cl_nproc"), IOKB: n("limit_cl_io"), IOPS: n("limit_cl_iops")}
 }
 
+// lveFor is lveOf for an account in its own container (inContainer) or not: in a container
+// CageFS is off, whatever the plan says.
+func lveFor(l map[string]string, inContainer bool) agent.LVE {
+	v := lveOf(l)
+	if inContainer {
+		v.CageFS = false
+	}
+	return v
+}
+
 func (f *Funcs) audit(ctx context.Context, c *ispmgr.Call, action, target string, params map[string]string, err error) {
 	e := store.AuditEntry{Actor: c.Caller.Name, IP: ispmgr.ClientIP(ctx), Action: action, Target: target, Params: params}
 	if c.Acting.Name != c.Caller.Name {
@@ -334,7 +344,11 @@ func (f *Funcs) userUpdate(ctx context.Context, c *ispmgr.Call) (doc *ispmgr.Doc
 		}
 	}
 	if lveOf(limits) != lveOf(a.Limits) {
-		if err := f.Agent.ApplyLVE(ctx, name, lveOf(limits), false); err != nil {
+		in, err := f.Store.InContainer(ctx, name)
+		if err != nil {
+			return nil, err
+		}
+		if err := f.Agent.ApplyLVE(ctx, name, lveFor(limits, in), false); err != nil {
 			return nil, agentError(err, "limit_cl_cpu", limits["limit_cl_cpu"])
 		}
 	}
