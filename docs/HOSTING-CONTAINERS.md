@@ -128,7 +128,11 @@ The host's sshd keeps its own rules for root and everyone else (root key-only). 
 plan has shell access are in the group `anvis-ssh` (`ssh.access`), and
 [`deploy/ssh/anvis-ssh.conf`](../deploy/ssh/anvis-ssh.conf) (installed in `sshd_config.d`) lets
 them sign in with the password set in the panel, or a key, with
-`ForceCommand /usr/sbin/anvis-agent ssh-enter` and no forwarding of any kind.
+`ForceCommand /usr/sbin/anvis-agent ssh-enter` and no forwarding of any kind. An account in its
+container has CageFS off (sshd would run the gate inside the cage, where it is not); leaving the
+container turns it on again as the plan says. A server can send every other non-administrator
+through the same gate with a second `Match User *,!root,!<admins>` block: the gate refuses an
+account whose container is not running, so no hosting account gets a shell on the host.
 
 `ssh-enter` runs as the account. It connects to the agent's gate socket `/run/anvis/ssh.sock`
 (0666: anyone may knock) and hands over its stdin, stdout and stderr — the session's terminal
