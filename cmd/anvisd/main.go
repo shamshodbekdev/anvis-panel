@@ -46,6 +46,8 @@ type config struct {
 	quotaMount  string
 	rehash      bool   // re-hash legacy md5-crypt passwords at sign-in (after cut-over only)
 	siteIP      string // the address new sites listen on ("" = the node's default)
+	// new hosting accounts start in their own container (ANVIS_NEW_IN_CONTAINER=1)
+	newInContainer bool
 	// Let's Encrypt: the CA's directory ("off" = no ordering), the challenge webroot nginx
 	// serves at /.well-known/acme-challenge/, the account key file and contact
 	acmeDir, acmeWebroot, acmeKey, acmeEmail string
@@ -99,10 +101,11 @@ func loadConfig() (config, error) {
 		agentSocket: os.Getenv("ANVIS_AGENT_SOCKET"), quotaMount: env("ANVIS_QUOTA_MOUNT", "/"),
 		rehash: os.Getenv("ANVIS_REHASH_LEGACY_PASSWORDS") == "1",
 		siteIP: os.Getenv("ANVIS_SITE_IP"), homeBase: env("ANVIS_HOME_BASE", "/var/www"),
-		acmeDir:     env("ANVIS_ACME_DIRECTORY", acme.LetsEncrypt),
-		acmeWebroot: env("ANVIS_ACME_WEBROOT", "/var/lib/anvis/acme-challenge"),
-		acmeKey:     env("ANVIS_ACME_ACCOUNT_KEY", "/var/lib/anvis/acme-account.key"),
-		acmeEmail:   os.Getenv("ANVIS_ACME_EMAIL"), acmeInsecure: os.Getenv("ANVIS_ACME_INSECURE") == "1",
+		newInContainer: os.Getenv("ANVIS_NEW_IN_CONTAINER") == "1",
+		acmeDir:        env("ANVIS_ACME_DIRECTORY", acme.LetsEncrypt),
+		acmeWebroot:    env("ANVIS_ACME_WEBROOT", "/var/lib/anvis/acme-challenge"),
+		acmeKey:        env("ANVIS_ACME_ACCOUNT_KEY", "/var/lib/anvis/acme-account.key"),
+		acmeEmail:      os.Getenv("ANVIS_ACME_EMAIL"), acmeInsecure: os.Getenv("ANVIS_ACME_INSECURE") == "1",
 		acmeNoProbe: os.Getenv("ANVIS_ACME_PROBE") == "off", pmaURL: os.Getenv("ANVIS_PHPMYADMIN_URL"),
 		spool: env("ANVIS_SPOOL", "/var/lib/anvis/spool"), guard: os.Getenv("ANVIS_GUARD") != "off",
 		traffic:      os.Getenv("ANVIS_TRAFFIC") != "off",
@@ -202,7 +205,8 @@ func newMux(log *slog.Logger, st *store.Store, php *ispfuncs.PHPInventory, opts 
 	creds := ispfuncs.NewCredCache(time.Minute, 0)
 	auth := &ispfuncs.Auth{Store: st, Creds: creds, Throttle: ispfuncs.NewThrottle(), Log: log.With("component", "auth")}
 	funcs := &ispfuncs.Funcs{Store: st, PHP: php, QuotaMount: o.quotaMount, Creds: creds,
-		SiteIP: o.siteIP, HomeBase: o.homeBase, Spool: o.spool, DNS: ispfuncs.DNSConfig{NameServers: o.nameServers}}
+		SiteIP: o.siteIP, HomeBase: o.homeBase, Spool: o.spool, DNS: ispfuncs.DNSConfig{NameServers: o.nameServers},
+		NewInContainer: o.newInContainer}
 	if o.agent != nil {
 		funcs.Agent = o.agent
 		auth.Accounts = &ispfuncs.AgentPasswords{Agent: o.agent, Rehash: o.rehash}
@@ -255,17 +259,18 @@ func servePprof(log *slog.Logger, addr string) {
 }
 
 type muxOptions struct {
-	agent       ispfuncs.NodeAgent
-	quotaMount  string
-	rehash      bool
-	certs       *certs.Worker
-	siteIP      string
-	homeBase    string
-	xosting     *xosting.Ext
-	pmaURL      string
-	spool       string
-	proxies     []netip.Prefix
-	nameServers []string
+	agent          ispfuncs.NodeAgent
+	quotaMount     string
+	rehash         bool
+	certs          *certs.Worker
+	siteIP         string
+	newInContainer bool
+	homeBase       string
+	xosting        *xosting.Ext
+	pmaURL         string
+	spool          string
+	proxies        []netip.Prefix
+	nameServers    []string
 }
 
 type muxOption func(*muxOptions)
@@ -289,6 +294,8 @@ func withProxies(p []netip.Prefix) muxOption { return func(o *muxOptions) { o.pr
 func withNameServers(ns []string) muxOption { return func(o *muxOptions) { o.nameServers = ns } }
 
 func withSpool(dir string) muxOption { return func(o *muxOptions) { o.spool = dir } }
+
+func withNewInContainer(on bool) muxOption { return func(o *muxOptions) { o.newInContainer = on } }
 
 // SpoolMaxAge is how long a file may stay in the spool: transfers take minutes, so an
 // older one was left behind by a failure.
@@ -415,7 +422,7 @@ func trafficCollector(f *ispfuncs.Funcs, log *slog.Logger) func(context.Context)
 // options turns the configuration into mux options (the agent client, extensions) and
 // the background work to run with the server.
 func (c config) options(st *store.Store) ([]muxOption, []func(context.Context), func(), error) {
-	opts := []muxOption{withSites(c.siteIP, c.homeBase), withPhpMyAdmin(c.pmaURL), withProxies(c.proxies), withNameServers(c.nameServers)}
+	opts := []muxOption{withSites(c.siteIP, c.homeBase), withPhpMyAdmin(c.pmaURL), withProxies(c.proxies), withNameServers(c.nameServers), withNewInContainer(c.newInContainer)}
 	var background []func(context.Context)
 	cleanup := func() {}
 	if c.agentSocket != "" {

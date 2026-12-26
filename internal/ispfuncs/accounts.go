@@ -268,6 +268,9 @@ func (f *Funcs) userCreate(ctx context.Context, c *ispmgr.Call) (doc *ispmgr.Doc
 	if err != nil {
 		return nil, err
 	}
+	if f.NewInContainer {
+		f.startInContainer(ctx, c, name)
+	}
 	return ispmgr.Done("user.edit").Set("elid", s(name)).Set("home", s(acc.Home)), nil
 }
 
@@ -570,4 +573,21 @@ func (p *AgentPasswords) Verify(ctx context.Context, account, password string) b
 		}()
 	}
 	return true
+}
+
+// startInContainer puts a new account in its own container. Refused, the account stays on the
+// node (CageFS as its plan says) and the refusal is in the audit log: staff move it later.
+func (f *Funcs) startInContainer(ctx context.Context, c *ispmgr.Call, name string) {
+	acc, err := f.Store.Account(ctx, name)
+	if err == nil {
+		err = f.Store.MarkInContainer(ctx, name, time.Now().Unix())
+	}
+	if err == nil {
+		if _, err = f.syncContainer(ctx, acc); err != nil {
+			_ = f.Store.UnmarkInContainer(ctx, name)
+			_ = f.setAccountCron(ctx, acc)
+			_ = f.Agent.ApplyLVE(ctx, name, lveFor(acc.Limits, false), false)
+		}
+	}
+	f.audit(ctx, c, "anvis.container.move", name, map[string]string{"action": "new account"}, err)
 }

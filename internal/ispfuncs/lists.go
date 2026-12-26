@@ -28,6 +28,9 @@ type Funcs struct {
 	SiteIP string
 	// HomeBase is the parent of the account directories (default /var/www).
 	HomeBase string
+	// NewInContainer: a new hosting account starts in its own container (anvis.container.move
+	// at once), so it never runs on the node itself.
+	NewInContainer bool
 	// Spool is the directory files move through between the panel and the node's
 	// agent (the editor, downloads, uploads); "" = file transfers are off.
 	Spool string

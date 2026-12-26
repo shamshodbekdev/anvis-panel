@@ -414,3 +414,38 @@ func TestRedisAndTheMoveIntoAContainer(t *testing.T) {
 		t.Fatal("the mark stayed")
 	}
 }
+
+func TestANewAccountStartsInItsContainer(t *testing.T) {
+	e := newWriteEnv(t)
+	e.funcs.NewInContainer = true
+	ctx := context.Background()
+	create := func(name string) doc {
+		return e.call(t, admin(), "user.edit", url.Values{"sok": {"ok"}, "name": {name}, "passwd": {"New pw 1"},
+			"confirm": {"New pw 1"}, "preset": {"nano"}, "limit_cl_cagefs": {"on"}, "limit_shell": {"on"},
+			"limit_cl_cpu": {"50"}, "limit_cl_pmem": {"512"}, "limit_cl_nproc": {"30"}})
+	}
+	if d := create("uxs9"); d.Error != nil {
+		t.Fatalf("%+v", d.Error)
+	}
+	if in, _ := e.st.InContainer(ctx, "uxs9"); !in {
+		t.Fatal("a new account on the node")
+	}
+	c, ok := e.agent.containers["uxs9"]
+	if !ok || c.limits != (agent.ContainerLimits{CPU: 50, MemoryMB: 512, NProc: 30}) || c.suspended || !e.agent.ssh["uxs9"] {
+		t.Fatalf("%+v ssh=%v", c, e.agent.ssh)
+	}
+	if e.agent.users["uxs9"].lve.CageFS {
+		t.Fatal("CageFS on in the container")
+	}
+	// the node refuses the container: the account is made all the same, on the node, caged
+	e.agent.failNext = "container.ensure:failed"
+	if d := create("uxs8"); d.Error != nil {
+		t.Fatalf("%+v", d.Error)
+	}
+	if in, _ := e.st.InContainer(ctx, "uxs8"); in {
+		t.Fatal("marked moved without a container")
+	}
+	if _, err := e.st.Account(ctx, "uxs8"); err != nil || !e.agent.users["uxs8"].lve.CageFS {
+		t.Fatalf("the account without its container: %v %+v", err, e.agent.users["uxs8"])
+	}
+}
