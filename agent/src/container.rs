@@ -677,7 +677,7 @@ impl<S: Sys> Ops<S> {
         for d in &c.masked {
             if std::path::Path::new(d).is_dir() {
                 v.push(format!(
-                    "--mount=type=tmpfs,destination={d},tmpfs-size=4096,tmpfs-mode=0555"
+                    "--mount=type=tmpfs,destination={d},tmpfs-size=4096,tmpfs-mode=0555,readonly"
                 ));
             }
         }

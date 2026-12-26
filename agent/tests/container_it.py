@@ -89,6 +89,8 @@ check("inside: the account, its home writable", r.returncode == 0 and r.stdout.s
 check("inside: the other account's home is not there", ex(a, f"ls {WORK}/www/{b}").returncode != 0)
 check("inside: the image is read-only", ex(a, "touch /usr/x").returncode != 0)
 check("inside: no root", ex(a, "cat /etc/shadow").returncode != 0)
+r = ex(a, "grep -c ^processor /proc/cpuinfo; grep -c hypervisor /proc/cpuinfo; nproc; find /sys/devices/virtual/dmi /sys/block -mindepth 1 2>/dev/null | wc -l; touch /sys/block/x 2>/dev/null && echo writable")
+check("inside: its own processors, none of the server's hardware", r.stdout.split() == ["1", "0", "1", "0"], r.stdout + r.stderr)
 
 # b serves on a port; a cannot reach it, b can reach itself
 ex(b, "cd /tmp && (python3 -m http.server 8080 >/dev/null 2>&1 &)")
@@ -104,9 +106,9 @@ r = ex(a, f"timeout 5 bash -c 'exec 3<>/dev/tcp/{ip_b}/8080'")
 check("one account cannot reach another's server", r.returncode != 0, r.returncode)
 
 # limits in place, an IO-free change does not restart it
-r = call("container.ensure", account=a, limits={"cpu": 250, "memory_mb": 512, "nproc": 64})
+r = call("container.ensure", account=a, limits={"cpu": 50, "memory_mb": 512, "nproc": 64})
 hc = inspect(f"anvis-{a}")["HostConfig"]
-check("limits change in place", r["result"]["action"] == "updated" and hc["Memory"] == 512 << 20 and hc["NanoCpus"] == 2_500_000_000, (r, hc["Memory"]))
+check("limits change in place", r["result"]["action"] == "updated" and hc["Memory"] == 512 << 20 and hc["NanoCpus"] == 500_000_000, (r, hc["Memory"]))
 check("  without a restart", ex(a, "test -f ~/made").returncode == 0 and inspect(f"anvis-{a}")["State"]["Running"])
 
 call("container.ensure", account=a, limits=lim, suspended=True)

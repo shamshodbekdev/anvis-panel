@@ -3119,7 +3119,7 @@ fn the_container_sees_its_own_limits_and_not_the_server() {
             lx.join("sys/devices/system/cpu/online").display()
         ),
         format!(
-            "--mount=type=tmpfs,destination={},tmpfs-size=4096,tmpfs-mode=0555",
+            "--mount=type=tmpfs,destination={},tmpfs-size=4096,tmpfs-mode=0555,readonly",
             p("sys/dmi").display()
         ),
     ] {
