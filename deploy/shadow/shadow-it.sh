@@ -20,7 +20,7 @@ cd "$(dirname "$0")/../.."
 ROCKY=${ROCKY_IMAGE:-mirror.gcr.io/library/rockylinux:9}
 GO_IMAGE=${GO_IMAGE:-mirror.gcr.io/library/golang:1.27}
 AGENT_BIN=${AGENT_BIN:-$PWD/agent/target/x86_64-unknown-linux-musl/release/anvis-agent}
-HOSTING_IMAGE=${HOSTING_IMAGE:-ghcr.io/shamshodbekdev/xosting-hosting-service@sha256:a1c16620d5d10dc4078ae05ad0345ae3d01980bb1ab9755ef2e93a553e7eb958}
+HOSTING_IMAGE=${HOSTING_IMAGE:-ghcr.io/shamshodbekdev/xosting-hosting-service@sha256:c855dbafd08338fa9950c56c4be815d8a849ee1fb3c811e7af23bf07338e3546}
 MOBILE_REPO=https://github.com/shamshodbekdev/mobil-panel.git
 MOBILE_REF=${MOBILE_REF:-b74a040712e2d156a4615dbdc0e66f89940644eb}
 
