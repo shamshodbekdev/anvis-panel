@@ -315,6 +315,11 @@ func (f *Funcs) webdomainCreate(ctx context.Context, c *ispmgr.Call, sa SiteAgen
 	if err := f.Store.CreateSite(ctx, st); err != nil {
 		return nil, siteStoreError(err)
 	}
+	if err := f.containerPHP(ctx, acc); err != nil {
+		_, _ = f.Store.DeleteSite(ctx, st.Name)
+		_ = f.containerPHP(ctx, acc)
+		return nil, agentError(err, "php_version", st.PHPVersion)
+	}
 	if err := f.applySite(ctx, sa, st); err != nil {
 		_, _ = f.Store.DeleteSite(ctx, st.Name)
 		return nil, err
@@ -364,6 +369,15 @@ func (f *Funcs) webdomainUpdate(ctx context.Context, c *ispmgr.Call, sa SiteAgen
 	}
 	if _, err := f.Store.UpdateSite(ctx, name, func(x *store.Site) error { *x = st; return nil }); err != nil {
 		return nil, siteStoreError(err)
+	}
+	if st.PHP != old.PHP || st.PHPVersion != old.PHPVersion {
+		if acc, err := f.Store.Account(ctx, st.Account); err == nil {
+			if err := f.containerPHP(ctx, acc); err != nil {
+				_, _ = f.Store.UpdateSite(ctx, name, func(x *store.Site) error { *x = old; return nil })
+				_ = f.containerPHP(ctx, acc)
+				return nil, agentError(err, "php_version", st.PHPVersion)
+			}
+		}
 	}
 	if err := f.applySite(ctx, sa, st); err != nil {
 		_, _ = f.Store.UpdateSite(ctx, name, func(x *store.Site) error { *x = old; return nil })
@@ -454,6 +468,15 @@ func (f *Funcs) applySite(ctx context.Context, sa SiteAgent, st store.Site) erro
 		return agentError(err, "name", st.Name)
 	}
 	return nil
+}
+
+// containerPHP starts in a moved account's container the PHP-FPM versions its sites use now
+// (before nginx sends a site to one); an account not moved is left alone.
+func (f *Funcs) containerPHP(ctx context.Context, acc store.Account) error {
+	if in, err := f.Store.InContainer(ctx, acc.Name); err != nil || !in {
+		return err
+	}
+	return f.writeApps(ctx, acc, nil)
 }
 
 func (f *Funcs) homeBase() string {

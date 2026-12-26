@@ -307,6 +307,27 @@ func TestRedisAndTheMoveIntoAContainer(t *testing.T) {
 	if spec := e.agent.apps["uxs1"]; !reflect.DeepEqual(spec.PHP, []string{"7.4"}) {
 		t.Fatalf("FPM versions: %v", spec.PHP)
 	}
+	// a site given another PHP: the container runs that FPM before nginx is sent there
+	if d := as("webdomain.edit", url.Values{"sok": {"ok"}, "elid": {"a.uz"}, "php_lsapi_version": {"8.4"}}); d.Error != nil {
+		t.Fatalf("%+v", d.Error)
+	}
+	if spec := e.agent.apps["uxs1"]; !reflect.DeepEqual(spec.PHP, []string{"8.4"}) {
+		t.Fatalf("FPM versions after the change: %v", spec.PHP)
+	}
+	// refused there: the site stays as it was
+	e.agent.failNext = "container.apps:failed"
+	if d := as("webdomain.edit", url.Values{"sok": {"ok"}, "elid": {"a.uz"}, "php_lsapi_version": {"7.4"}}); d.Error == nil {
+		t.Fatal("a version the container refused was taken")
+	}
+	if st, _ := e.st.Site(ctx, "a.uz"); st.PHPVersion != "8.4" {
+		t.Fatalf("the store took a refused version: %+v", st.PHPVersion)
+	}
+	if d := as("webdomain.edit", url.Values{"sok": {"ok"}, "elid": {"a.uz"}, "php_lsapi_version": {"7.4"}}); d.Error != nil {
+		t.Fatalf("%+v", d.Error)
+	}
+	if spec := e.agent.apps["uxs1"]; !reflect.DeepEqual(spec.PHP, []string{"7.4"}) {
+		t.Fatalf("FPM versions back: %v", spec.PHP)
+	}
 	// an app on its socket serves a site: nginx goes to it; stopped, the site is PHP again
 	d := as("anvis.app.edit", url.Values{"sok": {"ok"}, "name": {"api"}, "runtime": {"node"}, "command": {"node app.js"},
 		"socket": {"on"}, "domain": {"a.uz"}})
